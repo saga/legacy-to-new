@@ -19,12 +19,6 @@ module.exports = grammar({
     $.fixed_comment_line,
   ],
 
-  conflicts: ($) => [
-    [$.expression, $.condition],
-    [$.paragraph, $.generic_statement],
-    [$.section_header, $.generic_statement],
-  ],
-
   rules: {
     source_file: ($) => repeat($._source_item),
 
