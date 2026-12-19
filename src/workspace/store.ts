@@ -352,6 +352,12 @@ export async function approveTask(state: WorkspaceState, taskId: string, evidenc
   const task = findTask(state, taskId);
   if (task.mode !== "human") throw new Error("只有人工审阅任务才能由人工批准：" + taskId);
   assertDependenciesDone(state, task);
+  const partialDependencies = task.dependsOn.filter((dependency) =>
+    state.tasks.tasks.find((item) => item.id === dependency)?.status === "partial");
+  if (partialDependencies.length) {
+    const note = "人工审阅依赖部分完成的上游证据：" + partialDependencies.join("、") + "；审批时必须确认覆盖限制。";
+    if (!task.notes.includes(note)) task.notes.push(note);
+  }
   if (!evidence.trim()) throw new Error("人工审批必须填写非空决策记录：" + taskId);
   const requiredChecks = task.checks.filter((check) => check.required);
   if (!requiredChecks.length) throw new Error("人工审阅任务没有必需的审批检查项：" + taskId);
