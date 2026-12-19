@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { extname, resolve } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { getAvailableQueries, getWasmPath } from "tree-sitter-wasm";
 import { Language, Parser, Query, type Node as SyntaxNode } from "web-tree-sitter";
 import type { DiscoverySnapshot, ScannedFile } from "./scanner.js";
@@ -280,7 +280,6 @@ function syntaxDiagnostics(root: SyntaxNode): string[] {
 function parseTags(
   root: SyntaxNode,
   query: Query | undefined,
-  path: string,
 ): { symbols: AstSymbol[]; calls: AstCall[]; diagnostics: string[] } {
   const symbols: AstSymbol[] = [];
   const calls: AstCall[] = [];
@@ -328,7 +327,6 @@ function parseTags(
 
   symbols.sort((left, right) => left.startLine - right.startLine || left.qualifiedName.localeCompare(right.qualifiedName));
   calls.sort((left, right) => left.line - right.line || left.callee.localeCompare(right.callee));
-  void path;
   return { symbols, calls, diagnostics };
 }
 
@@ -376,7 +374,7 @@ function parseFile(filePath: string, grammar: string, source: string, bundle: Pa
   try {
     const root = tree.rootNode;
     const syntaxErrors = root.hasError ? syntaxDiagnostics(root) : [];
-    const tags = parseTags(root, bundle.query, filePath);
+    const tags = parseTags(root, bundle.query);
     const diagnostics = [
       ...syntaxErrors,
       ...(bundle.queryWarning ? [bundle.queryWarning] : []),
@@ -421,7 +419,8 @@ export async function analyzeRepositoryAst(rootPath: string, snapshot: Discovery
     const grammar = grammarByFile.get(file.path)!;
     try {
       const absolutePath = resolve(root, file.path);
-      if (!absolutePath.startsWith(root + "/") && absolutePath !== root) {
+      const relativePath = relative(root, absolutePath);
+      if (isAbsolute(relativePath) || relativePath === ".." || relativePath.startsWith(".." + sep)) {
         throw new Error("Source path escaped the repository root: " + file.path);
       }
       const source = await readFile(absolutePath, "utf8");
