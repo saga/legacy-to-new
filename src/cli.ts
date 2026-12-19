@@ -261,8 +261,8 @@ async function runShardedDiscovery(root: string, parsed: ParsedArgs): Promise<vo
     console.log("已清点：" + snapshot.totalFiles + " 个文件" + (snapshot.truncated ? "（结果已截断）" : ""));
     console.log("分片数：" + result.manifest.shardCount + " | 源码文件：" + result.manifest.sourceFileCount);
     console.log("AST 解析：" + result.ast.parsedFiles + "/" + result.ast.analyzedFiles);
-    console.log("增量复用：" + result.cacheHits + " 个缓存命中 | " + result.rebuiltShards + " 个重新构建"");
-    console.log("关系图：" + result.entities.stats.entities + " 个实体 / " + result.entities.stats.relations + " 条关系"");
+    console.log("增量复用：" + result.cacheHits + " 个缓存命中 | " + result.rebuiltShards + " 个重新构建");
+    console.log("关系图：" + result.entities.stats.entities + " 个实体 / " + result.entities.stats.relations + " 条关系");
     console.log("跨分片导入依赖：" + (result.portfolio.crossShardDependencies as unknown[]).length);
     console.log("分片清单：" + resolve(root, ".legacy-modernization/shards/manifest.json"));
     console.log("分析汇总：" + resolve(root, ".legacy-modernization/shards/portfolio.json"));
@@ -302,7 +302,7 @@ async function runSemantic(root: string): Promise<void> {
     });
     await logger.emit("stage.completed", { stage: "semantic-evidence", artifact });
     await logger.emit("run.completed", { artifact, logPath: ".legacy-modernization/" + logger.path });
-    console.log("语义证据图：" + graph.stats.nodes + " 个节点 / " + graph.stats.edges + " 条关系"");
+    console.log("语义证据图：" + graph.stats.nodes + " 个节点 / " + graph.stats.edges + " 条关系");
     console.log("编译器 / LSP 关系：" + graph.coverage.compilerLspEdges);
     console.log("运行时轨迹：" + graph.coverage.runtimeSpans);
     console.log("COBOL 业务规则候选：" + graph.cobolFindings.length);
@@ -365,7 +365,7 @@ async function runAssessment(root: string, providerName?: string, model?: string
       bytes: Buffer.byteLength(result, "utf8") });
     await logger.emit("stage.completed", { stage: step.id, artifact });
     await logger.emit("run.completed", { artifact, logPath: ".legacy-modernization/" + logger.path });
-    console.log("评估已生成。请审阅后执行 npm run dev -- approve assessment " + root + "。"");
+    console.log("评估已生成。请审阅后执行 npm run dev -- approve assessment " + root + "。");
     console.log("运行日志：" + resolve(root, ".legacy-modernization", logger.path));
   } catch (error) {
     await resetInProgressTasks(state, "评估执行失败；任务状态已恢复，可在修复问题后重试。");
@@ -462,7 +462,7 @@ async function runPlan(root: string, providerName?: string, model?: string, time
       bytes: Buffer.byteLength(result, "utf8") });
     await logger.emit("stage.completed", { stage: step.id, artifact });
     await logger.emit("run.completed", { artifact, logPath: ".legacy-modernization/" + logger.path });
-    console.log("迁移计划已生成。请审阅后执行 npm run dev -- approve plan " + root + "。"");
+    console.log("迁移计划已生成。请审阅后执行 npm run dev -- approve plan " + root + "。");
     console.log("运行日志：" + resolve(root, ".legacy-modernization", logger.path));
   } catch (error) {
     await resetInProgressTasks(state, "计划生成失败；任务状态已恢复，可在修复问题后重试。");
