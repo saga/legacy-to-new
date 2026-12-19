@@ -111,8 +111,8 @@ module.exports = grammar({
     value_clause: ($) => seq(
       choice(kw("VALUE"), kw("VALUES")),
       optional(kw("IS")),
-      choice($.literal, $.figurative_constant, $.expression),
-      repeat(seq(kw("THRU"), choice($.literal, $.figurative_constant))),
+      $.expression,
+      repeat(seq(kw("THRU"), $.expression)),
     ),
 
     redefines_clause: ($) => seq(kw("REDEFINES"), $.identifier),
@@ -224,7 +224,7 @@ module.exports = grammar({
 
     when_clause: ($) => seq(
       kw("WHEN"),
-      choice(kw("OTHER"), $.condition, $.expression),
+      choice(kw("OTHER"), $.condition),
       $.statement,
     ),
 
