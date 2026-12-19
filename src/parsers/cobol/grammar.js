@@ -274,12 +274,12 @@ module.exports = grammar({
       repeat(choice($.expression, $.operator, $.punctuation)),
     )),
 
-    condition: ($) => choice(
-      seq($.expression, choice(kw("IS"), "=", "<", ">", "<=", ">=", "<>", kw("EQUAL"), kw("GREATER"), kw("LESS")), optional(kw("THAN")), $.expression),
+    condition: ($) => prec.right(2, choice(
+      seq($.expression, $.operator, optional(kw("THAN")), $.expression),
       seq(kw("NOT"), $.condition),
       seq("(", $.condition, ")"),
       $.expression,
-    ),
+    )),
 
     expression: ($) => choice(
       $.binary_expression,
