@@ -215,7 +215,8 @@ module.exports = grammar({
 
     if_statement: ($) => seq(
       kw("IF"), $.condition,
-      optional(seq(kw("THEN"), $.statement)),
+      optional(kw("THEN")),
+      $.statement,
       optional(seq(kw("ELSE"), $.statement)),
       optional(kw("END-IF")),
     ),
@@ -229,17 +230,17 @@ module.exports = grammar({
     when_clause: ($) => seq(
       kw("WHEN"),
       choice(kw("OTHER"), $.condition, $.expression),
-      optional($.statement),
+      $.statement,
     ),
 
     perform_statement: ($) => seq(
       kw("PERFORM"),
-      optional(choice(
+      choice(
         seq($.identifier, optional(seq(kw("THRU"), $.identifier))),
         seq($.integer, kw("TIMES")),
         seq(kw("UNTIL"), $.condition),
         seq(kw("VARYING"), $.identifier, kw("FROM"), $.expression, kw("BY"), $.expression, kw("UNTIL"), $.condition),
-      )),
+      ),
     ),
 
     call_statement: ($) => seq(
