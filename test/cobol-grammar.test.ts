@@ -25,7 +25,7 @@ test("自有 COBOL WASM 可由当前 web-tree-sitter 加载并解析样例", {
       const tree = parser.parse(prepareCobolSource(source));
       assert.ok(tree, name + " 应生成语法树");
       try {
-        assert.equal(tree.rootNode.hasError, false, name + " 不应包含语法错误");
+        assert.equal(tree.rootNode.hasError, false, name + " 不应包含语法错误：" + tree.rootNode.toString());
       } finally {
         tree.delete();
       }
