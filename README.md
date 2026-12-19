@@ -69,7 +69,7 @@ discover 不调用模型，顺序固定：
 
 详细步骤、shard manifest、交付物、COBOL/批处理特别注意事项、质量门禁和当前 CLI 限制见 [docs/large-codebase-playbook.md](docs/large-codebase-playbook.md)。
 
-**当前限制：** CLI 初始 discovery 默认最多扫描 3,000 个文件，AST 最多分析 2,000 个支持的源码文件；assessment 只接收有限的源码 excerpts、AST 和 graph 样本。出现截断时只可形成初步范围评估，不可声称是完整系统架构图或全量迁移路线图。shard runner、增量缓存、LSP/runtime lineage 集成及完整 map/reduce 编排尚未实现；相关 workflow stages 仍 disabled。
+**当前边界：** 普通 `discover` 仍是轻量模式（默认 3,000 文件 / 2,000 AST 文件）。大型仓库改用 `shard`：默认最多清点 100,000 文件、深度 24，按 manifest/module 与路径哈希分片，默认每片 500 文件，支持检查点和内容哈希增量重算。达到 inventory 上限时 coverage 仍标记为 truncated。shard runner 不等于 compiler/LSP 类型解析或 runtime/data lineage；动态 dispatch、reflection、数据库/队列/作业隐式耦合仍需专门证据。
 
 ## 环境
 
@@ -93,8 +93,14 @@ cp .env.example .env
 # 初始化工作目录（写入 INTENT / PREFLIGHT / BASELINE 样板和证据目录）
 npm run init -- /path/to/legacy-repository
 
-# 确定性 inventory + AST + entity graph（零 LLM 调用）
+# 轻量 inventory + AST + entity graph（零 LLM 调用）
 npm run discover -- /path/to/legacy-repository
+
+# 大仓库：分片 AST / graph，支持断点续跑与增量缓存
+npm run shard -- /path/to/legacy-repository --max-files 100000 --max-depth 24 --shard-size 500 --concurrency 4
+
+# 强制重建分片（忽略缓存）
+npm run shard -- /path/to/legacy-repository --force
 
 # 人工完成 INTENT.md 和 PREFLIGHT.md，再批准 preflight
 npm run approve -- preflight /path/to/legacy-repository
@@ -113,7 +119,7 @@ npm run approve -- plan /path/to/legacy-repository
 npm run status -- /path/to/legacy-repository
 ~~~
 
-也支持 --provider copilot|tencent、--model name、--timeout-ms value。
+也支持 --provider copilot|tencent、--model name、--timeout-ms value。模型按 Skill / sub-agent 配置于 `.legacy-modernization/agent-routing.json`；role 路由优先于 Skill 路由，再回落到默认 profile。profile 填写 provider 支持的确切 model ID；strong / balanced / economy 是策略标签，不是跨 provider 通用模型别名。
 
 **重要：** 当前 CLI 启用的是 workspace → discovery → AST → entity graph → preflight approval → assessment → assessment approval → plan → plan approval。拓扑、业务规则抽取、baseline 执行、delta catalog、transform/reimagine 执行、security hardening、controlled execution 和独立 verification 已定义 Skill / task 合约，但在 runner 与安全控制实现前保持 disabled，不可当作已执行功能。
 
@@ -123,6 +129,6 @@ npm run status -- /path/to/legacy-repository
 npm run verify
 ~~~
 
-运行 build、typecheck 和 tests。测试覆盖 AST 解析、实体图 provenance、Skill workflow 校验、working-folder schema、任务依赖与审批门禁。
+运行 build、typecheck 和 tests。测试覆盖 AST 解析、分片稳定性/缓存命中/单片重算、跨片 import 合并、sub-agent 隔离调用、模型路由、JSONL 日志脱敏、working-folder schema、任务依赖与审批门禁。
 
 详细设计见 [docs/modernization-workflow.md](docs/modernization-workflow.md)。

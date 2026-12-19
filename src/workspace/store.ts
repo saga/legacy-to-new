@@ -28,6 +28,7 @@ const ARTIFACTS = {
   securityFindings: "SECURITY_FINDINGS.md",
   report: "REPORT.html",
   evidenceManifest: "EVIDENCE_MANIFEST.json",
+  agentRouting: "agent-routing.json",
 } as const;
 
 export interface WorkspaceState { context: WorkspaceContext; tasks: TasksDocument; }
@@ -106,6 +107,38 @@ const BASELINE_TEMPLATE = `# Legacy baseline
 **Environment / toolchain fingerprint:** UNANSWERED
 
 No build or test has been run by workspace initialization. Capture a reproducible baseline only after the plan explicitly authorizes the exact commands, working copy, environment, and side effects. Preserve raw logs and hashes under baseline/ and evidence/build/ / evidence/tests/.
+`;
+
+const AGENT_ROUTING_TEMPLATE = `{
+  "schemaVersion": 1,
+  "defaultProfile": "balanced",
+  "profiles": {
+    "strong": {},
+    "balanced": {},
+    "economy": {}
+  },
+  "skills": {
+    "modernization-assessment": "strong",
+    "migration-planning": "strong",
+    "system-mapping": "balanced",
+    "business-rules-extraction": "strong",
+    "version-delta-analysis": "balanced",
+    "independent-verification": "strong"
+  },
+  "agents": {
+    "assessment.architecture": "balanced",
+    "assessment.dependencies": "balanced",
+    "assessment.business-rules": "balanced",
+    "assessment.risks": "economy",
+    "assessment.synthesis": "strong",
+    "planning.sequence": "balanced",
+    "planning.verification": "strong",
+    "planning.operations": "balanced",
+    "planning.synthesis": "strong"
+  },
+  "maxParallelAgents": 3,
+  "maxSummaryChars": 6000
+}
 `;
 
 function now(): string { return new Date().toISOString(); }
@@ -201,6 +234,7 @@ export async function initializeWorkspace(rootPath: string, workflow: AgentSkill
   await writeArtifact(root, ARTIFACTS.intent, INTENT_TEMPLATE);
   await writeArtifact(root, ARTIFACTS.preflight, PREFLIGHT_TEMPLATE);
   await writeArtifact(root, ARTIFACTS.baseline, BASELINE_TEMPLATE);
+  await writeArtifact(root, ARTIFACTS.agentRouting, AGENT_ROUTING_TEMPLATE);
 
   const initTask = state.tasks.tasks.find((task) => task.id === "workspace-init");
   if (initTask) {

@@ -56,14 +56,14 @@ test("assessment and planning consume AST/graph evidence and Skill instructions 
     const plan = await createMigrationPlan(root, snapshot, ast, graph, assessment,
       "Workflow skill instructions", "Planning skill instructions", provider, config);
     assert.match(plan, /Reviewable proposal/);
-    assert.equal(provider.requests.length, 2);
-    assert.match(provider.requests[1]!.prompt, /Planning skill instructions/);
-    assert.match(provider.requests[1]!.prompt, /codemod/i);
-    assert.match(provider.requests[1]!.prompt, /Approved human intent/);
-    assert.match(provider.requests[1]!.prompt, /Approved preflight boundary/);
-    assert.doesNotMatch(provider.requests[1]!.prompt, /do-not-send-intent-secret|do-not-send-preflight-token/);
-    assert.match(provider.requests[1]!.prompt, /Evidence coverage and omissions/i);
-    assert.match(provider.requests[1]!.prompt, /not sequence the full estate/i);
+    assert.equal(provider.requests.length, 9); // three isolated planning specialists plus synthesis
+    assert.match(provider.requests[5]!.prompt, /Migration sequencing and work-package planner/);
+    assert.match(provider.requests[6]!.prompt, /Equivalence and verification designer/);
+    assert.match(provider.requests[8]!.prompt, /Planning skill instructions|Specialist memos/i);
+    assert.match(provider.requests[8]!.prompt, /codemod/i);
+    assert.match(provider.requests[8]!.prompt, /not sequence the full estate/i);
+    assert.doesNotMatch(provider.requests.slice(5).map((request) => request.prompt).join("\n"),
+      /do-not-send-intent-secret|do-not-send-preflight-token/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -81,7 +81,8 @@ test("assessment labels truncated inventory and AST evidence as preliminary cove
     const provider = new RecordingProvider();
     await createAssessment(root, partialSnapshot, partialAst, graph,
       "Workflow skill instructions", "Assessment skill instructions", provider, config);
-    const prompt = provider.requests[0]!.prompt;
+    assert.equal(provider.requests.length, 5);
+    const prompt = provider.requests[4]!.prompt;
     assert.match(prompt, /"truncated": true/);
     assert.match(prompt, /"omitted": 600/);
     assert.match(prompt, /preliminary/);

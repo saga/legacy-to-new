@@ -249,21 +249,19 @@ Parallel work is appropriate only after the shard manifest and interfaces are st
 
 ## Current toolchain limits and safe use
 
-The current legacy-to-new CLI provides an initial deterministic inventory → Tree-sitter AST → entity graph and a bounded AI assessment. Its current implementation has hard limits:
-- repository inventory: 3,000 files by default, directory depth 12, and 5 MiB per file;
-- AST analysis: at most 2,000 grammar-supported source files;
+The current CLI has a lightweight `discover` mode (3,000 files / depth 12) and a large-repository `shard` mode. Shard defaults are 100,000 inventory files / depth 24, with module-based path-hash shards of up to 500 files. Each shard has content input hashes, a parser fingerprint, AST/graph output hashes and a checkpoint. Matching checkpoints are reused; changed/corrupt inputs or outputs rebuild the affected shard. The merged AST is path-sorted, and the global graph is rebuilt against the complete observed inventory so relative imports across shards can resolve. A portfolio summary records coverage, cache hits/rebuilds and cross-shard imports.
+
+Hard limits:
+- repository inventory: explicit maximum 1,000,000 files; directory depth maximum 64; individual files remain capped at 5 MiB;
+- shard size: 1..2,000 grammar-candidate files; concurrency: 1..8;
 - source excerpts: at most 24 files and 36,000 characters in total, with up to 5,000 characters per file;
 - assessment payload: at most 500 inventory paths, 1,500 declarations, 2,000 imports, 2,000 calls, 1,500 graph entities, and 2,000 graph relations.
 
 The service reports these totals and omissions and samples AST/graph records across their ordered inputs rather than silently presenting an initial prefix as a complete map. The source excerpt pack remains deliberately bounded and ranked; it is not a whole-repository read.
 
-The CLI does **not yet** implement a shard manifest runner, resumable per-shard parsing, incremental dependency invalidation, compiler/LSP indexing, runtime lineage ingestion, or complete multi-pass map/reduce orchestration. Detailed system mapping, business-rule extraction/review, baseline execution, controlled transformation, and independent verification remain disabled workflow stages. Therefore:
-- use discover as a bounded structural sketch when a repository exceeds the caps;
-- treat assessments on truncated evidence as preliminary and scoped to the observed subset;
-- do not approve a full-estate migration roadmap until complete shard coverage and cross-shard dependencies are supplied and reviewed;
-- do not claim that the existence of this playbook means those runners are already implemented.
+The CLI now implements stable shard manifests, per-shard Tree-sitter AST and local graph artifacts, SHA-256 input/output fingerprints, checkpoint validation, incremental rebuilds, deterministic AST merge, cross-shard relative-import resolution and portfolio aggregation. Use `npm run shard -- /path/to/repo --max-files 100000 --shard-size 500 --concurrency 4`; `--force` bypasses checkpoints. Removed/renamed shard directories are retained as local historical artifacts and are reported as orphaned IDs; the manifest defines the active set.
 
-A production-scale engagement needs the shard/evidence runners and their tests before it can be described as end-to-end automated. Until then, follow this playbook with separately controlled tooling and record those outputs as external evidence; never fabricate CLI-generated artifacts or mark disabled tasks complete.
+The runner does **not** implement compiler/LSP indexing, runtime lineage ingestion, full multi-repository stitching, complete semantic topology mapping, business-rule extraction/review, baseline execution, controlled transformation or independent verification. Those stages remain disabled. The AST/graph are syntax-level; missing imports, dynamic dispatch, shared database/file dependencies and runtime edges remain unknown unless separately evidenced.
 
 ## Source material and adaptation
 

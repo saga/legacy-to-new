@@ -73,7 +73,11 @@ Do not ask an LLM to perform file walking, syntax parsing, symbol extraction, de
 - Keep root agent instructions short and cross-cutting; put local build/test commands and conventions in scoped module guidance. Use ignore rules for noise but keep exclusions in the coverage ledger.
 - Never describe a sampled assessment as a complete architecture/dependency map. Large-estate migration plans require reviewed shard coverage, business-rule owner decisions, cross-shard dependency analysis, a validated pilot, and independent parity proof.
 - Parallel analysis requires disjoint shard ownership and stable interfaces; no concurrent edits to shared files/contracts. Deterministic merge and independent challenge review are mandatory.
-- Do not enable shard orchestration, LSP/runtime ingestion, baseline execution, or controlled migration until the runner, evidence freshness/invalidation, isolation, cancellation, audit, and tests exist.
+- The deterministic Tree-sitter shard runner is available through `legacy-to-new shard`: stable shard IDs, content hashes, AST/entity artifacts, checkpoints, incremental rebuilds, cross-shard imports, and portfolio summary.
+- Assessment/planning use application-level isolated specialist requests plus synthesis. Each role gets bounded evidence and a fresh request; no shared transcript is passed between specialists.
+- Per-Skill and per-role model selection is defined by `.legacy-modernization/agent-routing.json`; role route > Skill route > default, and explicit CLI `--model` overrides every role.
+- Run diagnostics use owner-only JSONL traces in `.legacy-modernization/logs/`. Record IDs, provider/model, inputs and hashes, timings, provider-reported usage only, and redacted errors; never log raw prompts, source data or secrets.
+- Compiler/LSP indexing, runtime lineage, baseline execution and controlled source migration still need separate runners, freshness/invalidation, isolation, audit and tests.
 
 ## Architecture boundaries
 

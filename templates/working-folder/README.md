@@ -9,6 +9,7 @@ The CLI creates this private control plane at `.legacy-modernization/` in the ta
 - `INTENT.md`: human-stated business problem, outcomes, track preference, constraints, non-goals, and owner.
 - `PREFLIGHT.md`: human-completed scope, environment/toolchain, previous attempts, source revision, prohibited paths/actions, and approval record. LLM assessment is blocked until this is approved.
 - `BASELINE.md`: baseline status and source/environment pin. Workspace initialization does not run a build or test.
+- `agent-routing.json`: per-Skill and per-specialist model profiles, concurrency cap, and summary budget. Profile names are logical routing tiers; model IDs are provider-specific.
 - `entities.json`: deterministic, provenance-preserving graph; initially empty.
 - `discovery.json` / `ast.json`: local inventory and parser evidence, generated before any LLM call.
 - `ASSESSMENT.md`: evidence-based assessment; generated after preflight approval.
@@ -32,6 +33,11 @@ The CLI creates this private control plane at `.legacy-modernization/` in the ta
 ├── entities.json
 ├── ASSESSMENT.md
 ├── MODERNIZATION_BRIEF.md
+├── agent-routing.json
+├── shards/
+│   ├── manifest.json
+│   ├── portfolio.json
+│   └── <shard-id>/checkpoint.json + ast.json + entities.json
 ├── baseline/                 # pinned baseline inputs, outputs, and manifests
 ├── evidence/
 │   ├── inventory/
@@ -46,7 +52,7 @@ The CLI creates this private control plane at `.legacy-modernization/` in the ta
 ├── equivalence/
 │   ├── canary/               # isolated mutation-sensitivity checks
 │   └── fresh/                # previously unused verification cases
-├── logs/
+├── logs/                      # correlated JSONL traces; prompt/source payloads are omitted
 ├── cache/
 └── scratch/
 ```
@@ -56,3 +62,22 @@ The CLI creates this private control plane at `.legacy-modernization/` in the ta
 A task is `done` only when every required check is done, each completed check has non-empty evidence, and dependencies are done. A human decision is a distinct task; writing a document or completing an LLM call is not approval. Every generated artifact should record source revision, tool/version, generation time, and evidence references. Mark dependent artifacts stale whenever their source revision or relevant inputs change.
 
 Keep the working folder local, owner-only, and ignored by Git. Do not store credentials, raw secrets, production data, or source snapshots here. Original source remains read-only unless a separately approved isolated execution design explicitly authorizes a bounded copy.
+
+
+## Model routing and context isolation
+
+The generated config contains logical `strong`, `balanced`, and `economy` profiles. Configure each with an exact provider model ID:
+
+```json
+{
+  "profiles": {
+    "strong": { "provider": "copilot", "model": "<exact Opus / Astra / Neon ID>" },
+    "balanced": { "provider": "copilot", "model": "<exact Sonnet / Sol ID>" },
+    "economy": { "provider": "tencent", "model": "<exact Haiku / Luna ID>" }
+  }
+}
+```
+
+These are illustrative model families, not portable aliases. The selected adapter must support the exact ID. Agent-role routing wins over Skill routing; Skill routing wins over the default profile; CLI `--model` overrides all roles. Assessment runs four isolated specialists plus synthesis; planning runs three specialists plus synthesis. Every specialist receives a fresh, bounded request rather than shared conversation history.
+
+Run logs are JSONL files at `logs/<run-id>.jsonl`. They record correlated run/trace/span IDs, model selection, input references/hashes, timing, output hashes, provider-reported usage, and redacted error stacks, but not raw prompts/source or secrets.

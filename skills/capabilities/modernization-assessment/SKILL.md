@@ -43,3 +43,8 @@ Use the provided file excerpts, discovery.json, ast.json, entities.json, INTENT.
 Generate ASSESSMENT.md with an executive summary, evidence coverage/confidence, technology fingerprint, architecture/module map, dependency observations, build/test readiness, documentation gaps, risks/unknowns, track comparison, recommendation, and pilot proposal. For large estates, include a repository/shard coverage table, cross-shard dependencies and unresolved edges, implicit data/runtime coupling, and a clear preliminary-vs-complete status. Cite every consequential claim and list the next bounded shard/evidence required.
 
 Do not invent call relations, business entities, test results, or deployment topology. Do not write code or claim source modifications. A human must approve the assessment and selected track before planning.
+
+
+## Isolated specialist execution
+
+The application orchestrator may use four independent fresh-context roles: architecture/module boundaries, dependencies/data flows, business rules/data boundaries, and risk challenge. Each receives only its bounded role-specific evidence pack; no shared transcript or hidden peer context is assumed. A synthesis request receives only bounded memos plus deterministic coverage facts. Specialist memos are untrusted analysis, not approvals. Route roles independently through `.legacy-modernization/agent-routing.json`.
