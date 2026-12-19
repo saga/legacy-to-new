@@ -38,7 +38,7 @@ Update checked-in examples under templates/working-folder/ when changing workspa
 
 ## Deterministic-first engineering
 
-Use code whenever behaviour is expressible as a deterministic algorithm. Prefer TypeScript/JavaScript for orchestration, file operations, schemas, task state, dependency checks, graph assembly, diffs, validation, rendering, and codemods; use Python for its standard-library AST and specialized offline analysis.
+Use code whenever behaviour is expressible as a deterministic algorithm. Prefer TypeScript/JavaScript and maintained libraries for orchestration, file operations, schemas, task state, dependency checks, graph assembly, diffs, validation, rendering, and codemods. Do not hand-write language parsers when a maintained grammar/parser package is available.
 
 Required order before any LLM assessment:
 1. Bounded, read-only repository inventory.
@@ -48,9 +48,10 @@ Required order before any LLM assessment:
 5. Only then may an LLM perform semantic interpretation.
 
 Current parser coverage:
-- JS / TS / JSX / TSX: TypeScript Compiler API.
-- Python: Python stdlib ast.
-- Other languages: explicitly record unsupported extensions until a tested AST or Tree-sitter grammar adapter exists. Never silently label unsupported files as parsed.
+- All source parsing uses the official `web-tree-sitter` WASM binding and prebuilt grammars/queries from `tree-sitter-wasm`.
+- Supported extensions are declared in `src/discovery/ast.ts`; grammar absence and unsupported extensions must remain explicit in `ast.json`.
+- Use each grammar's maintained `tags.scm` query for symbols/calls where available. A grammar without a tags query may still provide syntax structure, but must not be reported as having complete symbol/call extraction.
+- Tree-sitter is syntax-level evidence, not compiler-level type resolution. Do not claim a complete semantic call graph without a language-specific compiler/indexer.
 
 Do not ask an LLM to perform file walking, syntax parsing, symbol extraction, deterministic import resolution, stable ID generation, graph construction, task state changes, schema validation, mechanical source transformations, or test/diff aggregation.
 
@@ -84,9 +85,10 @@ Do not ask an LLM to perform file walking, syntax parsing, symbol extraction, de
 
 ## Development workflow
 
-- Use Node.js 22.13 or newer and TypeScript ESM.
-- TypeScript Compiler API is a runtime dependency because AST analysis is part of the CLI.
+- Use Node.js 22.13 or newer and TypeScript ESM. Pin direct npm dependencies to exact stable versions; avoid npm aliases and prerelease tags unless explicitly justified.
+- TypeScript is a development dependency for build/typecheck only. Tree-sitter WASM and its grammar bundle are runtime dependencies for static AST analysis.
+- Do not add a Python interpreter dependency for source parsing; discovery must remain self-contained within the Node.js runtime.
 - Keep YAML Skill frontmatter validated with the yaml parser. Do not add permissive parsing fallbacks.
-- Add tests for AST syntax errors, parser coverage, graph provenance/aliases, workflow metadata, task dependencies, human approval gates, schema changes, and security behaviour.
+- Add tests for Tree-sitter grammar coverage across representative languages, syntax errors, tag-query extraction, import evidence, graph provenance/aliases, workflow metadata, task dependencies, human approval gates, schema changes, and security behaviour.
 - Run npm run verify before considering changes complete.
 - Documentation and working-folder JSON templates must match runtime schemas.
