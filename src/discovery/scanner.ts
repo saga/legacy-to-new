@@ -54,7 +54,7 @@ const MANIFEST_NAMES = new Set([
 ]);
 
 const SECRET_PATH = /(^|[._-])(secret|secrets|credential|credentials|password|private|token|apikey|api-key)([._-]|$)/i;
-const SECRET_FILE = /^(\\.env($|\\.)|\\.npmrc$|\\.pypirc$|id_rsa|id_ed25519|known_hosts$)/i;
+const SECRET_FILE = /^(\.env($|\.)|\.npmrc$|\.pypirc$|id_rsa|id_ed25519|known_hosts$)/i;
 const SECRET_EXTENSION = new Set([".pem", ".p12", ".pfx", ".key", ".keystore", ".jks", ".cer", ".crt"]);
 
 export interface ScannedFile {
