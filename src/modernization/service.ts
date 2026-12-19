@@ -114,7 +114,7 @@ function coverageInstructions(): string {
     "If inventory, AST, parser support, graph records, or source excerpts are incomplete, scope findings to the observed subset, label the assessment preliminary, and list the exact shards and evidence needed next.",
     "Do not claim a complete system architecture, exhaustive dependency graph, complete business journey map, migration sequence, or delivery timeline from sampled records.",
     "Keep syntax-backed facts, compiler/LSP-resolved facts, runtime observations, and semantic hypotheses distinct. Cite source paths and line ranges for every consequential claim.",
-  ].join("\\n");
+  ].join("\n");
 }
 function buildRequest(
   prompt: string, skillInstructions: string, config: AppConfig, cwd: string,
