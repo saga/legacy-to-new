@@ -210,13 +210,13 @@ module.exports = grammar({
       kw("MOVE"), optional(kw("CORRESPONDING")), $.expression, kw("TO"), commaSep1($.expression),
     ),
 
-    if_statement: ($) => seq(
+    if_statement: ($) => prec.right(seq(
       kw("IF"), $.condition,
       optional(kw("THEN")),
       $.statement,
       optional(seq(kw("ELSE"), $.statement)),
       optional(kw("END-IF")),
-    ),
+    )),
 
     evaluate_statement: ($) => seq(
       kw("EVALUATE"), choice(kw("TRUE"), kw("FALSE"), $.expression),
