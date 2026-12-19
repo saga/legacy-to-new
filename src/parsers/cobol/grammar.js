@@ -240,14 +240,14 @@ module.exports = grammar({
       ),
     ),
 
-    call_statement: ($) => seq(
+    call_statement: ($) => prec.right(seq(
       kw("CALL"), choice($.identifier, $.literal),
       optional(seq(kw("USING"), commaSep1($.expression))),
       optional(seq(kw("RETURNING"), $.identifier)),
       optional(seq(kw("ON"), kw("EXCEPTION"), $.statement)),
       optional(seq(kw("NOT"), kw("ON"), kw("EXCEPTION"), $.statement)),
       optional(kw("END-CALL")),
-    ),
+    )),
 
     go_to_statement: ($) => seq(
       kw("GO"), kw("TO"), commaSep1($.identifier),
