@@ -343,6 +343,12 @@ module.exports = grammar({
     operator: ($) => choice(
       "+", "-", "*", "/", "**", "=", "<", ">", "<=", ">=", "<>",
       kw("AND"), kw("OR"), kw("NOT"), kw("IS"), kw("EQUAL"), kw("GREATER"), kw("LESS"),
+      seq(kw("NOT"), choice("=", kw("EQUAL"), kw("GREATER"), kw("LESS"))),
+      seq(kw("IS"), kw("NOT"), choice("=", kw("EQUAL"), kw("GREATER"), kw("LESS"))),
+      seq(kw("NOT"), kw("GREATER"), kw("THAN")),
+      seq(kw("NOT"), kw("LESS"), kw("THAN")),
+      seq(kw("GREATER"), kw("THAN")),
+      seq(kw("LESS"), kw("THAN")),
     ),
     punctuation: ($) => choice(",", ":", ";"),
     sentence_terminator: ($) => ".",

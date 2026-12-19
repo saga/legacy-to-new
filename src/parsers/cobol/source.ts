@@ -10,8 +10,13 @@ export function prepareCobolSource(source: string): string {
         return " ".repeat(line.length);
       }
       // 第 73 至 80 列是识别区，不进入编译源码；续行内容保留。
-      const sourceArea = body.slice(0, 65);
-      const identificationArea = body.slice(65);
+      // 部分仓库在标准序列区之后又带有一组导出行号；保留列宽但清空第二组行号。
+      const normalizedBody = body.replace(
+        /^([0-9]{6})(?=\\s+(?:IDENTIFICATION|ENVIRONMENT|DATA|PROCEDURE|PROGRAM-ID|EXEC|COPY|REPLACE|SELECT|FD|SD)\\b)/i,
+        "      ",
+      );
+      const sourceArea = normalizedBody.slice(0, 65);
+      const identificationArea = normalizedBody.slice(65);
       return "       " + sourceArea + " ".repeat(identificationArea.length);
     });
 }
