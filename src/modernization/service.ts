@@ -46,7 +46,7 @@ interface AgentCallContext {
   stage: string;
   cwd: string;
   inputRefs: string[];
-  parentSpanId?: string;
+  parentSpanId?: string | undefined;
   maxSummaryChars?: number;
 }
 
