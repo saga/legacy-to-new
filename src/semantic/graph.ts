@@ -349,7 +349,7 @@ function parseCobolSelects(content: string): Array<{ name: string; target: strin
 
 function parseMacroOperands(line: string): Record<string, string> {
   const result: Record<string, string> = {};
-  for (const match of line.matchAll(/([A-Z0-9#$@-]+)\\s*=\\s*(\\([^)]*\\)|'[^']*'|"[^"]*"|[^,\\s]+)/gi)) {
+  for (const match of line.matchAll(/([A-Z0-9#$@-]+)\s*=\s*(\([^)]*\)|'[^']*'|"[^"]*"|[^,\s]+)/gi)) {
     if (match[1] && match[2]) result[match[1].toUpperCase()] = cleanName(match[2]);
   }
   return result;
