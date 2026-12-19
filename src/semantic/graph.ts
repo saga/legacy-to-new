@@ -532,14 +532,14 @@ export async function buildSemanticGraph(
         const exec = /^\/\/([A-Z0-9#$@-]+)\s+EXEC\s+(?:PGM|PROC)=([A-Z0-9#$@.-]+)/i.exec(lineText);
         if (exec?.[2]) {
           const target = addNamedNode(/PROC=/i.test(lineText) ? "job" : "program", exec[2],
-            { path: file.path, line: lineNumber }, { jclStep: exec[1] });
+            { path: file.path, line: lineNumber }, { ...(exec[1] ? { jclStep: exec[1] } : {}) });
           addEdge(jobId, target, "invokes",
             { kind: "jcl", path: file.path, line: lineNumber, detail: "JCL EXEC " + exec[1] }, "high");
         }
         const dd = /^\/\/([A-Z0-9#$@-]+)\s+DD\b.*?\bDSN\s*=\s*([A-Z0-9.$#@-]+)/i.exec(lineText);
         if (dd?.[2]) {
           const target = addNamedNode("file_resource", dd[2], { path: file.path, line: lineNumber },
-            { jclDdName: dd[1] });
+            { ...(dd[1] ? { jclDdName: dd[1] } : {}) });
           const disp = /\bDISP\s*=\s*[\[(]?([A-Z]+)/i.exec(lineText)?.[1]?.toUpperCase();
           const relation = disp === "NEW" || disp === "MOD" ? "writes_file" : "reads_file";
           addEdge(jobId, target, relation,
