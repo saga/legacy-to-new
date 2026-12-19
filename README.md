@@ -37,13 +37,13 @@
 
 discover 不调用模型，顺序固定：
 
-1. TypeScript 实现只读文件清单和 manifest 检测。
-2. TypeScript / JavaScript 使用 TypeScript Compiler API；Python 使用本地 Python 标准库 ast。语法解析不执行目标代码。
-3. 用确定性 TypeScript 逻辑生成 files / symbols / packages / unresolved references 节点，以及 contains / imports / depends_on / calls 关系。
-4. 记录解析错误和尚未支持的扩展名；不伪装成完整调用图或业务知识图。
+1. TypeScript CLI 执行有边界的只读文件清单和 manifest 检测。
+2. 所有支持的源码统一使用官方 `web-tree-sitter` WASM runtime 和预编译 `tree-sitter-wasm` grammar；不运行目标仓库的脚本、构建钩子或本地编译过程。
+3. 语言 grammar 自带的 `tags.scm` 查询负责提取 class / function / method / call 等语法标签；对 TypeScript / TSX 补充标准 Tree-sitter query。import 节点由 grammar AST 定位，再提取模块字面量。
+4. 确定性逻辑生成 files / symbols / packages / unresolved references 节点，以及 contains / imports / depends_on / calls 关系；语法错误、query 不支持和未安装 grammar 都明确记录。
 5. 只有静态证据阶段完成且人工批准 PREFLIGHT.md 后，才允许 LLM 进行业务语义解释和迁移方案分析。
 
-TypeScript 7 原生 tsc 用于 build/typecheck；AST 工具通过 TypeScript 6 compatibility API 运行，这是 TypeScript 官方公布的 7.0 并行兼容模式。其他语言显式标记为 unsupported；可以通过经过测试的 AST 或 Tree-sitter grammar adapter 扩展。机械转换优先由 AST codemod/程序实现。
+当前 grammar 覆盖 JS / TS / JSX / TSX、Python、Java、Kotlin、Groovy、Scala、Go、Rust、C / C++、C#、PHP、Ruby、R、Objective-C、Swift、Dart、SQL、Protobuf、GraphQL 和 HCL / Terraform。个别 grammar 若没有上游 `tags.scm`，仍可提供语法树，但不会虚报已提取完整 symbol / call 信息。Tree-sitter 提供语法结构而非编译器级类型分析；跨文件类型绑定、反射、动态 dispatch 和完整 semantic call graph 仍需对应语言的 compiler / language-server indexer 补充。机械转换优先使用经过测试的 AST codemod/程序实现。
 
 ### 4. 迁移路径不是单一 upgrade
 
@@ -67,7 +67,6 @@ TypeScript 7 原生 tsc 用于 build/typecheck；AST 工具通过 TypeScript 6 c
 
 - Node.js >= 22.13
 - npm
-- Python 3：需要解析 Python 源码时使用；无法调用 Python 时会在 ast.json 中记录 parser error
 - Copilot：完成 Copilot SDK 支持的认证
 - Tencent：配置 CodeBuddy / WorkBuddy SDK 运行环境和认证
 
