@@ -37,9 +37,10 @@ The discovery path always runs in this order:
 
 1. **Repository inventory** — TypeScript file walking and manifest rules identify source/configuration files, exclude generated/dependency/secret files, and record truncation.
 2. **Static AST parsing** — no LLM, network, package scripts, compiler builds, or execution of target source code.
-   - TypeScript / JavaScript / TSX / JSX: TypeScript Compiler API.
+   - TypeScript / JavaScript / TSX / JSX: TypeScript Compiler API from the `typescript` runtime dependency (npm alias to `@typescript/typescript6`).
    - Python: Python standard-library `ast` module invoked as a bounded local subprocess.
-   - Other extensions are recorded as unsupported until a grammar/parser adapter is installed and tested. The workflow must not pretend these files were parsed.
+   - Other extensions are recorded as unsupported until an explicit tree-sitter grammar/parser adapter is installed and tested. The workflow must not pretend these files were parsed.
+   - The project retains TypeScript 7's native `tsc` executable via the `@typescript/native` alias for build and typecheck; TypeScript 6 compatibility API is imported only for AST traversal. This follows the official TypeScript 7 side-by-side migration guidance.
 3. **Entity graph** — deterministic construction from file inventory and AST facts. Initial entity types include files, declarations, packages, and unresolved syntactic references. Relations include `contains`, `imports`, `depends_on`, and `calls`.
 4. **Semantic assessment** — only now can the configured provider be invoked. It receives compact AST/graph summaries plus bounded, redacted source excerpts.
 
@@ -47,7 +48,7 @@ The parser is read-only. It never runs old build scripts, tests, install hooks, 
 
 ### Entity graph design
 
-The graph follows the entities-as-nodes and typed-relations-as-edges pattern in Anthropic's [Knowledge graph construction with Claude](https://platform.claude.com/cookbook/capabilities-knowledge-graph-guide). The Cookbook demonstrates LLM-assisted extraction and entity resolution over unstructured text. This project's first graph layer intentionally differs: repository files, declarations, import edges, and syntactic call sites are grounded in parsers and path/line evidence, so a model does not invent source-code structure.
+The graph follows the entities-as-nodes and typed-relations-as-edges pattern in Anthropic's [Knowledge graph construction with Claude](https://platform.claude.com/cookbook/capabilities-knowledge-graph-guide). That Cookbook demonstrates model-assisted entity extraction and entity resolution across unstructured text. This project's first graph layer intentionally differs: repository files, declarations, import edges, and syntactic call sites are grounded in parsers and path/line evidence, so a model does not invent source-code structure.
 
 Short names are aliases, not identity keys: two classes named `Service` in different modules remain distinct entities. Ambiguous/unresolved imports and call targets remain explicit. Future semantic enrichment may suggest business entities, canonical aliases, or relation summaries, but it must be stored as a separate attributed layer and must not overwrite deterministic AST facts.
 

@@ -26,7 +26,7 @@
 
 - [Workflow Skill](skills/workflows/legacy-modernization/SKILL.md) 的 YAML metadata 定义阶段、依赖、执行类型和 required checks。
 - [Capability Skills](skills/capabilities/) 定义每个阶段的行为与输出要求。
-- CLI 读取并校验 Skill，将其步骤生成 `tasks.json`，然后按依赖执行、记录检查项与证据。
+- CLI 读取并校验 Skill，将其步骤生成 `tasks.json`，然后按 Skill 顺序执行确定性步骤、记录检查项与证据。
 - SDK Provider 只负责文本生成；不管理流程状态、审批、工作区或产物生命周期。
 
 ### 静态 AST / 实体图先于 LLM
@@ -39,15 +39,15 @@
 4. 记录解析错误和尚未支持的扩展名；不伪装成已完成的调用图或业务知识图。
 5. 最后才允许 LLM 进行业务语义解释和迁移方案分析。
 
-其他语言先显式标记为 unsupported；可通过专用 AST 或 Tree-sitter grammar adapter 扩展。机械转换优先由 AST codemod/程序实现。
+TypeScript 7 原生 `tsc` 用于 build/typecheck；AST 工具通过 TypeScript 6 compatibility API 运行，这是 TypeScript 官方公布的 7.0 并行兼容模式。其他语言先显式标记为 unsupported；可通过专用 AST 或 Tree-sitter grammar adapter 扩展。机械转换优先由 AST codemod/程序实现。
 
 ## 环境
 
 - Node.js >= 22.13
 - npm
+- Python 3：需要解析 Python 源码时使用；无法调用 Python 时会在 `ast.json` 中记录 parser error
 - Copilot：完成 Copilot SDK 支持的认证
 - Tencent：配置 CodeBuddy / WorkBuddy SDK 运行环境和认证
-- Python 3：需要解析 Python 源码时使用；无法调用 Python 时会在 `ast.json` 中记录 parser error
 
 安装：
 
