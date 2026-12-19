@@ -1,81 +1,31 @@
-# Agent Orchestration, Model Routing, Tracing, and Shards
+# Agent 编排、模型路由、日志与分片
 
-## Design boundary
+## 1. 编排边界
 
-This repository uses task-specific orchestration at the application layer. It does not introduce a generic multi-agent framework or shared transcript manager. This follows the common-agent-lib research: reuse stable trace, cache and context contracts while retaining workflow/task ownership in the host application.
+工作流和任务状态由应用层拥有，不引入通用多智能体框架。评估由四个独立角色加一次综合生成组成；计划由三个独立角色加一次综合生成组成。
 
-## Isolated specialist execution
+每个角色使用独立请求和有限证据包，不共享对话历史。角色输出是待核验分析，不是事实、审批或执行结果。综合角色必须保留冲突和未知项。
 
-Assessment runs four independent requests: architecture/module boundaries; dependencies/data flows; business rules/data boundaries; risk challenge. A fifth request synthesizes only their bounded memos and deterministic coverage facts.
+## 2. 模型路由
 
-Planning runs three independent requests: package sequencing; equivalence/verification design; data/security/operations challenge. A fourth request synthesizes their memos into the reviewable plan.
+工作区初始化时创建 `.legacy-modernization/agent-routing.json`。配置包含逻辑档位、角色覆盖、并发上限和摘要长度。
 
-Each specialist receives a purpose-specific instruction, a bounded evidence pack (currently capped at 24,000 serialized characters), and a fresh provider request with no shared chat history. Each memo is capped at the configured summary budget (default 6,000 characters). Parallel calls are capped at three by default (allowed 1–8). Synthesis treats memos as untrusted analysis, resolves contradictions where evidence permits, and preserves unknowns. It cannot approve or change workflow task state.
+优先级：命令行 `--model` → 角色路由 → Skill 路由 → 默认档位。档位名只是配置标签，模型 ID 必须是对应提供方实际支持的名称，不做跨提供方别名转换。
 
-## Model routing
+## 3. 日志与敏感数据
 
-The engagement file `.legacy-modernization/agent-routing.json` is created by `init`. Example:
+日志位于 `.legacy-modernization/logs/`，使用 JSONL 并记录关联 ID、阶段、模型、耗时、输入哈希、输出哈希和脱敏错误。
 
-```json
-{
-  "schemaVersion": 1,
-  "defaultProfile": "balanced",
-  "profiles": {
-    "strong": { "provider": "copilot", "model": "<exact Opus / Astra / Neon ID supported by adapter>" },
-    "balanced": { "provider": "copilot", "model": "<exact Sonnet / Sol ID supported by adapter>" },
-    "economy": { "provider": "tencent", "model": "<exact Haiku / Luna ID supported by adapter>" }
-  },
-  "skills": { "modernization-assessment": "strong", "migration-planning": "strong" },
-  "agents": {
-    "assessment.risks": "economy",
-    "assessment.synthesis": "strong",
-    "planning.sequence": "balanced",
-    "planning.verification": "strong"
-  },
-  "maxParallelAgents": 3,
-  "maxSummaryChars": 6000
-}
-```
+不记录原始提示词、模型全文回复、源码片段、凭据或生产数据。敏感字段遮蔽需覆盖 camelCase、snake_case、kebab-case 和常见缩写。日志用于排障，不是业务审批证据。
 
-The labels are logical capability/cost tiers, not portable aliases. The configured model string is passed unchanged to the selected adapter; the adapter/account must support that exact ID. There is no implicit mapping between Opus / Neon / Astra / Sonnet / Sol / Luna / Haiku names and provider-specific IDs. A profile may omit provider/model and inherit the run's defaults.
+## 4. 分片规则
 
-Resolution order: CLI `--model` override (all roles) → exact agent-role route → Skill route → default profile. Profile provider/model values override environment/CLI provider defaults. If a profile switches providers without a model, the selected provider's own default model is used rather than reusing the other provider's model string.
+分片按清单 / 模块边界分组；超大模块通过路径哈希前缀确定性拆分。每片保存输入哈希、解析器指纹、AST / 图产物哈希和检查点。输入、解析器或产物变化时重新构建。
 
-## Logging and troubleshooting
+合并阶段按路径排序 AST，并在完整已观察清单上重建实体图，以解析跨片相对导入。历史分片目录可以保留，当前 manifest 才是有效集合。
 
-Every discovery/shard/assessment/planning run writes owner-only JSONL at `.legacy-modernization/logs/<run-id>.jsonl`. Events contain schema/event IDs, UTC timestamps, monotonic sequence, severity/name, run/trace/correlation IDs, command/workflow version, Node/platform, stage, specialist purpose, parent span IDs, provider/model/profile, timeout/duration/attempt, prompt and system-prompt hashes/byte counts, input artifact references, output hash/size/truncation, provider-reported usage when available, and redacted structured errors/stack traces.
+默认值：最多清点 100,000 个文件、目录深度 24、每片 500 个源码文件、并发 4。上限分别为 1,000,000、64、2,000 和 8。单文件上限 5 MiB。
 
-Raw prompt text, full model responses, source excerpts, tokens, secrets, and connection strings are not persisted. Missing provider usage remains unavailable; token use and costs are not estimated from text. Logs are operational diagnostics, not business audit or approval evidence.
+## 5. 尚未实现
 
-For a failure: find `run.failed`; correlate by traceId; inspect stage/purpose/model/timeout/error stack; compare input artifact references and hashes; then inspect shard manifest/checkpoint/output hashes. Use `--force` only after preserving the trace and checkpoint data.
-
-## Shard engine
-
-The planner filters source extensions supported by Tree-sitter, groups by the deepest directory containing a recognised package/build manifest, and falls back to the top-level source directory (or `_root`). Oversized groups are recursively split by SHA-256 path-prefix. Stable IDs combine normalized module, module hash and prefix; no LOC balancing is used.
-
-Each shard input hash covers sorted relative paths plus exact file bytes. Its checkpoint includes shard ID, input hash, parser fingerprint, AST/graph output hashes, timestamp and counters. Reuse requires matching checkpoint schema/identity, input/parser fingerprints, both output hashes, and basic AST/graph structure validation. Otherwise it is recomputed. Writes use owner-only atomic replacement.
-
-The merge path-sorts AST files and rebuilds the full entity graph against the full observed inventory, allowing relative imports to resolve across shard boundaries. Portfolio records input coverage/truncation, parse failures, unsupported extensions, cache hits/rebuilds, graph stats, cross-shard imports and prior shard IDs no longer active. Historical shard directories are retained; the manifest defines the current active shard set.
-
-Commands:
-
-```bash
-npm run shard -- /path/to/repo
-npm run shard -- /path/to/repo --max-files 100000 --max-depth 24 --shard-size 500 --concurrency 4
-npm run shard -- /path/to/repo --force
-```
-
-Bounds: max-files 1–1,000,000; max-depth 1–64; shard-size 1–2,000; concurrency 1–8. Per-file scanner cap remains 5 MiB.
-
-## Current non-goals
-
-The runner does not provide compiler/LSP reference resolution, runtime call traces, database/file/queue lineage, scheduler dependencies, full multi-repository stitching, complete COBOL semantic analysis, or dynamic dispatch/reflection resolution. Shard topology is only as complete as the scanner's inventory, grammar support and static import evidence. Business-rule extraction/review, baseline execution, controlled transformation and independent verification remain separate gated workflow stages.
-
-## common-agent-lib references
-
-- [README](research/common-agent-lib/README.md)
-- [PATTERNS](research/common-agent-lib/PATTERNS.md)
-- [Architecture design](research/common-agent-lib/architecture-design.md)
-- [Context assembly design](research/common-agent-lib/context-assembly-design.md)
-- [Copilot runtime](research/common-agent-lib/copilot-agent-runtime.md)
-- [CodeBuddy runtime](research/common-agent-lib/codebuddy-agent-runtime.md)
+当前没有自动启动编译器 / LSP、运行时采集、完整跨仓库拼接、完整 COBOL 语义分析、业务规则抽取、基线执行、代码转换或独立验证。分片结果仍受文件类型、扫描边界和语法覆盖限制。

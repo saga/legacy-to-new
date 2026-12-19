@@ -1,34 +1,29 @@
 ---
 name: migration-planning
-description: Convert an approved assessment into a track-specific, bounded modernization brief with evidence and verification gates.
+description: 根据已批准的评估生成有界、分路径、可验证的现代化计划。
 metadata:
   kind: capability
 ---
 
-# Migration Planning
+# 现代化计划
 
-Only run after a human has explicitly approved ASSESSMENT.md, including the scope and recommended modernization track.
+只有在人工批准 ASSESSMENT.md 后才能执行。
 
-## Required plan structure
+## 必需结构
 
-1. **Decision summary:** chosen track (uplift, transform, reimagine, rehost/replace, or investigate), alternatives considered, why the selected path is proportionate, and what evidence could change the decision.
-2. **Scope:** system boundary, in-scope/out-of-scope modules, data, integrations, non-goals, pinned legacy revision, and target versions/platform.
-3. **Readiness:** PREFLIGHT answers, source completeness, build/test toolchain status, baseline status, and what has not been executed. Do not imply baseline exists if it has not been captured.
-4. **Evidence model:** source-backed dependency DAG, topology/business-rule artifact availability, unresolved edges, assumptions, and evidence gaps.
-5. **Work packages:** small module/package units with bounded paths/symbols, dependencies, prerequisites, owner, risk, expected change, and acceptance criteria. For large estates, derive these from reviewed shard boundaries and cross-shard dependencies; include stable shard IDs, source revision, path overlap/shared contracts, dependency wave, and downstream invalidation scope.
-6. **Portfolio sequencing:** order work by business criticality, blast radius, data ownership, coupling, test maturity, operational windows, and business value using a human-approved rubric. Do not use LOC or complexity alone as a priority score. Separate discovery-only work from migration-ready packages; no complete roadmap may be approved while high-impact coverage gaps or dependencies are unresolved.
-7. **Track-specific method:**
-   - **Uplift:** pin the version/toolchain matrix; map only target-version deltas the source actually uses; create a dual-target harness; migrate one representative pilot; pause for approval; continue in dependency-aware batches.
-   - **Transform:** write characterization tests before edits; use idiomatic target-language patterns; keep old/new implementations side by side; use identical-input equivalence comparisons and a reversible test-sensitivity canary.
-   - **Reimagine:** mine an approved specification from reviewed rules/data/flows; draft an AI-native architecture; obtain an independent architecture critique and human approval before scaffolding.
-   - **Rehost/replace:** bound the slice and external contracts; compare migration, replacement, and coexistence options; do not pretend source-level equivalence where the implementation is intentionally replaced.
-8. **Verification:** map accepted P0/P1 rules and requirements to tests, define clean reruns, canary, fresh boundary cases, allowed differences, independent reviewer, and proof-pack contents.
-9. **Security and operations:** secrets quarantine, threat boundaries, dependency remediation, data migration, observability, rollout, rollback, and production-readiness owners.
-10. **Gates:** explicit human approvals before baseline commands, pilot, each dependency wave, rollout expansion, cutover, and any production-impacting action. Keep one representative pilot small enough for independent review; scale only after same-input parity and side-effect checks pass.
+1. 决策摘要：选择的路径、替代方案、理由和可能改变决策的新证据。
+2. 范围：系统边界、模块、数据、集成、非目标、固定源码版本和目标平台。
+3. 准备度：预检、源码完整度、构建 / 测试工具链和基线状态；不得假装已运行。
+4. 证据模型：依赖图、拓扑 / 业务规则产物、未解析边、假设和缺口。
+5. 工作包：有界路径 / 符号、依赖、前置条件、负责人、风险、变更和验收。
+6. 组合排序：考虑业务重要性、影响范围、数据归属、耦合、测试成熟度和运维窗口；不能只按代码量排序。
+7. 路径方法：
+   - 同栈升级：只分析源码实际使用到的破坏性变更，建立双版本测试和试点。
+   - 模块改造：先建立特征测试，再做新旧同输入等价对照。
+   - 重新设计：从已审阅规则形成规格，进行独立架构质疑并取得人工批准。
+   - 迁移部署 / 替换：明确切片、外部契约、数据迁移、并行期和退出证据。
+8. 验证：规则 / 测试映射、干净重跑、故障注入、新鲜边界样例、差异容差和独立审阅人。
+9. 安全与运维：秘密隔离、威胁边界、数据迁移、可观测性、发布和回滚。
+10. 门禁：基线命令、试点、各依赖波次、推广和切换前都必须有相应人工审批。
 
-Prefer code / AST / codemods for mechanical transformations. Use LLMs only when interpretation or ambiguous design trade-offs are required. A plan is a proposal, not execution authorization. If topology, rule review, or baseline artifacts are unavailable, record that limitation and make them explicit prerequisites rather than inventing evidence.
-
-
-## Isolated planning specialists
-
-The application orchestrator may use three fresh-context roles: work-package sequencing, equivalence/verification design, and data/security/operations challenge. Each receives a bounded evidence subset. A separate synthesis request combines their memos; do not feed the full repository or shared transcript to every role. Route roles through `.legacy-modernization/agent-routing.json`. All plans remain proposals and require human approval.
+机械变更优先使用代码、AST 和 codemod。语义设计才使用模型。计划是提案，不是源码修改授权。缺少拓扑、规则审阅或基线时，必须将其标为前置条件。

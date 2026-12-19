@@ -274,8 +274,8 @@ function allRuntimeSpans(payload: unknown): RuntimeSpan[] {
 }
 
 /**
- * Build a provenance-preserving semantic overlay. Compiler/LSP snapshots and OTLP spans
- * are imported as evidence; source pattern extraction is deliberately labelled as heuristic.
+ * 构建保留来源的语义证据叠加层。编译器 / LSP 快照和 OTLP 轨迹
+ * 作为外部证据导入；源码模式提取明确标记为启发式结果。
  */
 export async function buildSemanticGraph(
   rootPath: string,
@@ -342,7 +342,7 @@ export async function buildSemanticGraph(
     attributes?: SemanticNode["attributes"],
   ): string => addNode(kind, name, repositoryId, source, attributes);
 
-  // Preserve Tree-sitter call sites as syntax evidence; never re-label them as resolved.
+  // 保留 Tree-sitter 调用点作为语法证据，不得重新标记为已解析调用。
   for (const file of ast.files) {
     const fileId = addFile(file.path);
     for (const call of file.calls) {
@@ -624,7 +624,7 @@ export async function buildSemanticGraph(
     }
   }
 
-  // Import normalized compiler/LSP exports. These files are data and are never executed.
+  // 导入规范化编译器 / LSP 导出文件。这些文件只作为数据读取，不会执行。
   const evidenceSpecs: Array<{ name: string; kind: "compiler" | "lsp" | "cross-repository" }> = [
     { name: "compiler.json", kind: "compiler" }, { name: "lsp.json", kind: "lsp" },
     { name: "repositories.json", kind: "cross-repository" },
@@ -693,7 +693,7 @@ export async function buildSemanticGraph(
     }
   }
 
-  // Accept OpenTelemetry JSON export (resourceSpans/scopeSpans) or a compact spans array.
+  // 支持 OpenTelemetry JSON 导出（resourceSpans/scopeSpans）或精简 spans 数组。
   const runtimePath = join(root, evidenceDirectory, "runtime.json");
   try {
     const text = await readFile(runtimePath, "utf8");

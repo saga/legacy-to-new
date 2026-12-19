@@ -1,19 +1,19 @@
 ---
 name: entity-graph
-description: Build a provenance-preserving entity and relation graph from deterministic repository and AST facts.
+description: 从文件清单和 AST 建立带来源、置信度和未解析边的确定性关系图。
 metadata:
   kind: capability
 ---
 
-# Entity and Relation Graph
+# 实体与关系图
 
-Build a versioned directed graph using deterministic code.
+使用确定性代码构建有向关系图。
 
-- Entities: repository files, AST declarations, external packages, and unresolved syntactic references.
-- Relations: contains, imports, depends_on, and calls.
-- Every AST-backed entity and relation carries source path and line evidence where available.
-- Use deterministic IDs and alias indexes for qualified / unqualified symbol names. Never merge symbols solely because their short names match.
-- Unresolved relative imports and calls remain explicit unresolved references; never invent a target.
-- Keep provenance and confidence on every node/edge.
-- Semantic entity resolution, business-domain concepts, and richer profiles may be proposed later by an LLM, but must remain a separate enrichment layer and must not overwrite AST facts.
-- Persist the graph as `entities.json`.
+- 节点包含仓库文件、AST 声明、外部包和未解析引用。
+- 关系包括 contains、imports、depends_on 和 calls。
+- AST 证据尽可能保留源码路径与行号。
+- 使用稳定 ID 和别名索引；不能只因短名称相同就合并符号。
+- 相对导入无法定位时保留未解析节点，不猜测目标。
+- 每个节点和关系都保留来源与置信度。
+- 语义实体和领域概念必须放在独立增强层，不得覆盖 AST 事实。
+- 输出 entities.json。

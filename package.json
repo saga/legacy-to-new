@@ -3,27 +3,19 @@
   "version": "0.2.1",
   "private": true,
   "type": "module",
-  "description": "Skill-driven, evidence-first legacy application modernization workflow with static AST and entity graph analysis.",
+  "description": "面向遗留系统现代化的证据优先工作流工具",
   "engines": {
-    "node": ">=22.13"
+    "node": ">=26.0.0"
   },
   "bin": {
     "legacy-to-new": "./dist/cli.js"
   },
   "scripts": {
-    "dev": "tsx src/cli.ts",
+    "dev": "node --env-file-if-exists=.env --import tsx src/cli.ts",
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --import tsx --test test/*.test.ts",
-    "verify": "npm run build && npm run typecheck && npm test",
-    "init": "tsx src/cli.ts init",
-    "discover": "tsx src/cli.ts discover",
-    "assess": "tsx src/cli.ts assess",
-    "approve": "tsx src/cli.ts approve",
-    "plan": "tsx src/cli.ts plan",
-    "status": "tsx src/cli.ts status",
-    "shard": "tsx src/cli.ts shard",
-    "semantic": "tsx src/cli.ts semantic"
+    "verify": "npm run build && npm test",
+    "start": "node --env-file-if-exists=.env dist/cli.js"
   },
   "dependencies": {
     "@microsoft/copilot-sdk": "2.0.15",

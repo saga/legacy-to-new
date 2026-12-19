@@ -67,7 +67,8 @@ function compactDiscovery(snapshot: DiscoverySnapshot): Record<string, unknown> 
   return {
     rootName: snapshot.root.split(/[\\/]/).filter(Boolean).at(-1),
     capturedAt: snapshot.capturedAt, totalFiles: snapshot.totalFiles,
-    truncated: snapshot.truncated, languageCounts: snapshot.languageCounts,
+    truncated: snapshot.truncated, truncationReasons: snapshot.truncationReasons ?? [],
+    exclusions: snapshot.exclusions ?? null, languageCounts: snapshot.languageCounts,
     buildSystems: snapshot.buildSystems, manifests: snapshot.manifests, entryPoints: snapshot.entryPoints,
     samplePaths: paths.map((file) => ({ path: file.path, language: file.language, sizeBytes: file.sizeBytes })),
     sampleCoverage: { total: snapshot.files.length, included: paths.length,
@@ -158,7 +159,10 @@ function coverageFacts(
 ): Record<string, unknown> {
   const astPack = compactAst(ast), graphPack = compactEntities(graph);
   return {
-    inventory: { files: snapshot.totalFiles, observedRecords: snapshot.files.length, truncated: snapshot.truncated },
+    inventory: {
+      files: snapshot.totalFiles, observedRecords: snapshot.files.length, truncated: snapshot.truncated,
+      exclusions: snapshot.exclusions ?? null, truncationReasons: snapshot.truncationReasons ?? [],
+    },
     ast: astPack.coverage, unsupportedExtensions: ast.unsupportedExtensions,
     syntaxOrParserFailures: ast.files.filter((file) => file.status !== "parsed").length,
     entityGraph: graphPack.coverage,
@@ -446,7 +450,9 @@ export async function createMigrationPlan(
   const final = await generateForPurpose("planning.synthesis", prompt, planningSkill,
     provider, config, options, {
       stage: "migration-planning", cwd: rootPath,
-      inputRefs: [".legacy-modernization/MODERNIZATION_BRIEF.md", ".legacy-modernization/shards/portfolio.json"],
+      inputRefs: [".legacy-modernization/ASSESSMENT.md", ".legacy-modernization/discovery.json",
+        ".legacy-modernization/ast.json", ".legacy-modernization/entities.json",
+        ".legacy-modernization/shards/portfolio.json"],
       parentSpanId,
     });
   return final.text.trim() + "\n";

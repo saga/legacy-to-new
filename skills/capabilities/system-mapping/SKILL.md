@@ -1,33 +1,21 @@
 ---
 name: system-mapping
-description: Produce a source-grounded topology of modules, dependencies, entry points, data flows, and business journeys.
+description: 从源码和已批准证据建立模块拓扑、依赖、数据流和业务旅程地图。
 metadata:
   kind: capability
 ---
 
-# System Mapping
+# 系统映射
 
-## Purpose
+1. 以 discovery.json、ast.json 和 entities.json 为基础，不重复扫描或让模型重新生成语法事实。
+2. 识别可执行入口、作业、消息处理器、API、UI、持久化边界和外部集成。
+3. 从导入 / AST 关系推导模块依赖，明确未解析引用和动态分派。
+4. 将端到端旅程连接入口、应用服务、领域逻辑、数据对象和外部系统，并为每段提供路径 / 行号。
+5. 大仓库按部署单元、业务能力、交易 / 作业族或数据归属切分。
+6. 分层呈现源码导入、编译器 / LSP、契约、数据读写、作业顺序、配置 / 全局状态和运行时观察。
+7. 按文件 / 程序 → 模块 → 子系统 → 系统自底向上汇总，保留稳定 ID 和底层证据链接。
+8. 独立质疑缺失调用方、隐式写入、动态分派、共享数据、重试和跨片依赖。
+9. 分别报告 complete / partial / unavailable 覆盖；图表 HTML 只是视图，JSON 才是事实来源。
+10. 生成 HTML 时必须转义所有仓库派生内容，防止 XSS。
 
-Build a navigable model of what the system is, how it is wired, and how important business journeys cross module and data boundaries. Treat the map as a distinct evidence artifact, not a decorative diagram.
-
-## Method
-
-1. Start with `discovery.json`, `ast.json`, and `entities.json`. Do not re-scan the repository or ask an LLM to reproduce deterministic syntax facts.
-2. Identify executable entry points, scheduled jobs, message handlers, API routes, UI entry points, persistence boundaries, external integrations, and deployment/runtime boundaries when evidence exists.
-3. Derive module and package dependencies from AST/import evidence. Keep unresolved references and dynamic dispatch explicit; never turn a guessed edge into a fact.
-4. Trace end-to-end journeys through entry points, application services, domain logic, data objects, and external systems. Give each journey a stable ID and identify its source file/line evidence.
-5. Partition large systems into bounded map shards by deployable unit, package, business capability, transaction/job family, or data ownership. Preserve stable IDs, source revisions, path boundaries, owner, input hashes, coverage, unresolved links, and reviewer across shards. Shared data/contracts must be represented as explicit cross-cutting boundaries rather than hidden in one arbitrary shard.
-6. Build separate layers for source-level imports/calls, compiler/LSP-resolved references, API/event/message contracts, data reads/writes, scheduler/job ordering, file transfers, configuration/global state, and approved runtime observations. Static syntax edges must never be presented as runtime truth.
-7. Summarize bottom-up: file/program → module → subsystem/capability → system. Every higher-level statement must link to lower-level evidence; preserve both fact and inference with confidence.
-8. Run an independent challenge pass for missing callers, hidden writes, dynamic dispatch/reflection, shared tables/files, retry/restart behaviour, and inter-shard dependencies. Assign each unresolved high-impact edge an owner.
-9. Merge shard topology deterministically and report complete/partial/unavailable coverage separately by language, data store, interface, repository, and shard. A rendered HTML viewer is secondary to the JSON source.
-7. Review generated HTML for injection/XSS risks. Escape all repository-derived labels and text; do not interpolate untrusted source strings into executable script blocks.
-
-## Required output
-
-- `TOPOLOGY.json`: nodes, edges, flows, evidence, confidence, unresolved links, parser coverage, and generation revision.
-- `TOPOLOGY.html`: optional viewer generated from the JSON topology.
-- `DATA_OBJECTS.md`: data entities, owners if known, persistence locations, lifecycle, and upstream/downstream consumers.
-
-Every important claim must point to a repository-relative path and line range or be labelled as an assumption. Distinguish static dependency edges from semantic business-flow edges. Do not claim to have inspected runtime traffic or production topology unless evidence was supplied.
+输出 TOPOLOGY.json、可选 TOPOLOGY.html 和 DATA_OBJECTS.md。没有运行时证据时，不得声称掌握生产拓扑。

@@ -1,99 +1,41 @@
 ---
 name: semantic-dependency-analysis
-description: Build a provenance-labelled semantic dependency overlay from compiler, LSP, runtime, build, data, file, queue, job, COBOL, and cross-repository evidence.
+description: 在 AST 关系之上叠加编译器、LSP、运行时和静态候选证据。
 metadata:
   kind: capability
 ---
 
-# Semantic Dependency Analysis
+# 语义依赖证据
 
-## Purpose and boundary
+## 目标
 
-Produce `.legacy-modernization/semantic-graph.json` as an evidence overlay beside the existing Tree-sitter AST and entity graph. Do not overwrite `ast.json` or claim that the new overlay is a complete semantic model.
+建立独立于 entities.json 的 semantic-graph.json。每个关系保留来源类型、路径 / 行号、版本、细节和置信度，不覆盖原始语法证据。
 
-Run after repository discovery and AST/shard analysis:
+## 输入
 
-```bash
-npm run shard -- /path/to/repository
-npm run semantic -- /path/to/repository
-```
+从 .legacy-modernization/semantic-evidence/ 读取：
 
-The semantic command is deterministic and local. It does not start a compiler, language server, database, queue, scheduler, or target executable. Compiler/LSP/runtime exports must be supplied in the expected evidence directory.
+- compiler.json：编译器定义、引用、调用、继承等。
+- lsp.json：语言服务器解析的定义与引用。
+- runtime.json：经过批准和脱敏的 OpenTelemetry 轨迹。
+- repositories.json：跨仓库依赖登记。
 
-## Evidence precedence and confidence
+统一使用 schemaVersion: 1 和 edges 数组。端点可使用 repositoryId / repositoryUrl、file、symbol、usr、kind、name 和 line。导入文件必须验证大小、关系类型和边数限制。
 
-Preserve the evidence channel on every relation:
+## 内置模式
 
-- `compiler` / `lsp`: an external symbol index or language-server export, tied to a source revision and a stable symbol identity (for C/C++, prefer Clang USR plus compile database context).
-- `runtime`: an observed span or dependency event from an approved, sanitized runtime capture. It describes the captured workload and period, not all possible execution paths.
-- `build-manifest` / `cross-repository`: package, CMake, submodule, or explicitly exported repository edges.
-- `cobol` / `jcl`: language-specific source statements and job records found by bounded extractors.
-- `static-pattern`: literal API or SQL pattern matching; treat as a candidate and independently inspect the call and configuration context.
-- `tree-sitter-syntax`: syntax-only references. These are never compiler-resolved calls.
+仅提取 SQL 表、部分 C/C++ 文件 / 队列字面量、CMake FetchContent / find_package、vcpkg、Git 子模块，以及部分 COBOL / JCL 调用、数据和作业候选。
 
-High confidence is appropriate only when the source tool or syntax construct establishes the specific relationship. A syntactically plausible literal API hit can still be a false positive; do not promote it because an LLM agrees. Unknown or missing evidence must remain explicit.
+所有模式结果都属于静态候选。不能解析动态分派、宏、C++ 模板语义、动态资源名、存储过程、Copybook 替换、COBOL 数据流或调度日历。
 
-## Imported compiler and LSP evidence
+## 主机系统特别约束
 
-Place normalized JSON in `.legacy-modernization/semantic-evidence/compiler.json` or `lsp.json`:
+COBOL 的 IF、MOVE、COMPUTE、88 条件名等仅是分析线索。完整分析需要 Copybook 展开、源码映射、主机编译器 / 解析器，以及 DB2、CICS、MQ、VSAM 和调度器元数据。
 
-```json
-{
-  "schemaVersion": 1,
-  "producer": "clangd-index-exporter 0.1",
-  "revision": "full-source-commit-sha",
-  "edges": [
-    {
-      "source": {
-        "repositoryId": "repo-main",
-        "file": "src/FlightGearMain.cpp",
-        "symbol": "fgMain::initialize",
-        "usr": "c:@N@fgMain@F@initialize#"
-      },
-      "target": {
-        "repositoryId": "repo-main",
-        "file": "src/Subsystem.cpp",
-        "symbol": "Subsystem::init",
-        "usr": "c:@N@Subsystem@F@init#"
-      },
-      "type": "calls",
-      "location": { "file": "src/FlightGearMain.cpp", "line": 120 },
-      "confidence": "high"
-    }
-  ]
-}
-```
+## 运行时数据
 
-Supported relation names include `calls`, `references`, `inherits`, `implements`, `depends_on`, `reads_data`, `writes_data`, `reads_file`, `writes_file`, `publishes`, `subscribes`, `invokes`, `copies`, `performs`, `schedules`, and `triggers`. An endpoint can use `kind`, `name`, `repositoryId` or `repositoryUrl`, `file`, `symbol`, `usr`, and `line`. The normalizer accepts `source/target` or `from/to`, and `type` or `relation`.
+只允许导入获批的测试 / 试点脱敏轨迹。记录采样范围和缺口，不导入凭据、用户身份、生产载荷或敏感 SQL。
 
-This project currently imports normalized compiler/LSP edges; it does not invoke clangd or build a Clang index itself. For CMake-based C++ projects, generate a compilation database with CMake's `CMAKE_EXPORT_COMPILE_COMMANDS` option, then use clangd/Clang tooling with that exact compile configuration to produce or export resolved symbol/reference edges. Do not treat an index built without the right defines, include paths, generated headers, target, or source revision as authoritative.
+## 输出
 
-## Cross-repository evidence
-
-Place a normalized `schemaVersion: 1` `edges` document in `.legacy-modernization/semantic-evidence/repositories.json`. Use `repositoryId` consistently for each repository endpoint; `repositoryUrl` is accepted where no registry ID exists. Export explicit source-to-target repository edges from submodules, CMake FetchContent, package manifests, API clients, generated SDKs, and shared contracts. A repository link alone proves a configured dependency, not that a runtime path actually invokes it.
-
-The local extractor also recognizes `.gitmodules`, CMake `FetchContent_Declare` / `find_package`, and `vcpkg.json` dependencies. These are manifest relationships, not symbol-resolved project dependencies.
-
-## Runtime lineage
-
-Place a sanitized OpenTelemetry JSON export at `.legacy-modernization/semantic-evidence/runtime.json`. The importer accepts standard OTLP JSON `resourceSpans/scopeSpans/spans` or a compact top-level `spans` array with `spanId`, `parentSpanId`, `name`, `attributes`, and optional `resource`.
-
-Useful attributes include `service.name`, `code.filepath`, `code.function.name`, `db.sql.table`, `db.operation.name`, `messaging.destination.name`, `messaging.operation.type`, `file.path`, and `file.operation`. The graph can connect observed parent/child spans to service/symbol nodes and data, queue, and file resources.
-
-Collect traces only with system-owner approval. Remove credentials, user identifiers, production data, and sensitive SQL values before import. Record workload, environment, time window, sampling policy, and missing instrumentation separately. A span absence is not evidence of an absent dependency.
-
-## DB, files, queues, and scheduler patterns
-
-The local pass inspects bounded source/config files for SQL table references, common C/C++ literal file I/O and queue API patterns, and simple scheduler configuration markers. It also captures COBOL/JCL candidates:
-
-- COBOL: PROGRAM-ID, literal/dynamic CALL, PERFORM paragraph candidates, COPY, SELECT/ASSIGN, embedded SQL, CICS LINK/XCTL, and READQ/WRITEQ TS.
-- JCL/PROC: JOB, EXEC PGM/PROC, DD DSN, and basic DISP read/write intent.
-- COBOL business-rule candidates: 88-level names, data declarations, IF/WHEN/EVALUATE conditions, and MOVE/COMPUTE/arithmetic/data-operation statements.
-
-These extractors are not full parsers. They do not expand macros/copybooks, resolve variable file names or dynamic SQL, infer queue names from configuration injection, resolve JCL symbolic parameters/PROC expansion/scheduler calendars, or prove the business meaning of a COBOL field. Report coverage and unresolved cases. Require a maintained compiler/parser and independent human review for critical interfaces.
-
-## Required report
-
-For each important edge, record source/target identity, edge type, evidence channel, revision, source location or span, confidence, validation owner, and status (confirmed/candidate/unresolved). Summarize coverage by repository, language, shard, and evidence channel. Separate confirmed dependencies from static candidates and unknown boundaries. Call out incomplete compiler databases, unsupported languages, unindexed repositories, unobserved runtime paths, and copybook/job expansions that were not resolved.
-
-A semantic graph is a navigation and risk-discovery asset. It is not a proof of business equivalence, production topology, or exhaustive system completeness.
+semantic-graph.json，包含节点、边、未决项、COBOL 规则候选、证据覆盖和统计。候选关系不能视为编译器证明或已获业务负责人批准的规则。

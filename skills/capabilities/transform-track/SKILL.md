@@ -1,18 +1,18 @@
 ---
 name: transform-track
-description: Transform a legacy module into an idiomatic target implementation while preserving characterized behaviour.
+description: 在保留已确认行为的前提下，有界地改造遗留模块。
 metadata:
   kind: capability
 ---
 
-# Transform Track
+# 模块改造路径
 
-1. Select one bounded module and map its incoming/outgoing contracts, data objects, and accepted business rules.
-2. Before changing code, create characterization tests from observed legacy behaviour, including errors, null/empty cases, rounding, ordering, time boundaries, and side effects.
-3. Run the tests on the unchanged legacy module and prove the tests can detect a deliberate fault using a reversible canary in an isolated copy.
-4. Write a module plan and obtain human approval. Use AST codemods and deterministic scripts for mechanical edits; use an LLM only for semantic redesign where interpretation is required.
-5. Preserve a side-by-side implementation and an equivalence harness. Run the old and new module on identical controlled inputs and compare outputs with domain-approved tolerances.
-6. Record every intentional difference and its human owner/approval. Review target architecture independently after each pilot module.
-7. Scale to the next dependency-ready module only after the pilot passes acceptance and rollback checks.
+1. 选择一个有界模块，明确输入 / 输出契约、数据对象和已接受业务规则。
+2. 修改前建立特征测试，覆盖异常、空值、精度、排序、时间边界和副作用。
+3. 在未修改的旧模块上运行测试，并在隔离副本中用可逆故障证明测试灵敏度。
+4. 编写模块计划并取得人工批准；机械编辑优先使用 AST codemod。
+5. 保留新旧实现并行及等价测试工具，对相同受控输入比较输出与副作用。
+6. 每个有意差异都需负责人确认；每个试点都需独立架构审阅。
+7. 只有试点通过验收和回滚检查后，才能处理下一个依赖就绪模块。
 
-Required output: module-scoped transformation notes, characterization fixtures/tests, equivalence evidence, and reviewable diffs. Never modify the source tree or execute a migration without the disabled controlled-execution gate being explicitly implemented and approved.
+输出模块说明、特征测试、等价证据和可审阅差异。受控执行阶段未启用前，不得修改用户源码。

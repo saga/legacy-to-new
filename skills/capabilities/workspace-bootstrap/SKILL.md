@@ -1,26 +1,27 @@
 ---
 name: workspace-bootstrap
-description: Initialize the private, versioned engagement workspace and its decision/evidence structure.
+description: 创建私有、带版本的现代化工作区及其决策和证据目录。
 metadata:
   kind: capability
 ---
 
-# Workspace Bootstrap
+# 工作区初始化
 
-Create `.legacy-modernization/` under the target repository. It is the control plane for one modernization engagement.
+在目标仓库下创建 .legacy-modernization/，作为一次现代化工作的控制面。
 
-## Required control files
+## 控制文件
 
-- `context.json`: schema-versioned engagement record, source path/revision/access boundary, modernization intent/track, preflight and baseline status, workflow version, current task, and artifact registry.
-- `tasks.json`: tasks loaded from the authoritative Workflow Skill; dependencies, enabled state, required checks, evidence, timestamps, and notes.
-- `INTENT.md`: human-readable problem statement, desired outcomes, constraints, non-goals, and initial track preference.
-- `PREFLIGHT.md`: human answers for scope, environment, custom toolchain, source revision, previous attempts, owner, and prohibited actions. Unanswered values remain explicit.
-- `entities.json`: initially empty versioned deterministic graph.
+- context.json：目标路径、源码边界、现代化意图、预检 / 基线状态和工作流版本。
+- tasks.json：工作流任务图、依赖、启用状态、检查项、证据和时间戳。
+- INTENT.md：业务问题、期望结果、约束、非目标和首选路径。
+- PREFLIGHT.md：范围、环境、工具链、源码版本、历史尝试、负责人和禁止操作。
+- entities.json：初始为空的版本化实体关系图。
+- agent-routing.json：模型档位和角色路由。
 
-## Evidence layout
+## 目录
 
-Create dedicated directories for baseline snapshots; inventory/AST/topology/rules/build/tests/verification/security evidence; sharded rule extraction; equivalence canaries and fresh cases; logs; cache; and scratch data.
+创建 baseline、inventory / AST / topology / rules / build / tests / verification / security、业务规则分片、等价验证、日志、缓存和临时目录。
 
-All paths and writes are local. Create the workspace and subdirectories with owner-only permissions where supported. Write individual artifacts atomically with restrictive file permissions. The workspace must be ignored by Git; never commit engagement contents, credentials, secret-bearing source snapshots, or raw production data.
+所有路径和写入都必须限制在工作区内，拒绝符号链接，文件采用原子写入和受限权限。工作区必须被 Git 忽略，不得保存凭据、原始生产数据或完整源码快照。
 
-Do not copy the user's source tree during bootstrap. Record its path as read-only. A future isolated copy or worktree requires a separate approved execution design.
+初始化不复制源码树，也不执行构建、测试或安装。源码保持只读。

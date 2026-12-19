@@ -36,8 +36,8 @@ function managedSessionEnvironment(): Record<string, string | undefined> | undef
   const managed = Boolean(process.env.CODEBUDDY_SESSION_ID || process.env.WORKBUDDY_CONFIG_DIR);
   if (!managed) return undefined;
 
-  // The SDK's child CLI must not inherit the host IDE session's service port or config root.
-  // Values are deliberately unset, not copied into another process.
+  // SDK 启动的子 CLI 不得继承宿主 IDE 会话的服务端口或配置根目录。
+  // 这些变量会被主动清空，不会复制给子进程。
   return {
     CODEBUDDY_SERVICE_PROXY_URL: undefined,
     CODEBUDDY_HOST: undefined,
@@ -50,8 +50,8 @@ function managedSessionEnvironment(): Record<string, string | undefined> | undef
 }
 
 /**
- * Text-only Tencent adapter following common-agent-lib's query() boundary:
- * no loaded settings / Skills / MCP, no tools, one turn, no persisted session.
+ * 遵循 common-agent-lib 的 query() 边界的腾讯文本适配器：
+ * 不加载设置、Skill 或 MCP；不开放工具；只执行一轮；不持久化会话。
  */
 export class TencentProvider implements AgentProvider {
   readonly id = "tencent" as const;

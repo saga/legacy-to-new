@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, symlink, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -21,7 +21,7 @@ test("artifacts are atomically written with owner-only permissions", async () =>
 test("artifact names cannot escape the output directory", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-artifacts-path-"));
   try {
-    await assert.rejects(writeArtifact(root, "../outside.md", "not allowed"), /Invalid artifact name/);
+    await assert.rejects(writeArtifact(root, "../outside.md", "not allowed"), /产物名称不合法/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -35,7 +35,35 @@ test("workspace files support nested shard artifacts and reject path traversal",
     assert.match((await readWorkspaceFile(root, "shards/shard-a/checkpoint.json"))!, /"ok": true/);
     await appendWorkspaceFile(root, "logs/run.jsonl", "{\"sequence\":1}\n");
     assert.match((await readWorkspaceFile(root, "logs/run.jsonl"))!, /sequence/);
-    await assert.rejects(writeWorkspaceFile(root, "../outside.json", "{}"), /Invalid workspace file path/);
-    await assert.rejects(readWorkspaceFile(root, "shards/../../outside.json"), /Invalid workspace file path/);
+    await assert.rejects(writeWorkspaceFile(root, "../outside.json", "{}"), /工作区路径包含非法片段/);
+    await assert.rejects(readWorkspaceFile(root, "shards/../../outside.json"), /工作区路径包含非法片段/);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+test("工作区目录和文件中的符号链接必须被拒绝", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-artifacts-symlink-"));
+  const outside = await mkdtemp(join(tmpdir(), "legacy-artifacts-outside-"));
+  try {
+    await mkdir(join(root, ".legacy-modernization"), { recursive: true });
+    await symlink(outside, join(root, ".legacy-modernization", "shards"));
+    await assert.rejects(
+      writeWorkspaceFile(root, "shards/escape.json", "不应写出工作区"),
+      /符号链接/,
+    );
+    await assert.rejects(
+      readWorkspaceFile(root, "shards/escape.json"),
+      /符号链接/,
+    );
+
+    const externalFile = join(outside, "keep.txt");
+    await writeFile(externalFile, "原始内容");
+    await symlink(externalFile, join(root, ".legacy-modernization", "linked.txt"));
+    await assert.rejects(writeArtifact(root, "linked.txt", "覆盖内容"), /符号链接/);
+    await assert.rejects(readArtifact(root, "linked.txt"), /符号链接/);
+    assert.equal(await readFile(externalFile, "utf8"), "原始内容");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(outside, { recursive: true, force: true });
+  }
 });

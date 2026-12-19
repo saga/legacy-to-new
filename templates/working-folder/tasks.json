@@ -4,7 +4,7 @@
   "tasks": [
     {
       "id": "workspace-init",
-      "title": "Initialize engagement workspace and decision records",
+      "title": "初始化项目工作区与决策记录",
       "skill": "workspace-bootstrap",
       "mode": "deterministic",
       "dependsOn": [],
@@ -13,7 +13,7 @@
       "checks": [
         {
           "id": "context-created",
-          "description": "context.json records the engagement, source boundary, intent, workflow version, and artifact registry",
+          "description": "已创建目标、源码边界、意图、工作流版本和产物登记",
           "required": true,
           "status": "done",
           "evidence": [
@@ -23,7 +23,7 @@
         },
         {
           "id": "tasks-created",
-          "description": "tasks.json contains the workflow task graph and required evidence checks",
+          "description": "已创建工作流任务图和必需证据检查项",
           "required": true,
           "status": "done",
           "evidence": [
@@ -33,7 +33,7 @@
         },
         {
           "id": "decision-records-created",
-          "description": "INTENT.md and PREFLIGHT.md are created with unanswered fields explicit",
+          "description": "已创建意图和预检模板，未回答字段明确标记",
           "required": true,
           "status": "done",
           "evidence": [
@@ -44,7 +44,7 @@
         },
         {
           "id": "evidence-layout-created",
-          "description": "baseline, evidence, shards, equivalence, logs, and scratch directories are initialized",
+          "description": "已创建基线、证据、分片、等价验证、日志和临时目录",
           "required": true,
           "status": "done",
           "evidence": [
@@ -54,7 +54,7 @@
         },
         {
           "id": "entities-created",
-          "description": "entities.json exists as an empty versioned graph",
+          "description": "已创建带版本号的空实体图",
           "required": true,
           "status": "done",
           "evidence": [
@@ -69,7 +69,7 @@
     },
     {
       "id": "repository-discovery",
-      "title": "Read-only repository inventory",
+      "title": "只读清点仓库",
       "skill": "repository-discovery",
       "mode": "deterministic",
       "dependsOn": [
@@ -80,7 +80,7 @@
       "checks": [
         {
           "id": "discovery-written",
-          "description": "discovery.json records bounded inventory, stack fingerprints, manifests, and exclusions",
+          "description": "清点结果记录文件、技术栈、清单、排除项和覆盖范围",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -91,7 +91,7 @@
     },
     {
       "id": "static-ast-analysis",
-      "title": "Static AST and dependency evidence (no LLM)",
+      "title": "静态 AST 与依赖证据分析",
       "skill": "ast-analysis",
       "mode": "deterministic",
       "dependsOn": [
@@ -102,14 +102,14 @@
       "checks": [
         {
           "id": "ast-written",
-          "description": "ast.json records supported parsers, declarations, imports, calls, and diagnostics",
+          "description": "AST 记录解析器、声明、导入、调用点和诊断",
           "required": true,
           "status": "pending",
           "evidence": []
         },
         {
           "id": "parser-coverage-recorded",
-          "description": "unsupported extensions, parse errors, and coverage limits are explicit",
+          "description": "已记录不支持的扩展名、解析错误和覆盖限制",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -120,7 +120,7 @@
     },
     {
       "id": "entity-graph",
-      "title": "Deterministic entity and relation graph",
+      "title": "构建确定性实体关系图",
       "skill": "entity-graph",
       "mode": "deterministic",
       "dependsOn": [
@@ -131,7 +131,7 @@
       "checks": [
         {
           "id": "entities-written",
-          "description": "entities.json contains AST-backed entities, typed relations, aliases, and provenance",
+          "description": "实体图包含 AST 实体、类型化关系、别名和来源",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -142,7 +142,7 @@
     },
     {
       "id": "preflight-review",
-      "title": "Human preflight and source-boundary approval",
+      "title": "人工预检与源码边界审批",
       "skill": "human-review",
       "mode": "human",
       "dependsOn": [
@@ -153,7 +153,7 @@
       "checks": [
         {
           "id": "preflight-approved",
-          "description": "Human completed and approved PREFLIGHT.md including scope, environment, previous attempts, and off-limits boundaries",
+          "description": "人工确认范围、环境、历史尝试、负责人和禁止操作",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -164,7 +164,7 @@
     },
     {
       "id": "assessment",
-      "title": "Evidence-based modernization assessment",
+      "title": "生成证据驱动的现代化评估",
       "skill": "modernization-assessment",
       "mode": "llm",
       "dependsOn": [
@@ -175,7 +175,7 @@
       "checks": [
         {
           "id": "assessment-written",
-          "description": "ASSESSMENT.md identifies facts, hypotheses, unknowns, risks, options, and a bounded pilot",
+          "description": "评估区分事实、假设、未知、风险、路径和有界试点",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -186,7 +186,7 @@
     },
     {
       "id": "assessment-review",
-      "title": "Human assessment and track recommendation review",
+      "title": "人工审阅评估与现代化路径",
       "skill": "human-review",
       "mode": "human",
       "dependsOn": [
@@ -197,7 +197,7 @@
       "checks": [
         {
           "id": "assessment-approved",
-          "description": "Human approved the assessment, scope, and recommended modernization track",
+          "description": "人工批准评估范围、建议路径和关键假设",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -208,7 +208,7 @@
     },
     {
       "id": "migration-planning",
-      "title": "Bounded modernization brief and migration plan",
+      "title": "生成有界现代化计划",
       "skill": "migration-planning",
       "mode": "llm",
       "dependsOn": [
@@ -219,7 +219,7 @@
       "checks": [
         {
           "id": "plan-written",
-          "description": "MODERNIZATION_BRIEF.md defines work packages, gates, acceptance evidence, rollback, and owners",
+          "description": "计划定义工作包、门禁、验收证据、回滚和负责人",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -230,7 +230,7 @@
     },
     {
       "id": "migration-plan-review",
-      "title": "Human approval of modernization plan",
+      "title": "人工批准现代化计划",
       "skill": "human-review",
       "mode": "human",
       "dependsOn": [
@@ -241,7 +241,7 @@
       "checks": [
         {
           "id": "plan-approved",
-          "description": "Human approved the selected track, pilot, rollout boundaries, and verification plan",
+          "description": "人工批准路径、试点、推广边界和验证计划",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -252,7 +252,7 @@
     },
     {
       "id": "system-mapping",
-      "title": "Module topology and business-journey mapping",
+      "title": "模块拓扑与业务旅程映射",
       "skill": "system-mapping",
       "mode": "llm",
       "dependsOn": [
@@ -263,7 +263,7 @@
       "checks": [
         {
           "id": "topology-written",
-          "description": "TOPOLOGY.json and DATA_OBJECTS.md have path-and-line provenance",
+          "description": "拓扑和数据对象包含源码路径与行号证据",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -271,12 +271,12 @@
       ],
       "updatedAt": "{{iso-8601}}",
       "notes": [
-        "Disabled by workflow Skill; its runner and safety/evidence prerequisites are not implemented."
+        "该阶段尚未启用：执行器及安全、证据前置条件尚未实现。"
       ]
     },
     {
       "id": "business-rule-extraction",
-      "title": "Sharded business-rule extraction and independent challenge pass",
+      "title": "分片业务规则抽取与独立质疑",
       "skill": "business-rules-extraction",
       "mode": "llm",
       "dependsOn": [
@@ -287,7 +287,7 @@
       "checks": [
         {
           "id": "business-rules-written",
-          "description": "BUSINESS_RULES.md contains cited Given/When/Then rules and second-pass outcomes",
+          "description": "业务规则包含 Given/When/Then、来源和二次复核结果",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -295,12 +295,12 @@
       ],
       "updatedAt": "{{iso-8601}}",
       "notes": [
-        "Disabled by workflow Skill; its runner and safety/evidence prerequisites are not implemented."
+        "该阶段尚未启用：执行器及安全、证据前置条件尚未实现。"
       ]
     },
     {
       "id": "business-rule-review",
-      "title": "Human review of recovered business rules",
+      "title": "人工确认业务规则",
       "skill": "human-review",
       "mode": "human",
       "dependsOn": [
@@ -311,7 +311,7 @@
       "checks": [
         {
           "id": "business-rules-approved",
-          "description": "Business owners confirmed, rejected, or marked rules unresolved",
+          "description": "业务负责人确认、拒绝、合并或保留未决规则",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -319,12 +319,12 @@
       ],
       "updatedAt": "{{iso-8601}}",
       "notes": [
-        "Disabled by workflow Skill; its runner and safety/evidence prerequisites are not implemented."
+        "该阶段尚未启用：执行器及安全、证据前置条件尚未实现。"
       ]
     },
     {
       "id": "baseline-capture",
-      "title": "Reproducible legacy baseline capture",
+      "title": "采集可复现的遗留系统基线",
       "skill": "modernization-baseline",
       "mode": "deterministic",
       "dependsOn": [
@@ -335,7 +335,7 @@
       "checks": [
         {
           "id": "baseline-recorded",
-          "description": "BASELINE.md and raw build/test evidence are pinned to source revision and environment",
+          "description": "基线和原始构建测试证据绑定源码版本与环境",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -343,12 +343,12 @@
       ],
       "updatedAt": "{{iso-8601}}",
       "notes": [
-        "Disabled by workflow Skill; its runner and safety/evidence prerequisites are not implemented."
+        "该阶段尚未启用：执行器及安全、证据前置条件尚未实现。"
       ]
     },
     {
       "id": "version-delta-analysis",
-      "title": "Target-version breaking-change catalog (uplift track)",
+      "title": "分析目标版本破坏性变更",
       "skill": "version-delta-analysis",
       "mode": "llm",
       "dependsOn": [
@@ -359,7 +359,7 @@
       "checks": [
         {
           "id": "delta-catalog-written",
-          "description": "DELTA_CATALOG.md maps only actually used breaking changes to source call sites",
+          "description": "变更目录只映射源码实际使用到的破坏性变更",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -367,12 +367,12 @@
       ],
       "updatedAt": "{{iso-8601}}",
       "notes": [
-        "Disabled by workflow Skill; its runner and safety/evidence prerequisites are not implemented."
+        "该阶段尚未启用：执行器及安全、证据前置条件尚未实现。"
       ]
     },
     {
       "id": "transform-characterization",
-      "title": "Characterization tests before module transformation",
+      "title": "模块改造前的特征测试",
       "skill": "transform-track",
       "mode": "deterministic",
       "dependsOn": [
@@ -383,7 +383,7 @@
       "checks": [
         {
           "id": "characterization-recorded",
-          "description": "Legacy behaviour is pinned by characterization and equivalence fixtures before edits",
+          "description": "修改前已固定遗留行为和等价测试样例",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -391,12 +391,12 @@
       ],
       "updatedAt": "{{iso-8601}}",
       "notes": [
-        "Disabled by workflow Skill; its runner and safety/evidence prerequisites are not implemented."
+        "该阶段尚未启用：执行器及安全、证据前置条件尚未实现。"
       ]
     },
     {
       "id": "reimagine-specification",
-      "title": "Specification mining and target architecture critique (reimagine track)",
+      "title": "重新设计规格与目标架构",
       "skill": "reimagine-track",
       "mode": "llm",
       "dependsOn": [
@@ -407,7 +407,7 @@
       "checks": [
         {
           "id": "target-spec-approved",
-          "description": "AI_NATIVE_SPEC.md and REIMAGINED_ARCHITECTURE.md pass separate human checkpoints",
+          "description": "新规格和目标架构经过独立评审和人工审批",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -415,12 +415,12 @@
       ],
       "updatedAt": "{{iso-8601}}",
       "notes": [
-        "Disabled by workflow Skill; its runner and safety/evidence prerequisites are not implemented."
+        "该阶段尚未启用：执行器及安全、证据前置条件尚未实现。"
       ]
     },
     {
       "id": "security-hardening",
-      "title": "Secret quarantine, security assessment, and reviewed remediation",
+      "title": "安全加固与脱敏修复建议",
       "skill": "security-hardening",
       "mode": "llm",
       "dependsOn": [
@@ -431,7 +431,7 @@
       "checks": [
         {
           "id": "security-findings-reviewed",
-          "description": "SECURITY_FINDINGS.md and any patch are reviewed without exposing secrets",
+          "description": "安全发现及修复建议经人工审阅且不暴露秘密",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -439,12 +439,12 @@
       ],
       "updatedAt": "{{iso-8601}}",
       "notes": [
-        "Disabled by workflow Skill; its runner and safety/evidence prerequisites are not implemented."
+        "该阶段尚未启用：执行器及安全、证据前置条件尚未实现。"
       ]
     },
     {
       "id": "controlled-execution",
-      "title": "Isolated, allowlisted modernization execution",
+      "title": "隔离环境中的受控执行",
       "skill": "controlled-execution",
       "mode": "deterministic",
       "dependsOn": [
@@ -455,7 +455,7 @@
       "checks": [
         {
           "id": "execution-enabled",
-          "description": "Isolated executor, file/tool allowlists, credential isolation, audit, and rollback are implemented and tested",
+          "description": "隔离执行器、工具白名单、凭据隔离、审计和回滚已实现并测试",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -463,12 +463,12 @@
       ],
       "updatedAt": "{{iso-8601}}",
       "notes": [
-        "Disabled by workflow Skill; its runner and safety/evidence prerequisites are not implemented."
+        "该阶段尚未启用：执行器及安全、证据前置条件尚未实现。"
       ]
     },
     {
       "id": "independent-verification",
-      "title": "Independent equivalence, canary, and proof-pack verification",
+      "title": "独立等价验证与证据包",
       "skill": "independent-verification",
       "mode": "llm",
       "dependsOn": [
@@ -479,7 +479,7 @@
       "checks": [
         {
           "id": "verification-complete",
-          "description": "VERIFICATION.md and VERIFICATION.json include clean reruns, canary, fresh cases, and reviewer verdicts",
+          "description": "已生成干净重跑、故障注入、新鲜样例和独立复核证据",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -487,7 +487,7 @@
       ],
       "updatedAt": "{{iso-8601}}",
       "notes": [
-        "Disabled by workflow Skill; its runner and safety/evidence prerequisites are not implemented."
+        "该阶段尚未启用：执行器及安全、证据前置条件尚未实现。"
       ]
     }
   ]

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { loadWorkflowSkill } from "../src/skills/loader.js";
-import { approveTask, completeTask, initializeWorkspace, loadWorkspace, markCheckDone, startTask, taskIsDone } from "../src/workspace/store.js";
+import { approveTask, completeTask, initializeWorkspace, invalidateTasksFrom, loadWorkspace, markCheckDone, resetInProgressTasks, startTask, taskIsDone, writeWorkspaceArtifact } from "../src/workspace/store.js";
 import { readArtifact } from "../src/storage/artifacts.js";
 
 test("working folder has context, dependency-aware tasks, and an entity graph", async () => {
@@ -29,7 +29,7 @@ test("working folder has context, dependency-aware tasks, and an entity graph", 
     assert.deepEqual(emptyGraph.relations, []);
     assert.ok(await readArtifact(root, "context.json"));
 
-    await assert.rejects(startTask(state, "static-ast-analysis"), /blocked by: repository-discovery/);
+    await assert.rejects(startTask(state, "static-ast-analysis"), /尚未满足依赖：repository-discovery/);
     await startTask(state, "repository-discovery");
     await markCheckDone(state, "repository-discovery", "discovery-written", [".legacy-modernization/discovery.json"]);
     await completeTask(state, "repository-discovery");
@@ -64,19 +64,89 @@ test("human approval is a separate required task and disabled execution stays bl
     await startTask(state, "entity-graph");
     await markCheckDone(state, "entity-graph", "entities-written", ["entities.json"]);
     await completeTask(state, "entity-graph");
-    await assert.rejects(startTask(state, "assessment"), /blocked by: preflight-review/);
+    await assert.rejects(startTask(state, "assessment"), /尚未满足依赖：preflight-review/);
     await approveTask(state, "preflight-review", "PREFLIGHT.md manually completed and approved");
     assert.equal((await loadWorkspace(root)).context.preflight.status, "approved");
     await startTask(state, "assessment");
     await markCheckDone(state, "assessment", "assessment-written", [".legacy-modernization/ASSESSMENT.md"]);
     await completeTask(state, "assessment");
-    await assert.rejects(startTask(state, "migration-planning"), /blocked by: assessment-review/);
+    await assert.rejects(startTask(state, "migration-planning"), /尚未满足依赖：assessment-review/);
     await approveTask(state, "assessment-review", "ASSESSMENT.md manually reviewed");
     await startTask(state, "migration-planning");
     const execution = state.tasks.tasks.find((task) => task.id === "controlled-execution");
     assert.equal(execution?.enabled, false);
     assert.equal(execution?.status, "blocked");
-    await assert.rejects(startTask(state, "controlled-execution"), /disabled/);
+    await assert.rejects(startTask(state, "controlled-execution"), /该任务尚未启用/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
+test("重新分析会撤销所有下游审批并删除旧产物", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-workspace-invalidation-"));
+  try {
+    const workflow = await loadWorkflowSkill(resolve("."));
+    const state = await initializeWorkspace(root, workflow);
+
+    await startTask(state, "repository-discovery");
+    await markCheckDone(state, "repository-discovery", "discovery-written", ["discovery.json"]);
+    await completeTask(state, "repository-discovery");
+
+    await startTask(state, "static-ast-analysis");
+    await markCheckDone(state, "static-ast-analysis", "ast-written", ["ast.json"]);
+    await markCheckDone(state, "static-ast-analysis", "parser-coverage-recorded", ["ast.json"]);
+    await completeTask(state, "static-ast-analysis");
+
+    await startTask(state, "entity-graph");
+    await markCheckDone(state, "entity-graph", "entities-written", ["entities.json"]);
+    await completeTask(state, "entity-graph");
+
+    await writeWorkspaceArtifact(state, "ASSESSMENT.md", "# 旧评估\\n");
+    await writeWorkspaceArtifact(state, "MODERNIZATION_BRIEF.md", "# 旧计划\\n");
+    await writeWorkspaceArtifact(state, "semantic-graph.json", "{}\\n");
+
+    await approveTask(state, "preflight-review", "已完成人工预检");
+    await startTask(state, "assessment");
+    await markCheckDone(state, "assessment", "assessment-written", ["ASSESSMENT.md"]);
+    await completeTask(state, "assessment");
+    await approveTask(state, "assessment-review", "已审阅评估");
+    await startTask(state, "migration-planning");
+    await markCheckDone(state, "migration-planning", "plan-written", ["MODERNIZATION_BRIEF.md"]);
+    await completeTask(state, "migration-planning");
+    await approveTask(state, "migration-plan-review", "已批准计划");
+
+    await invalidateTasksFrom(state, "preflight-review", "源码重新扫描，旧审批失效。",
+      ["semantic-graph.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
+
+    const refreshed = await loadWorkspace(root);
+    assert.equal(refreshed.context.preflight.status, "pending");
+    for (const taskId of ["preflight-review", "assessment", "assessment-review",
+      "migration-planning", "migration-plan-review"]) {
+      assert.equal(taskIsDone(refreshed, taskId), false, taskId);
+      assert.equal(refreshed.tasks.tasks.find((task) => task.id === taskId)?.status, "pending");
+    }
+    assert.equal(await readArtifact(root, "semantic-graph.json"), undefined);
+    assert.equal(await readArtifact(root, "ASSESSMENT.md"), undefined);
+    assert.equal(await readArtifact(root, "MODERNIZATION_BRIEF.md"), undefined);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("失败任务可以从 in_progress 恢复并重试", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-workspace-retry-"));
+  try {
+    const workflow = await loadWorkflowSkill(resolve("."));
+    const state = await initializeWorkspace(root, workflow);
+    await startTask(state, "repository-discovery");
+    assert.equal(state.tasks.tasks.find((task) => task.id === "repository-discovery")?.status, "in_progress");
+
+    await resetInProgressTasks(state, "测试模拟任务异常中断");
+    const refreshed = await loadWorkspace(root);
+    assert.equal(refreshed.tasks.tasks.find((task) => task.id === "repository-discovery")?.status, "pending");
+    await startTask(refreshed, "repository-discovery");
+    assert.equal(refreshed.tasks.tasks.find((task) => task.id === "repository-discovery")?.status, "in_progress");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

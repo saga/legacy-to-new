@@ -10,6 +10,11 @@ export interface RunLoggerOptions {
   workflowVersion?: number;
 }
 
+function isSensitiveKey(key: string): boolean {
+  const normalized = key.replace(/[^a-z0-9]/gi, "").toLowerCase();
+  return /(password|passwd|secret|token|apikey|authorization|privatekey|credential|cookie|connectionstring)/.test(normalized);
+}
+
 function safeValue(value: unknown, depth = 0): unknown {
   if (depth > 5) return "[MAX_DEPTH]";
   if (typeof value === "string") return redactSensitiveValues(value).slice(0, 4_000);
@@ -18,7 +23,7 @@ function safeValue(value: unknown, depth = 0): unknown {
   if (typeof value === "object") {
     const output: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value as Record<string, unknown>).slice(0, 100)) {
-      if (/^(prompt|systemPrompt|content|rawSource|sourceText|token|authorization|password|secret|api.?key)$/i.test(key)) {
+      if (/^(prompt|systemPrompt|content|rawSource|sourceText)$/i.test(key) || isSensitiveKey(key)) {
         output[key] = "[OMITTED]";
       } else {
         output[key] = safeValue(item, depth + 1);
@@ -44,8 +49,8 @@ export function describeError(error: unknown): Record<string, unknown> {
 }
 
 /**
- * Local JSONL trace recorder. It records enough metadata to diagnose a run without
- * persisting raw prompts, model responses, source code, credentials, or production data.
+ * 本地 JSONL 运行记录器。记录诊断运行所需的元数据，但不会保存
+ * 原始提示词、模型响应、源码、凭据或生产数据。
  */
 export class RunLogger {
   readonly runId: string;

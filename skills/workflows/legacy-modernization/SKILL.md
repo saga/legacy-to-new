@@ -1,227 +1,208 @@
 ---
 name: legacy-modernization
-description: Govern evidence-first modernization with deterministic repository analysis, human preflight, explicit track selection, and independently verifiable delivery.
+description: 以证据优先方式管理遗留系统现代化，先做确定性分析，再经过人工预检、评估和计划审批。
 metadata:
   kind: workflow
   version: 2
   steps:
     - id: workspace-init
-      title: Initialize engagement workspace and decision records
+      title: 初始化项目工作区与决策记录
       skill: workspace-bootstrap
       mode: deterministic
       checks:
         - id: context-created
-          description: context.json records the engagement, source boundary, intent, workflow version, and artifact registry
+          description: 已创建目标、源码边界、意图、工作流版本和产物登记
         - id: tasks-created
-          description: tasks.json contains the workflow task graph and required evidence checks
+          description: 已创建工作流任务图和必需证据检查项
         - id: decision-records-created
-          description: INTENT.md and PREFLIGHT.md are created with unanswered fields explicit
+          description: 已创建意图和预检模板，未回答字段明确标记
         - id: evidence-layout-created
-          description: baseline, evidence, shards, equivalence, logs, and scratch directories are initialized
+          description: 已创建基线、证据、分片、等价验证、日志和临时目录
         - id: entities-created
-          description: entities.json exists as an empty versioned graph
+          description: 已创建带版本号的空实体图
     - id: repository-discovery
-      title: Read-only repository inventory
+      title: 只读清点仓库
       skill: repository-discovery
       mode: deterministic
       dependsOn: [workspace-init]
       checks:
         - id: discovery-written
-          description: discovery.json records bounded inventory, stack fingerprints, manifests, and exclusions
+          description: 清点结果记录文件、技术栈、清单、排除项和覆盖范围
     - id: static-ast-analysis
-      title: Static AST and dependency evidence (no LLM)
+      title: 静态 AST 与依赖证据分析
       skill: ast-analysis
       mode: deterministic
       dependsOn: [repository-discovery]
       checks:
         - id: ast-written
-          description: ast.json records supported parsers, declarations, imports, calls, and diagnostics
+          description: AST 记录解析器、声明、导入、调用点和诊断
         - id: parser-coverage-recorded
-          description: unsupported extensions, parse errors, and coverage limits are explicit
+          description: 已记录不支持的扩展名、解析错误和覆盖限制
     - id: entity-graph
-      title: Deterministic entity and relation graph
+      title: 构建确定性实体关系图
       skill: entity-graph
       mode: deterministic
       dependsOn: [static-ast-analysis]
       checks:
         - id: entities-written
-          description: entities.json contains AST-backed entities, typed relations, aliases, and provenance
+          description: 实体图包含 AST 实体、类型化关系、别名和来源
     - id: preflight-review
-      title: Human preflight and source-boundary approval
+      title: 人工预检与源码边界审批
       skill: human-review
       mode: human
       dependsOn: [entity-graph]
       checks:
         - id: preflight-approved
-          description: Human completed and approved PREFLIGHT.md including scope, environment, previous attempts, and off-limits boundaries
+          description: 人工确认范围、环境、历史尝试、负责人和禁止操作
     - id: assessment
-      title: Evidence-based modernization assessment
+      title: 生成证据驱动的现代化评估
       skill: modernization-assessment
       mode: llm
       dependsOn: [preflight-review]
       checks:
         - id: assessment-written
-          description: ASSESSMENT.md identifies facts, hypotheses, unknowns, risks, options, and a bounded pilot
+          description: 评估区分事实、假设、未知、风险、路径和有界试点
     - id: assessment-review
-      title: Human assessment and track recommendation review
+      title: 人工审阅评估与现代化路径
       skill: human-review
       mode: human
       dependsOn: [assessment]
       checks:
         - id: assessment-approved
-          description: Human approved the assessment, scope, and recommended modernization track
+          description: 人工批准评估范围、建议路径和关键假设
     - id: migration-planning
-      title: Bounded modernization brief and migration plan
+      title: 生成有界现代化计划
       skill: migration-planning
       mode: llm
       dependsOn: [assessment-review]
       checks:
         - id: plan-written
-          description: MODERNIZATION_BRIEF.md defines work packages, gates, acceptance evidence, rollback, and owners
+          description: 计划定义工作包、门禁、验收证据、回滚和负责人
     - id: migration-plan-review
-      title: Human approval of modernization plan
+      title: 人工批准现代化计划
       skill: human-review
       mode: human
       dependsOn: [migration-planning]
       checks:
         - id: plan-approved
-          description: Human approved the selected track, pilot, rollout boundaries, and verification plan
+          description: 人工批准路径、试点、推广边界和验证计划
     - id: system-mapping
-      title: Module topology and business-journey mapping
+      title: 模块拓扑与业务旅程映射
       skill: system-mapping
       mode: llm
       dependsOn: [migration-plan-review]
       enabled: false
       checks:
         - id: topology-written
-          description: TOPOLOGY.json and DATA_OBJECTS.md have path-and-line provenance
+          description: 拓扑和数据对象包含源码路径与行号证据
     - id: business-rule-extraction
-      title: Sharded business-rule extraction and independent challenge pass
+      title: 分片业务规则抽取与独立质疑
       skill: business-rules-extraction
       mode: llm
       dependsOn: [system-mapping]
       enabled: false
       checks:
         - id: business-rules-written
-          description: BUSINESS_RULES.md contains cited Given/When/Then rules and second-pass outcomes
+          description: 业务规则包含 Given/When/Then、来源和二次复核结果
     - id: business-rule-review
-      title: Human review of recovered business rules
+      title: 人工确认业务规则
       skill: human-review
       mode: human
       dependsOn: [business-rule-extraction]
       enabled: false
       checks:
         - id: business-rules-approved
-          description: Business owners confirmed, rejected, or marked rules unresolved
+          description: 业务负责人确认、拒绝、合并或保留未决规则
     - id: baseline-capture
-      title: Reproducible legacy baseline capture
+      title: 采集可复现的遗留系统基线
       skill: modernization-baseline
       mode: deterministic
       dependsOn: [migration-plan-review]
       enabled: false
       checks:
         - id: baseline-recorded
-          description: BASELINE.md and raw build/test evidence are pinned to source revision and environment
+          description: 基线和原始构建测试证据绑定源码版本与环境
     - id: version-delta-analysis
-      title: Target-version breaking-change catalog (uplift track)
+      title: 分析目标版本破坏性变更
       skill: version-delta-analysis
       mode: llm
       dependsOn: [baseline-capture]
       enabled: false
       checks:
         - id: delta-catalog-written
-          description: DELTA_CATALOG.md maps only actually used breaking changes to source call sites
+          description: 变更目录只映射源码实际使用到的破坏性变更
     - id: transform-characterization
-      title: Characterization tests before module transformation
+      title: 模块改造前的特征测试
       skill: transform-track
       mode: deterministic
       dependsOn: [baseline-capture]
       enabled: false
       checks:
         - id: characterization-recorded
-          description: Legacy behaviour is pinned by characterization and equivalence fixtures before edits
+          description: 修改前已固定遗留行为和等价测试样例
     - id: reimagine-specification
-      title: Specification mining and target architecture critique (reimagine track)
+      title: 重构规格与目标架构
       skill: reimagine-track
       mode: llm
       dependsOn: [business-rule-review]
       enabled: false
       checks:
         - id: target-spec-approved
-          description: AI_NATIVE_SPEC.md and REIMAGINED_ARCHITECTURE.md pass separate human checkpoints
+          description: 新规格和目标架构经过独立评审和人工审批
     - id: security-hardening
-      title: Secret quarantine, security assessment, and reviewed remediation
+      title: 安全加固与脱敏修复建议
       skill: security-hardening
       mode: llm
       dependsOn: [preflight-review]
       enabled: false
       checks:
         - id: security-findings-reviewed
-          description: SECURITY_FINDINGS.md and any patch are reviewed without exposing secrets
+          description: 安全发现及修复建议经人工审阅且不暴露秘密
     - id: controlled-execution
-      title: Isolated, allowlisted modernization execution
+      title: 隔离环境中的受控执行
       skill: controlled-execution
       mode: deterministic
       dependsOn: [migration-plan-review]
       enabled: false
       checks:
         - id: execution-enabled
-          description: Isolated executor, file/tool allowlists, credential isolation, audit, and rollback are implemented and tested
+          description: 隔离执行器、工具白名单、凭据隔离、审计和回滚已实现并测试
     - id: independent-verification
-      title: Independent equivalence, canary, and proof-pack verification
+      title: 独立等价验证与证据包
       skill: independent-verification
       mode: llm
       dependsOn: [controlled-execution]
       enabled: false
       checks:
         - id: verification-complete
-          description: VERIFICATION.md and VERIFICATION.json include clean reruns, canary, fresh cases, and reviewer verdicts
+          description: 已生成干净重跑、故障注入、新鲜样例和独立复核证据
 ---
 
-# Legacy Modernization Workflow
+# 遗留系统现代化工作流
 
-This Skill is the source of truth for the engagement lifecycle, stage order, dependencies, and gates. The CLI owns task state and artifact persistence. Capability Skills own the method used within a stage. Do not silently add an executable stage in code or infer that a disabled stage has run.
+本 Skill 是阶段顺序、依赖关系、执行模式和禁用阶段的唯一权威来源。CLI 负责任务状态和产物写入；能力 Skill 负责阶段方法。不得在代码中私自启用禁用阶段。
 
-## Large-codebase policy
+## 大仓库约束
 
-For multi-repository, monolithic, or very large legacy estates, follow docs/large-codebase-playbook.md. Do not send whole repositories to a provider or treat capped samples as complete coverage. Pin revisions, record scale and path boundaries, separate generated/vendor code with explicit accounting, and build deterministic evidence before semantic interpretation.
+多仓库、单体大型系统和主机系统必须使用覆盖率优先策略。源码版本必须固定，生成 / 供应商代码必须单独分类，不能把抽样证据描述为完整覆盖。
 
-The assessment stage is a bounded scoping pass. It must state inventory, parser, graph, and excerpt coverage; list omitted/unsupported inputs; and restrict claims to evidence actually supplied. Full-system maps and migration roadmaps require reviewed shard manifests, bottom-up summaries, cross-shard code/data/job/interface relationships, business-owner-approved rules, and runtime evidence where static analysis cannot resolve coupling.
+先按仓库、模块、交易 / 作业族和数据边界形成分片，再自底向上汇总。高风险分片、跨边界数据依赖和关键业务规则未确认前，不得批准完整迁移路线图。
 
-Partition by cohesive business capability, deployable unit, transaction/job family, or data ownership. Each shard needs stable IDs, source revision, include/exclude paths, owner, dependencies, evidence hashes, coverage, confidence, and reviewer. Merge shard summaries deterministically while preserving links to exact lower-level evidence. The presence of shard instructions does not enable a disabled runner.
+## 不可妥协的原则
 
-For large estates, do not approve a complete migration roadmap while any relevant inventory/AST truncation, unsupported language, unresolved high-impact dependency, missing owner, or unreviewed critical business rule remains unexplained. Choose a bounded discovery pilot when evidence is incomplete. Modernize one validated pilot and then dependency-aware waves, with old/new same-input and side-effect comparisons, independent review, explicit tolerances, and rollback triggers.
+1. 发现和评估期间保持源码只读，不执行目标仓库脚本、安装、构建、测试或部署。
+2. 使用确定性工具处理文件清点、AST、依赖关系、哈希、验证和任务状态。
+3. 每项结论都要区分事实、推断、假设、未知和人工决策。
+4. 模型评估前必须由人工完成 PREFLIGHT.md 并批准分析边界。
+5. 业务规则必须有精确源码行号、独立质疑和业务负责人确认。
+6. 必须比较同栈升级、模块改造、重新设计、迁移部署和替换等路径。
+7. 先完成一个有界试点，再考虑按依赖波次推广。
+8. 独立验证必须与实现分离，包含故障注入、同输入对照、新鲜边界样例和可复现证据。
+9. 默认隔离秘密，不把凭据、生产数据或原始提示词写入日志。
+10. 源码、证据或审批文件发生变化时，撤销依赖旧证据的下游产物和批准。
 
-## Non-negotiable operating principles
+## 当前可运行流程
 
-1. **Preserve the legacy source.** Treat the source tree as read-only during discovery and assessment. Work from a pinned revision and an isolated working copy for any later approved modifications. Never install dependencies, run package hooks, build, test, or execute binaries during read-only discovery.
-2. **Deterministic first.** Use TypeScript/JavaScript and maintained libraries for inventories, hashes, manifests, AST parsing, import extraction, stable IDs, graph assembly, schema checks, task state, diffs, rendering, and mechanical codemods. Do not hand-write language parsers when a maintained grammar/parser package is available. Run static AST parsing before any LLM. Do not ask an LLM to regenerate facts a parser can establish.
-3. **Evidence before interpretation.** A finding must link to source path and line range, command output, test, or external version reference. Separate fact, inference, hypothesis, unknown, and human decision. Missing evidence is not a pass.
-4. **Make the boundary explicit.** Before model-assisted assessment, a human completes PREFLIGHT.md: whole repository or slice, included/excluded paths, build/test environment, custom tooling, earlier attempts, source revision, owner, and prohibited data/actions. Read-only local inventory can precede this checkpoint.
-5. **Recover behaviour, not just structure.** Map module topology and user/business journeys. Extract rule cards with Given/When/Then and exact source citations; require an independent challenge pass and business-owner review.
-6. **Choose a track deliberately.** The plan must compare: (a) uplift the same stack using source-mapped target-version deltas, (b) transform module-by-module using characterization tests and old/new equivalence, (c) reimagine from mined specifications and an approved target architecture, and (d) rehost/replace when only a portion of the system is in scope. Do not force an uplift when most of the implementation must be rewritten.
-7. **Pilot before scale.** Pin the toolchain, baseline the old system, validate a dual-target/equivalence harness, migrate one representative unit, stop for human review, then scale only in dependency-aware batches.
-8. **Prove the proof.** Verification is independent of implementation. Map accepted rules to executable tests; run clean test suites; perform a deliberate fault-injection canary in an isolated copy and demonstrate that a test fails; compare old/new outputs on shared and fresh inputs; publish a reproducible proof pack.
-9. **Secure by default.** Quarantine secrets before scan/prompt/report. Never put secret values in artifacts. Prepare reviewable patches, but do not apply them automatically. Execution requires isolated worktrees/containers, tool and path allowlists, credential isolation, audit, cancellation, rollback, independent verification, and explicit human approval.
-10. **Fail closed and show staleness.** A task is complete only when all required checks have evidence and dependencies are complete. A report generated from stale inputs is stale. Recompute results from current pinned revisions and show missing/stale artifacts in status.
+当前 CLI 支持工作区初始化、只读清点、AST、实体图、可选语义证据、人工预检、评估、评估审批、计划和计划审批。
 
-## Core lifecycle currently supported by the CLI
-
-- Workspace initialization creates the decision records, control state, evidence layout, and empty entity graph.
-- Repository discovery, static AST parsing, and deterministic entity graph construction run locally before any LLM.
-- A human completes and approves PREFLIGHT.md before semantic assessment.
-- The assessment separates source-backed facts from hypotheses and proposes a modernization track and bounded pilot.
-- A human approves the assessment before a migration plan is generated.
-- A human approves the migration plan. This is a proposal checkpoint, not permission to change the source tree.
-
-Only the stages explicitly enabled above are runnable. The extended mapping, rule extraction, baseline, track execution, security, and independent verification stages are documented as disabled until their deterministic runners, evidence contracts, and safety requirements exist. Never claim these disabled stages have executed.
-
-## The engagement working folder
-
-The per-target `.legacy-modernization/` directory is the control plane. `context.json` is its global manifest, `tasks.json` its sole task-state authority, and the evidence/artifact files are immutable inputs/outputs associated with a source revision. See `templates/working-folder/README.md` for the complete layout and contracts.
-
-The analysis must never modify the original repository. Keep source copies, raw outputs, test outputs, reports, and patches separated. Keep the engagement directory local, owner-only, and excluded from version control.
-
-## Completion semantics
-
-A task is `done` only when every required check is `done`, every dependency task is `done`, and every completed check links to non-empty evidence. A generated report is not approval. A human review is a separate task and must be recorded by the CLI. Disabled tasks remain blocked and cannot be started by an LLM or a task file edit.
+拓扑映射、业务规则、基线执行、版本差异、代码转换、安全加固、受控执行和独立验证目前均为禁用阶段。Skill 文档存在不代表对应执行器已实现。

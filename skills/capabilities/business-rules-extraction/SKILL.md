@@ -1,55 +1,34 @@
 ---
 name: business-rules-extraction
-description: Extract testable business rules from legacy code and documentation with citations and independent second-pass checking.
+description: 从遗留源码、数据定义和测试中抽取可验证的业务规则，并进行独立质疑。
 metadata:
   kind: capability
 ---
 
-# Business Rules Extraction
+# 业务规则抽取
 
-## Purpose
+## 目标
 
-Recover the behaviour the system must preserve. Rules are discovered from source code, data definitions, configuration, tests, and operational documentation; they are not invented from class names or comments alone.
+恢复系统必须保留的可观察行为。业务规则来自源码、数据定义、配置、测试和运行文档，不能从类名或注释中凭空推断。
 
-## Extraction method
+## 方法
 
-1. Work from the topology and bounded source shards. Shards must include relevant callers, callees, data definitions, configuration, and tests so that a rule is not extracted out of context.
-2. Identify externally observable decisions, invariants, validation rules, calculations, state transitions, permissions, ordering, retries, idempotency, time-zone/date boundaries, rounding, null/empty distinctions, and error behaviour.
-3. Exclude implementation details that have no business effect. Mark inferred rules separately from directly implemented rules.
-4. Write each rule as a stable card:
-   - ID and plain-language name.
-   - Given / When / Then, including negative and boundary cases.
-   - Source evidence with exact `path:line-line` citations.
-   - Triggering journey, affected data objects, and relevant modules.
-   - Priority (P0/P1/P2), confidence, and whether tests currently cover it.
-   - Ambiguities, counterexamples to seek, and an owner question.
-5. A second independent pass must challenge each proposed rule against source evidence, callers, tests, and neighbouring rules. Record confirmed, rejected, duplicate, or unresolved results. The second pass must not merely paraphrase the first.
-6. Merge shards by stable rule ID. Deduplicate semantically equivalent rules without discarding distinct boundary conditions. Preserve rejected and unresolved items for audit.
-7. Render `BUSINESS_RULES.md` and `DATA_OBJECTS.md` from structured records, not by manually copying disconnected prose.
+1. 在有界分片中同时检查调用方、被调用方、数据定义、配置和测试。
+2. 识别校验、计算、状态变化、权限、排序、重试、幂等、日期边界、精度、空值和异常行为。
+3. 区分源码直接实现的规则与推断规则。
+4. 每条规则必须包含稳定 ID、名称、Given / When / Then、正向 / 反向 / 边界条件、精确 path:line-line、影响旅程和数据对象、优先级、置信度、现有测试覆盖和负责人问题。
+5. 独立复核人员必须对照调用方、测试和相邻规则提出反例，不能只复述第一轮结果。
+6. 按稳定规则 ID 合并分片，保留差异条件和拒绝 / 未决结论。
+7. 从结构化记录生成 BUSINESS_RULES.md 与 DATA_OBJECTS.md。
 
-## Required evidence
+## 主机系统
 
-A rule without a source citation is a hypothesis, not an accepted rule. Test names alone are not proof of implementation. If source and documentation conflict, record the conflict and ask the domain owner.
+COBOL 需检查 PROGRAM-ID、CALL、PERFORM、GO TO、IF / EVALUATE、COPY / REPLACING、数据级别、PIC / USAGE、REDEFINES、OCCURS、88 条件名、DB2、CICS、MQ、VSAM、文件状态、提交 / 回滚和重启语义。
 
-## Required output
+JCL 需检查 JOB、EXEC、DD、PROC、符号参数、DISP、COND、条件步骤、调度日历、前后置依赖和重跑语义。
 
-- `BUSINESS_RULES.md`: Given/When/Then rule cards with citations and confidence.
-- `DATA_OBJECTS.md`: the data concepts and relationships needed to interpret those rules.
-- Structured shard/merge records under `shards/business-rules/`.
+内置 COBOL/JCL 模式只是低置信度候选，不会展开 Copybook、不解析动态 CALL、不计算业务表达式，也不会解释 packed decimal / EBCDIC。关键规则需借助主机解析工具、Copybook 和实际元数据核验。
 
-Do not modify source code or claim a rule is approved. Human owners review the cards in the separate rules-review stage.
+## 输出
 
-## COBOL, copybooks, CICS, DB2, and JCL
-
-Treat COBOL as a data-and-transaction language, not merely a list of paragraphs. For each bounded program/copybook/job family, inspect and cross-reference:
-
-- Program entry and control flow: `PROGRAM-ID`, `CALL` (literal and data-driven), `PERFORM`, `PERFORM THRU`, `GO TO`, `EVALUATE`, `IF/ELSE`, `SEARCH`, `SORT/MERGE`, and error/abend branches.
-- Data contracts: `01`–`49` records, `66`/ `77` items, `88` condition names, `PIC/PICTURE`, `USAGE`, signed and packed-decimal fields, `REDEFINES`, `OCCURS DEPENDING ON`, `RENAMES`, `VALUE`, and `COPY ... REPLACING`. Preserve offsets, precision, sign, encoding, and overlapping layouts as explicit questions.
-- Side effects and transaction semantics: `SELECT/ASSIGN`, `FD/SD`, `OPEN/READ/WRITE/REWRITE/DELETE/CLOSE`, embedded DB2 `EXEC SQL`, cursors, commit/rollback, CICS `LINK/XCTL/RETURN`, temporary storage / transient data queues, MQ, VSAM, file transfers, and restart/recovery markers.
-- Batch orchestration: JCL `JOB`, `EXEC PGM/PROC`, `DD DSN`, `DISP`, symbolic parameters, PROC expansion, predecessor/successor conditions (`COND`, `IF/THEN/ELSE`), scheduler calendars, reruns, checkpoints, and restart semantics.
-
-Produce rule candidates as hypotheses, not accepted business rules. A line containing `IF`, `EVALUATE`, `WHEN`, `MOVE`, `COMPUTE`, or `88` is only a clue: resolve the referenced fields and condition names through copybooks and data declarations, then follow the read/write and transaction boundary. Record exact program/copybook/JCL path and line, source revision, expanded-copybook context (when available), data representation, caller/job context, and an owner question.
-
-The semantic graph's COBOL findings are deliberately shallow candidates. They do not expand COPY statements, resolve dynamic CALL targets, evaluate condition expressions, interpret packed-decimal/EBCDIC data, or prove a financial/operational rule. Use a maintained COBOL parser/compiler or mainframe analysis tool for full syntax and symbol resolution; use actual DB2/CICS/MQ/VSAM and scheduler metadata where approved. Do not infer that a file/table/job is absent because it was not found by literal-pattern extraction.
-
-Before a rule can be marked accepted, write Given/When/Then positive, negative, boundary, retry, restart, and error cases; map it to tests or approved operational examples; obtain independent challenge and business-owner confirmation. Preserve rejected/unresolved interpretations and all conflicting record layouts.
+BUSINESS_RULES.md、DATA_OBJECTS.md，以及 shards/business-rules/ 下的结构化分片 / 合并记录。规则未经业务负责人确认不得标记为已接受。
