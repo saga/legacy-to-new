@@ -239,7 +239,7 @@ function extractImportSpecifiers(text: string, grammar: string, nodeType: string
   }
   if (grammar === "ruby") {
     if (!/\b(require|require_relative|load)\b/.test(source)) return [];
-    const quoted = [...source.matchAll(/["']([^"']+)["']/g)].map((match) => match[1]).filter(Boolean);
+    const quoted = [...source.matchAll(/["']([^"']+)["']/g)].map((match) => match[1] ?? "").filter((value) => value.length > 0);
     return quoted;
   }
   if (grammar === "javascript" || grammar === "typescript" || grammar === "tsx") {
@@ -248,7 +248,7 @@ function extractImportSpecifiers(text: string, grammar: string, nodeType: string
     return specifier ? [specifier] : [];
   }
 
-  const quoted = [...source.matchAll(/["']([^"']+)["']/g)].map((match) => match[1]).filter(Boolean);
+  const quoted = [...source.matchAll(/["']([^"']+)["']/g)].map((match) => match[1] ?? "").filter((value) => value.length > 0);
   if (quoted.length) return [...new Set(quoted)];
 
   const keywordImport = source.match(/^\s*(?:import|using)\s+(?:static\s+)?([^;\n]+)\s*;?/m);
@@ -405,7 +405,7 @@ export async function analyzeRepositoryAst(rootPath: string, snapshot: Discovery
   for (const file of sourceFiles) {
     const grammar = LANGUAGE_BY_EXTENSION[file.extension];
     if (!grammar || !hasGrammar(grammar)) {
-      unsupportedExtensions.add(file.extension || extname(file.path) || file.path);
+      unsupportedExtensions.add(file.extension || file.path);
       continue;
     }
     grammarByFile.set(file.path, grammar);
