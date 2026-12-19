@@ -64,6 +64,17 @@ Do not ask an LLM to perform file walking, syntax parsing, symbol extraction, de
 - Recompute verification from current source/target revisions. Stale evidence is not a pass. Keep implementation and independent verification separate.
 - Quarantine secrets before scanning, logging, reporting, or model prompting. Findings and patches must redact values; patches are review artifacts and are not auto-applied.
 
+## Large-codebase behavior
+
+- Read docs/large-codebase-playbook.md before changing large-estate workflow behavior.
+- Never assume the entire repository is present in a model context. Inventory, AST, graph, and excerpt limits must be surfaced as coverage metadata; omitted evidence is unknown, not absent.
+- Prefer bottom-up, bounded shards by business capability/deployable unit/transaction-data boundary. Preserve stable IDs, source revision, hashes, ownership, path coverage, typed cross-shard links, and lower-level citations.
+- Combine syntax AST with compiler/LSP references, build manifests, schemas, jobs, queues, file interfaces, and approved runtime evidence. Mark source-level, compiler-resolved, runtime-observed, and inferred edges separately.
+- Keep root agent instructions short and cross-cutting; put local build/test commands and conventions in scoped module guidance. Use ignore rules for noise but keep exclusions in the coverage ledger.
+- Never describe a sampled assessment as a complete architecture/dependency map. Large-estate migration plans require reviewed shard coverage, business-rule owner decisions, cross-shard dependency analysis, a validated pilot, and independent parity proof.
+- Parallel analysis requires disjoint shard ownership and stable interfaces; no concurrent edits to shared files/contracts. Deterministic merge and independent challenge review are mandatory.
+- Do not enable shard orchestration, LSP/runtime ingestion, baseline execution, or controlled migration until the runner, evidence freshness/invalidation, isolation, cancellation, audit, and tests exist.
+
 ## Architecture boundaries
 
 - Provider-neutral contracts: src/agents/types.ts; provider SDK adapters: src/agents/.

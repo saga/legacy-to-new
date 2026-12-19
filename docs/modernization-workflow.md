@@ -163,3 +163,12 @@ Skills and task contracts also define system mapping, sharded business-rule extr
 Controlled execution must remain disabled until isolated worktrees/containers, file/tool allowlists, credential isolation, network/resource limits, cancellation/cleanup, audit artifacts, independent Reviewer/Judge execution, repeatable parity tests, and rollback are implemented and tested.
 
 A successful assessment or plan is not evidence that a business application has been migrated. Actual modernization requires the target source repository, pinned revision, reproducible baseline, business invariants, owner approvals, and acceptance evidence.
+
+
+## 8. Large-codebase operating mode
+
+For estates with hundreds of thousands or millions of lines, use the [Large-Codebase Modernization Playbook](large-codebase-playbook.md). It defines a coverage-first, shard-based process: pin source revisions; profile repositories and languages; preprocess code, data, jobs, and interfaces deterministically; partition by cohesive capability; summarize bottom-up; validate cross-shard and implicit data dependencies; review business rules; and migrate in dependency-aware waves with independent equivalence proof.
+
+The current CLI is an initial bounded discovery and assessment tool, not a million-line map/reduce engine. It has hard caps of 3,000 inventory files, 2,000 AST files, 24 context excerpts / 36,000 characters, and capped AST/graph records in the assessment payload. A truncated inventory or AST must be treated as incomplete evidence. Assessments must describe their observed coverage and cannot claim full-estate architecture, dependency absence, or a complete migration roadmap from sampled records.
+
+Detailed topology, business-rule extraction/review, shard orchestration, baseline execution, controlled transformation, and independent verification remain disabled until their runners and evidence/safety contracts are implemented and tested. The large-codebase playbook is the required target operating procedure; it does not misrepresent disabled automation as available CLI functionality.
