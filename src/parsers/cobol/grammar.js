@@ -52,7 +52,6 @@ module.exports = grammar({
       ".",
       optional(seq(kw("USING"), commaSep1($.identifier))),
       optional(seq(kw("RETURNING"), $.identifier)),
-      optional("."),
     ),
 
     section_header: ($) => seq(
@@ -70,7 +69,6 @@ module.exports = grammar({
       field("level", $.level_number),
       field("name", choice($.identifier, $.filler)),
       repeat($._data_clause),
-      optional("."),
     ),
 
     level_number: ($) => token(prec(3, /(?:0[1-9]|[1-4][0-9]|66|77|88)/)),
@@ -146,7 +144,6 @@ module.exports = grammar({
       optional(seq(kw("OF"), $.identifier)),
       optional(seq(kw("IN"), $.identifier)),
       optional($.copy_replacing),
-      optional("."),
     ),
 
     copy_replacing: ($) => seq(
@@ -165,7 +162,6 @@ module.exports = grammar({
     replace_statement: ($) => seq(
       kw("REPLACE"),
       choice(kw("OFF"), commaSep1($.replacement_pair)),
-      optional("."),
     ),
 
     exec_block: ($) => seq(
@@ -173,7 +169,6 @@ module.exports = grammar({
       field("environment", choice(kw("SQL"), kw("CICS"), kw("DLI"))),
       repeat($._exec_token),
       kw("END-EXEC"),
-      optional("."),
     ),
 
     _exec_token: ($) => choice(
