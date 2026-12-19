@@ -32,7 +32,8 @@ id_ed25519*
 .angular
 
 # Tree-sitter 自动生成产物
-/src/parsers/cobol/src/
+/src/parsers/cobol/src/parser.c
+/src/parsers/cobol/src/tree_sitter/
 /src/parsers/cobol/node-types.json
 /src/parsers/cobol/grammar.json
 /src/parsers/cobol/tree-sitter-cobol.wasm
