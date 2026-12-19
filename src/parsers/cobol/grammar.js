@@ -81,10 +81,12 @@ module.exports = grammar({
       choice(kw("PIC"), kw("PICTURE")),
       optional(kw("IS")),
       $.picture_string,
-      repeat(seq("(", $.integer, ")")),
+      repeat(seq("(", $.picture_repeat, ")")),
     ),
 
-    picture_string: ($) => token(/[AX9SVPZB0,.$+\-*\/()CRDBax9svpz]+/),
+    picture_string: ($) => token(/[AX9SVPZB0,.$+\-*\/CRDBax9svpz]+/),
+
+    picture_repeat: ($) => token(/[0-9]+/),
 
     usage_clause: ($) => seq(
       optional(kw("USAGE")),
