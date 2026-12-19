@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "sourceRevision": null,
+  "generatedAt": "{{iso-8601}}",
+  "nodes": [],
+  "edges": [],
+  "flows": [],
+  "coverage": {
+    "files": 0,
+    "unresolvedEdges": 0
+  },
+  "notes": [
+    "Populate only from source-backed evidence."
+  ]
+}

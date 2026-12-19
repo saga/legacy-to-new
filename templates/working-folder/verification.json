@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "sourceRevision": null,
+  "modernizedRevision": null,
+  "generatedAt": "{{iso-8601}}",
+  "summary": {
+    "passed": 0,
+    "failed": 0,
+    "blocked": 0
+  },
+  "modules": [],
+  "canaries": [],
+  "freshCases": [],
+  "reviewer": null
+}

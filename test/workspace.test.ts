@@ -13,12 +13,18 @@ test("working folder has context, dependency-aware tasks, and an entity graph", 
     const workflow = await loadWorkflowSkill(resolve("."));
     const state = await initializeWorkspace(root, workflow);
     assert.equal(state.context.workflow.skill, "legacy-modernization");
+    assert.equal(state.context.schemaVersion, 2);
+    assert.equal(state.context.preflight.status, "pending");
     assert.equal(taskIsDone(state, "workspace-init"), true);
     assert.ok(await readArtifact(root, "context.json"));
     assert.ok(await readArtifact(root, "tasks.json"));
+    assert.ok(await readArtifact(root, "INTENT.md"));
+    assert.ok(await readArtifact(root, "PREFLIGHT.md"));
+    assert.ok(await readArtifact(root, "BASELINE.md"));
     const emptyGraph = JSON.parse((await readArtifact(root, "entities.json"))!);
     assert.deepEqual(emptyGraph.entities, []);
     assert.deepEqual(emptyGraph.relations, []);
+    assert.ok(await readArtifact(root, "context.json"));
 
     await assert.rejects(startTask(state, "static-ast-analysis"), /blocked by: repository-discovery/);
     await startTask(state, "repository-discovery");
@@ -55,11 +61,14 @@ test("human approval is a separate required task and disabled execution stays bl
     await startTask(state, "entity-graph");
     await markCheckDone(state, "entity-graph", "entities-written", ["entities.json"]);
     await completeTask(state, "entity-graph");
+    await assert.rejects(startTask(state, "assessment"), /blocked by: preflight-review/);
+    await approveTask(state, "preflight-review", "PREFLIGHT.md manually completed and approved");
+    assert.equal((await loadWorkspace(root)).context.preflight.status, "approved");
     await startTask(state, "assessment");
-    await markCheckDone(state, "assessment", "assessment-written", ["assessment.md"]);
+    await markCheckDone(state, "assessment", "assessment-written", [".legacy-modernization/ASSESSMENT.md"]);
     await completeTask(state, "assessment");
     await assert.rejects(startTask(state, "migration-planning"), /blocked by: assessment-review/);
-    await approveTask(state, "assessment-review", "assessment.md manually reviewed");
+    await approveTask(state, "assessment-review", "ASSESSMENT.md manually reviewed");
     await startTask(state, "migration-planning");
     const execution = state.tasks.tasks.find((task) => task.id === "controlled-execution");
     assert.equal(execution?.enabled, false);

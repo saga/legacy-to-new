@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "workspaceId": "{{generated-uuid}}",
   "createdAt": "{{iso-8601}}",
   "updatedAt": "{{iso-8601}}",
@@ -7,19 +7,65 @@
     "root": "{{absolute-target-repository-path}}",
     "name": "{{repository-name}}"
   },
+  "source": {
+    "path": "{{absolute-target-repository-path}}",
+    "access": "read-only",
+    "revision": {
+      "commit": null,
+      "branch": null,
+      "dirty": null
+    },
+    "scope": {
+      "kind": "unknown",
+      "include": [],
+      "exclude": []
+    }
+  },
+  "intent": {
+    "goal": "Understand and modernize the legacy system safely",
+    "track": "undecided",
+    "targetStack": null,
+    "constraints": [],
+    "nonGoals": []
+  },
+  "preflight": {
+    "status": "pending",
+    "artifact": "PREFLIGHT.md"
+  },
+  "baseline": {
+    "status": "not-captured",
+    "artifact": "BASELINE.md",
+    "sourceRevision": null
+  },
   "workflow": {
     "skill": "legacy-modernization",
-    "version": 1
+    "version": 2
   },
   "status": "active",
   "currentStage": "workspace-init",
   "artifacts": {
     "context": "context.json",
     "tasks": "tasks.json",
+    "intent": "INTENT.md",
+    "preflight": "PREFLIGHT.md",
+    "baseline": "BASELINE.md",
     "entities": "entities.json",
     "ast": "ast.json",
     "discovery": "discovery.json",
-    "assessment": "assessment.md",
-    "migrationPlan": "migration-plan.md"
+    "assessment": "ASSESSMENT.md",
+    "migrationPlan": "MODERNIZATION_BRIEF.md",
+    "topology": "TOPOLOGY.json",
+    "topologyHtml": "TOPOLOGY.html",
+    "businessRules": "BUSINESS_RULES.md",
+    "dataObjects": "DATA_OBJECTS.md",
+    "ruleReviews": "RULE_REVIEWS.json",
+    "modernizationBrief": "MODERNIZATION_BRIEF.md",
+    "deltaCatalog": "DELTA_CATALOG.md",
+    "playbook": "PLAYBOOK.md",
+    "verification": "VERIFICATION.md",
+    "verificationJson": "VERIFICATION.json",
+    "securityFindings": "SECURITY_FINDINGS.md",
+    "report": "REPORT.html",
+    "evidenceManifest": "EVIDENCE_MANIFEST.json"
   }
 }

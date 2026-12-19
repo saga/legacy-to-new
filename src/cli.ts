@@ -51,7 +51,7 @@ function printHelp(): void {
     "  legacy-to-new init [repository-path]",
     "  legacy-to-new discover [repository-path]",
     "  legacy-to-new assess [repository-path] [--provider copilot|tencent] [--model name]",
-    "  legacy-to-new approve assessment|plan [repository-path]",
+    "  legacy-to-new approve preflight|assessment|plan [repository-path]",
     "  legacy-to-new plan [repository-path] [--provider copilot|tencent] [--model name]",
     "  legacy-to-new status [repository-path]", "",
     "Working folder: <repository>/.legacy-modernization/",
@@ -153,19 +153,30 @@ async function runAssessment(root: string, providerName?: string, model?: string
   console.log("Generating assessment with " + config.provider + "...");
   const result = await createAssessment(root, snapshot, ast, entities, workflow.body, assessmentSkill.body,
     createAgentProvider(config.provider), config);
-  const artifact = ".legacy-modernization/assessment.md";
-  await writeWorkspaceArtifact(state, "assessment.md", result.trim() + "\n");
+  const artifact = ".legacy-modernization/ASSESSMENT.md";
+  await writeWorkspaceArtifact(state, "ASSESSMENT.md", result.trim() + "\n");
   for (const check of step.checks) await markCheckDone(state, step.id, check.id, [artifact, assessmentSkill.path]);
   await completeTask(state, step.id);
   console.log("Assessment generated. Review it, then run 'legacy-to-new approve assessment " + root + "'.");
 }
 async function recordApproval(root: string, target: string): Promise<void> {
-  const taskId = target === "assessment" ? "assessment-review"
+  const taskId = target === "preflight" ? "preflight-review"
+    : target === "assessment" ? "assessment-review"
     : target === "plan" ? "migration-plan-review" : undefined;
-  if (!taskId) throw new Error("Approval target must be 'assessment' or 'plan'");
+  if (!taskId) throw new Error("Approval target must be 'preflight', 'assessment', or 'plan'");
   const state = await loadWorkspace(root);
-  const artifactName = target === "assessment" ? "assessment.md" : "migration-plan.md";
-  if (!(await readArtifact(root, artifactName))) throw new Error("Cannot approve; .legacy-modernization/" + artifactName + " does not exist.");
+  const artifactName = target === "preflight" ? "PREFLIGHT.md"
+    : target === "assessment" ? "ASSESSMENT.md" : "MODERNIZATION_BRIEF.md";
+  const artifact = await readArtifact(root, artifactName);
+  if (!artifact) throw new Error("Cannot approve; .legacy-modernization/" + artifactName + " does not exist.");
+  if (target === "preflight") {
+    const unanswered = artifact.split("\n").filter((line) =>
+      /^\s*-\s*\*\*[^*]+\*\*:\s*UNANSWERED\s*$/.test(line));
+    if (unanswered.length) {
+      throw new Error("Cannot approve PREFLIGHT.md; complete all unanswered fields first (" +
+        unanswered.length + " remaining).");
+    }
+  }
   const skill = await loadCapabilitySkill(APP_ROOT, "human-review");
   await approveTask(state, taskId, ".legacy-modernization/" + artifactName + " manually reviewed using " + skill.name);
   console.log("Human approval checkpoint recorded for " + artifactName + ".");
@@ -178,7 +189,7 @@ async function runPlan(root: string, providerName?: string, model?: string, time
   const snapshot = await readJsonArtifact<DiscoverySnapshot>(root, "discovery.json");
   const ast = await readJsonArtifact<AstSnapshot>(root, "ast.json");
   const entities = await readJsonArtifact<EntityGraph>(root, "entities.json");
-  const assessment = await readArtifact(root, "assessment.md");
+  const assessment = await readArtifact(root, "ASSESSMENT.md");
   if (!assessment) throw new Error("Assessment artifact is missing.");
   const planningSkill = await loadCapabilitySkill(APP_ROOT, step.skill);
   const config = loadConfig({
@@ -188,8 +199,8 @@ async function runPlan(root: string, providerName?: string, model?: string, time
   console.log("Generating migration plan with " + config.provider + "...");
   const result = await createMigrationPlan(root, snapshot, ast, entities, assessment,
     workflow.body, planningSkill.body, createAgentProvider(config.provider), config);
-  const artifact = ".legacy-modernization/migration-plan.md";
-  await writeWorkspaceArtifact(state, "migration-plan.md", result.trim() + "\n");
+  const artifact = ".legacy-modernization/MODERNIZATION_BRIEF.md";
+  await writeWorkspaceArtifact(state, "MODERNIZATION_BRIEF.md", result.trim() + "\n");
   for (const check of step.checks) await markCheckDone(state, step.id, check.id, [artifact, planningSkill.path]);
   await completeTask(state, step.id);
   console.log("Migration plan generated. Review it, then run 'legacy-to-new approve plan " + root + "'.");
@@ -215,7 +226,7 @@ async function main(): Promise<void> {
   if (!["init", "discover", "assess", "approve", "plan", "status"].includes(command)) throw new Error("Unknown command: " + command);
   if (command === "approve") {
     const target = parsed.positionals[0], root = resolve(parsed.positionals[1] ?? process.cwd());
-    if (!target) throw new Error("Usage: legacy-to-new approve assessment|plan [repository-path]");
+    if (!target) throw new Error("Usage: legacy-to-new approve preflight|assessment|plan [repository-path]");
     await recordApproval(root, target); return;
   }
   const root = resolve(parsed.positionals[0] ?? process.cwd());

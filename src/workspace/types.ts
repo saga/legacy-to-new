@@ -1,5 +1,6 @@
 export type TaskStatus = "pending" | "in_progress" | "done" | "blocked";
 export type CheckStatus = "pending" | "done";
+export type ModernizationTrack = "undecided" | "understand" | "uplift" | "transform" | "reimagine" | "rehost" | "replace";
 
 export interface WorkflowCheckDefinition {
   id: string;
@@ -18,7 +19,7 @@ export interface WorkflowStepDefinition {
 }
 
 export interface WorkspaceContext {
-  schemaVersion: 1;
+  schemaVersion: 2;
   workspaceId: string;
   createdAt: string;
   updatedAt: string;
@@ -26,6 +27,21 @@ export interface WorkspaceContext {
     root: string;
     name: string;
   };
+  source: {
+    path: string;
+    access: "read-only";
+    revision: { commit: string | null; branch: string | null; dirty: boolean | null };
+    scope: { kind: "unknown" | "whole-repository" | "slice"; include: string[]; exclude: string[] };
+  };
+  intent: {
+    goal: string;
+    track: ModernizationTrack;
+    targetStack: string | null;
+    constraints: string[];
+    nonGoals: string[];
+  };
+  preflight: { status: "pending" | "approved"; artifact: string; approvedAt?: string };
+  baseline: { status: "not-captured" | "captured" | "stale"; artifact: string; sourceRevision: string | null };
   workflow: {
     skill: string;
     version: number;
@@ -60,7 +76,7 @@ export interface WorkspaceTask {
 }
 
 export interface TasksDocument {
-  schemaVersion: 1;
+  schemaVersion: 2;
   updatedAt: string;
   tasks: WorkspaceTask[];
 }

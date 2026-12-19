@@ -1,10 +1,10 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "updatedAt": "{{iso-8601}}",
   "tasks": [
     {
       "id": "workspace-init",
-      "title": "Initialize working folder",
+      "title": "Initialize engagement workspace and decision records",
       "skill": "workspace-bootstrap",
       "mode": "deterministic",
       "dependsOn": [],
@@ -13,7 +13,7 @@
       "checks": [
         {
           "id": "context-created",
-          "description": "context.json exists",
+          "description": "context.json records the engagement, source boundary, intent, workflow version, and artifact registry",
           "required": true,
           "status": "done",
           "evidence": [
@@ -23,7 +23,7 @@
         },
         {
           "id": "tasks-created",
-          "description": "tasks.json exists",
+          "description": "tasks.json contains the workflow task graph and required evidence checks",
           "required": true,
           "status": "done",
           "evidence": [
@@ -32,8 +32,29 @@
           "completedAt": "{{iso-8601}}"
         },
         {
+          "id": "decision-records-created",
+          "description": "INTENT.md and PREFLIGHT.md are created with unanswered fields explicit",
+          "required": true,
+          "status": "done",
+          "evidence": [
+            ".legacy-modernization/INTENT.md",
+            ".legacy-modernization/PREFLIGHT.md"
+          ],
+          "completedAt": "{{iso-8601}}"
+        },
+        {
+          "id": "evidence-layout-created",
+          "description": "baseline, evidence, shards, equivalence, logs, and scratch directories are initialized",
+          "required": true,
+          "status": "done",
+          "evidence": [
+            ".legacy-modernization/"
+          ],
+          "completedAt": "{{iso-8601}}"
+        },
+        {
           "id": "entities-created",
-          "description": "entities.json exists",
+          "description": "entities.json exists as an empty versioned graph",
           "required": true,
           "status": "done",
           "evidence": [
@@ -48,7 +69,7 @@
     },
     {
       "id": "repository-discovery",
-      "title": "Repository inventory",
+      "title": "Read-only repository inventory",
       "skill": "repository-discovery",
       "mode": "deterministic",
       "dependsOn": [
@@ -59,7 +80,7 @@
       "checks": [
         {
           "id": "discovery-written",
-          "description": "discovery.json is written",
+          "description": "discovery.json records bounded inventory, stack fingerprints, manifests, and exclusions",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -70,7 +91,7 @@
     },
     {
       "id": "static-ast-analysis",
-      "title": "Static AST analysis (no LLM)",
+      "title": "Static AST and dependency evidence (no LLM)",
       "skill": "ast-analysis",
       "mode": "deterministic",
       "dependsOn": [
@@ -81,14 +102,14 @@
       "checks": [
         {
           "id": "ast-written",
-          "description": "ast.json is written",
+          "description": "ast.json records supported parsers, declarations, imports, calls, and diagnostics",
           "required": true,
           "status": "pending",
           "evidence": []
         },
         {
           "id": "parser-coverage-recorded",
-          "description": "unsupported languages and parser failures are explicit",
+          "description": "unsupported extensions, parse errors, and coverage limits are explicit",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -110,7 +131,29 @@
       "checks": [
         {
           "id": "entities-written",
-          "description": "entities.json records AST-backed entities, typed relations, and provenance",
+          "description": "entities.json contains AST-backed entities, typed relations, aliases, and provenance",
+          "required": true,
+          "status": "pending",
+          "evidence": []
+        }
+      ],
+      "updatedAt": "{{iso-8601}}",
+      "notes": []
+    },
+    {
+      "id": "preflight-review",
+      "title": "Human preflight and source-boundary approval",
+      "skill": "human-review",
+      "mode": "human",
+      "dependsOn": [
+        "entity-graph"
+      ],
+      "enabled": true,
+      "status": "pending",
+      "checks": [
+        {
+          "id": "preflight-approved",
+          "description": "Human completed and approved PREFLIGHT.md including scope, environment, previous attempts, and off-limits boundaries",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -121,18 +164,18 @@
     },
     {
       "id": "assessment",
-      "title": "Semantic modernization assessment",
+      "title": "Evidence-based modernization assessment",
       "skill": "modernization-assessment",
       "mode": "llm",
       "dependsOn": [
-        "entity-graph"
+        "preflight-review"
       ],
       "enabled": true,
       "status": "pending",
       "checks": [
         {
           "id": "assessment-written",
-          "description": "assessment.md is generated from static evidence",
+          "description": "ASSESSMENT.md identifies facts, hypotheses, unknowns, risks, options, and a bounded pilot",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -143,7 +186,7 @@
     },
     {
       "id": "assessment-review",
-      "title": "Human review of assessment",
+      "title": "Human assessment and track recommendation review",
       "skill": "human-review",
       "mode": "human",
       "dependsOn": [
@@ -154,7 +197,7 @@
       "checks": [
         {
           "id": "assessment-approved",
-          "description": "Human owner approved assessment.md",
+          "description": "Human approved the assessment, scope, and recommended modernization track",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -165,7 +208,7 @@
     },
     {
       "id": "migration-planning",
-      "title": "Migration planning",
+      "title": "Bounded modernization brief and migration plan",
       "skill": "migration-planning",
       "mode": "llm",
       "dependsOn": [
@@ -176,7 +219,7 @@
       "checks": [
         {
           "id": "plan-written",
-          "description": "migration-plan.md is generated",
+          "description": "MODERNIZATION_BRIEF.md defines work packages, gates, acceptance evidence, rollback, and owners",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -187,7 +230,7 @@
     },
     {
       "id": "migration-plan-review",
-      "title": "Human review of migration plan",
+      "title": "Human approval of modernization plan",
       "skill": "human-review",
       "mode": "human",
       "dependsOn": [
@@ -198,7 +241,7 @@
       "checks": [
         {
           "id": "plan-approved",
-          "description": "Human owner approved migration-plan.md",
+          "description": "Human approved the selected track, pilot, rollout boundaries, and verification plan",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -208,8 +251,200 @@
       "notes": []
     },
     {
+      "id": "system-mapping",
+      "title": "Module topology and business-journey mapping",
+      "skill": "system-mapping",
+      "mode": "llm",
+      "dependsOn": [
+        "migration-plan-review"
+      ],
+      "enabled": false,
+      "status": "blocked",
+      "checks": [
+        {
+          "id": "topology-written",
+          "description": "TOPOLOGY.json and DATA_OBJECTS.md have path-and-line provenance",
+          "required": true,
+          "status": "pending",
+          "evidence": []
+        }
+      ],
+      "updatedAt": "{{iso-8601}}",
+      "notes": [
+        "Disabled by workflow Skill; its runner and safety/evidence prerequisites are not implemented."
+      ]
+    },
+    {
+      "id": "business-rule-extraction",
+      "title": "Sharded business-rule extraction and independent challenge pass",
+      "skill": "business-rules-extraction",
+      "mode": "llm",
+      "dependsOn": [
+        "system-mapping"
+      ],
+      "enabled": false,
+      "status": "blocked",
+      "checks": [
+        {
+          "id": "business-rules-written",
+          "description": "BUSINESS_RULES.md contains cited Given/When/Then rules and second-pass outcomes",
+          "required": true,
+          "status": "pending",
+          "evidence": []
+        }
+      ],
+      "updatedAt": "{{iso-8601}}",
+      "notes": [
+        "Disabled by workflow Skill; its runner and safety/evidence prerequisites are not implemented."
+      ]
+    },
+    {
+      "id": "business-rule-review",
+      "title": "Human review of recovered business rules",
+      "skill": "human-review",
+      "mode": "human",
+      "dependsOn": [
+        "business-rule-extraction"
+      ],
+      "enabled": false,
+      "status": "blocked",
+      "checks": [
+        {
+          "id": "business-rules-approved",
+          "description": "Business owners confirmed, rejected, or marked rules unresolved",
+          "required": true,
+          "status": "pending",
+          "evidence": []
+        }
+      ],
+      "updatedAt": "{{iso-8601}}",
+      "notes": [
+        "Disabled by workflow Skill; its runner and safety/evidence prerequisites are not implemented."
+      ]
+    },
+    {
+      "id": "baseline-capture",
+      "title": "Reproducible legacy baseline capture",
+      "skill": "modernization-baseline",
+      "mode": "deterministic",
+      "dependsOn": [
+        "migration-plan-review"
+      ],
+      "enabled": false,
+      "status": "blocked",
+      "checks": [
+        {
+          "id": "baseline-recorded",
+          "description": "BASELINE.md and raw build/test evidence are pinned to source revision and environment",
+          "required": true,
+          "status": "pending",
+          "evidence": []
+        }
+      ],
+      "updatedAt": "{{iso-8601}}",
+      "notes": [
+        "Disabled by workflow Skill; its runner and safety/evidence prerequisites are not implemented."
+      ]
+    },
+    {
+      "id": "version-delta-analysis",
+      "title": "Target-version breaking-change catalog (uplift track)",
+      "skill": "version-delta-analysis",
+      "mode": "llm",
+      "dependsOn": [
+        "baseline-capture"
+      ],
+      "enabled": false,
+      "status": "blocked",
+      "checks": [
+        {
+          "id": "delta-catalog-written",
+          "description": "DELTA_CATALOG.md maps only actually used breaking changes to source call sites",
+          "required": true,
+          "status": "pending",
+          "evidence": []
+        }
+      ],
+      "updatedAt": "{{iso-8601}}",
+      "notes": [
+        "Disabled by workflow Skill; its runner and safety/evidence prerequisites are not implemented."
+      ]
+    },
+    {
+      "id": "transform-characterization",
+      "title": "Characterization tests before module transformation",
+      "skill": "transform-track",
+      "mode": "deterministic",
+      "dependsOn": [
+        "baseline-capture"
+      ],
+      "enabled": false,
+      "status": "blocked",
+      "checks": [
+        {
+          "id": "characterization-recorded",
+          "description": "Legacy behaviour is pinned by characterization and equivalence fixtures before edits",
+          "required": true,
+          "status": "pending",
+          "evidence": []
+        }
+      ],
+      "updatedAt": "{{iso-8601}}",
+      "notes": [
+        "Disabled by workflow Skill; its runner and safety/evidence prerequisites are not implemented."
+      ]
+    },
+    {
+      "id": "reimagine-specification",
+      "title": "Specification mining and target architecture critique (reimagine track)",
+      "skill": "reimagine-track",
+      "mode": "llm",
+      "dependsOn": [
+        "business-rule-review"
+      ],
+      "enabled": false,
+      "status": "blocked",
+      "checks": [
+        {
+          "id": "target-spec-approved",
+          "description": "AI_NATIVE_SPEC.md and REIMAGINED_ARCHITECTURE.md pass separate human checkpoints",
+          "required": true,
+          "status": "pending",
+          "evidence": []
+        }
+      ],
+      "updatedAt": "{{iso-8601}}",
+      "notes": [
+        "Disabled by workflow Skill; its runner and safety/evidence prerequisites are not implemented."
+      ]
+    },
+    {
+      "id": "security-hardening",
+      "title": "Secret quarantine, security assessment, and reviewed remediation",
+      "skill": "security-hardening",
+      "mode": "llm",
+      "dependsOn": [
+        "preflight-review"
+      ],
+      "enabled": false,
+      "status": "blocked",
+      "checks": [
+        {
+          "id": "security-findings-reviewed",
+          "description": "SECURITY_FINDINGS.md and any patch are reviewed without exposing secrets",
+          "required": true,
+          "status": "pending",
+          "evidence": []
+        }
+      ],
+      "updatedAt": "{{iso-8601}}",
+      "notes": [
+        "Disabled by workflow Skill; its runner and safety/evidence prerequisites are not implemented."
+      ]
+    },
+    {
       "id": "controlled-execution",
-      "title": "Controlled source-code execution",
+      "title": "Isolated, allowlisted modernization execution",
       "skill": "controlled-execution",
       "mode": "deterministic",
       "dependsOn": [
@@ -220,7 +455,7 @@
       "checks": [
         {
           "id": "execution-enabled",
-          "description": "Isolated executor, tool allowlist, audit, and rollback are implemented",
+          "description": "Isolated executor, file/tool allowlists, credential isolation, audit, and rollback are implemented and tested",
           "required": true,
           "status": "pending",
           "evidence": []
@@ -228,7 +463,31 @@
       ],
       "updatedAt": "{{iso-8601}}",
       "notes": [
-        "Intentionally disabled in this release."
+        "Disabled by workflow Skill; its runner and safety/evidence prerequisites are not implemented."
+      ]
+    },
+    {
+      "id": "independent-verification",
+      "title": "Independent equivalence, canary, and proof-pack verification",
+      "skill": "independent-verification",
+      "mode": "llm",
+      "dependsOn": [
+        "controlled-execution"
+      ],
+      "enabled": false,
+      "status": "blocked",
+      "checks": [
+        {
+          "id": "verification-complete",
+          "description": "VERIFICATION.md and VERIFICATION.json include clean reruns, canary, fresh cases, and reviewer verdicts",
+          "required": true,
+          "status": "pending",
+          "evidence": []
+        }
+      ],
+      "updatedAt": "{{iso-8601}}",
+      "notes": [
+        "Disabled by workflow Skill; its runner and safety/evidence prerequisites are not implemented."
       ]
     }
   ]

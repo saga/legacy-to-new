@@ -1,22 +1,28 @@
 ---
 name: migration-planning
-description: Convert an approved assessment into bounded migration work packages and verification gates.
+description: Convert an approved assessment into a track-specific, bounded modernization brief with evidence and verification gates.
 metadata:
   kind: capability
 ---
 
 # Migration Planning
 
-Only run after a human has explicitly approved `assessment.md`.
+Only run after a human has explicitly approved ASSESSMENT.md, including the scope and recommended modernization track.
 
-Create a staged plan with:
-- scope and non-goals;
-- readiness gate and baseline evidence;
-- source-backed dependency DAG and unknown dependencies;
-- migration rules / exceptions and deterministic codemod opportunities;
-- small work packages with bounded file / symbol scope, prerequisites, risk, owner, acceptance checks, and rollback;
-- parity judge, test impact, static checks, contract / integration / end-to-end validation;
-- independent reviewer and evidence requirements;
-- explicit human approval gates, rollout batches, canary criteria, and exit criteria.
+## Required plan structure
 
-Prefer code / AST / codemods for mechanical transformations. Use LLMs only when interpretation or ambiguous design trade-offs are required. This plan is a proposal, not an execution authorization.
+1. **Decision summary:** chosen track (uplift, transform, reimagine, rehost/replace, or investigate), alternatives considered, why the selected path is proportionate, and what evidence could change the decision.
+2. **Scope:** system boundary, in-scope/out-of-scope modules, data, integrations, non-goals, pinned legacy revision, and target versions/platform.
+3. **Readiness:** PREFLIGHT answers, source completeness, build/test toolchain status, baseline status, and what has not been executed. Do not imply baseline exists if it has not been captured.
+4. **Evidence model:** source-backed dependency DAG, topology/business-rule artifact availability, unresolved edges, assumptions, and evidence gaps.
+5. **Work packages:** small module/package units with bounded paths/symbols, dependencies, prerequisites, owner, risk, expected change, and acceptance criteria.
+6. **Track-specific method:**
+   - **Uplift:** pin the version/toolchain matrix; map only target-version deltas the source actually uses; create a dual-target harness; migrate one representative pilot; pause for approval; continue in dependency-aware batches.
+   - **Transform:** write characterization tests before edits; use idiomatic target-language patterns; keep old/new implementations side by side; use identical-input equivalence comparisons and a reversible test-sensitivity canary.
+   - **Reimagine:** mine an approved specification from reviewed rules/data/flows; draft an AI-native architecture; obtain an independent architecture critique and human approval before scaffolding.
+   - **Rehost/replace:** bound the slice and external contracts; compare migration, replacement, and coexistence options; do not pretend source-level equivalence where the implementation is intentionally replaced.
+7. **Verification:** map accepted P0/P1 rules and requirements to tests, define clean reruns, canary, fresh boundary cases, allowed differences, independent reviewer, and proof-pack contents.
+8. **Security and operations:** secrets quarantine, threat boundaries, dependency remediation, data migration, observability, rollout, rollback, and production-readiness owners.
+9. **Gates:** explicit human approvals before baseline commands, pilot, batch rollout, cutover, and any production-impacting action.
+
+Prefer code / AST / codemods for mechanical transformations. Use LLMs only when interpretation or ambiguous design trade-offs are required. A plan is a proposal, not execution authorization. If topology, rule review, or baseline artifacts are unavailable, record that limitation and make them explicit prerequisites rather than inventing evidence.

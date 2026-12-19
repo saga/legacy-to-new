@@ -8,9 +8,14 @@ test("workflow Skill defines deterministic and LLM steps with explicit gates", a
   assert.equal(workflow.kind, "workflow");
   assert.ok(workflow.steps.findIndex((step) => step.id === "static-ast-analysis") <
     workflow.steps.findIndex((step) => step.id === "assessment"));
+  assert.ok(workflow.steps.findIndex((step) => step.id === "preflight-review") <
+    workflow.steps.findIndex((step) => step.id === "assessment"));
+  assert.equal(workflow.steps.find((step) => step.id === "preflight-review")?.mode, "human");
   assert.equal(workflow.steps.find((step) => step.id === "static-ast-analysis")?.mode, "deterministic");
   assert.equal(workflow.steps.find((step) => step.id === "assessment")?.mode, "llm");
   assert.equal(workflow.steps.find((step) => step.id === "controlled-execution")?.enabled, false);
+  assert.equal(workflow.steps.find((step) => step.id === "independent-verification")?.enabled, false);
+  assert.equal(workflow.steps.find((step) => step.id === "business-rule-extraction")?.enabled, false);
 });
 
 test("capability Skills are discoverable and typed", async () => {

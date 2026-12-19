@@ -4,6 +4,23 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const ARTIFACT_DIRECTORY = ".legacy-modernization";
 const SAFE_NAME = /^[a-z0-9][a-z0-9._-]*$/i;
+const WORKSPACE_DIRECTORIES = [
+  "baseline",
+  "evidence/inventory",
+  "evidence/ast",
+  "evidence/topology",
+  "evidence/rules",
+  "evidence/build",
+  "evidence/tests",
+  "evidence/verification",
+  "evidence/security",
+  "shards/business-rules",
+  "equivalence/canary",
+  "equivalence/fresh",
+  "logs",
+  "cache",
+  "scratch",
+] as const;
 
 function artifactPath(rootPath: string, name: string): string {
   if (!SAFE_NAME.test(name)) throw new Error("Invalid artifact name: " + name);
@@ -14,6 +31,15 @@ function artifactPath(rootPath: string, name: string): string {
     throw new Error("Artifact directory escapes repository root");
   }
   return join(directory, name);
+}
+
+export async function initializeArtifactLayout(rootPath: string): Promise<void> {
+  const root = resolve(rootPath);
+  const directory = resolve(root, ARTIFACT_DIRECTORY);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  for (const child of WORKSPACE_DIRECTORIES) {
+    await mkdir(resolve(directory, child), { recursive: true, mode: 0o700 });
+  }
 }
 
 export async function writeArtifact(

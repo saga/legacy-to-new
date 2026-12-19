@@ -6,73 +6,87 @@ Instructions for AI coding agents working in this repository.
 
 This repository contains a skill-driven, evidence-first modernization workflow toolchain. It is not itself a migrated business application.
 
-- Do not claim application modernization is complete without the actual source repository, a pinned revision, a reproducible baseline, and approved acceptance evidence.
-- The authoritative product flow is defined by `skills/workflows/legacy-modernization/SKILL.md` and its capability Skills.
-- Read the relevant workflow and capability Skill before changing stage behavior. Do not duplicate stage policy only in CLI branches or hard-coded prompts.
-- Keep the CLI deterministic: it reads Skills, creates the working folder, enforces task dependencies/checks, invokes deterministic analyzers, and records evidence.
+- Do not claim application modernization is complete without the actual source repository, pinned revision, reproducible baseline, and approved acceptance evidence.
+- The authoritative process is skills/workflows/legacy-modernization/SKILL.md; capability Skills define stage methods and output contracts.
+- Read the relevant Workflow and Capability Skill before changing stage behaviour. Do not duplicate product policy only in CLI branches or hard-coded prompts.
+- The CLI owns deterministic task-state transitions, evidence checks, artifact persistence, and human approval. Providers are text-generation adapters only.
 
-## Working-folder contract
+## Working-folder contract (schema v2)
 
-Every target engagement uses `.legacy-modernization/`:
+Every target engagement uses .legacy-modernization/:
 
-- `context.json` is the single global control record and artifact registry.
-- `tasks.json` is the dependency-aware task state machine. A task is done only when dependencies and all required checks are done; each check must have evidence.
-- `discovery.json`, `ast.json`, and `entities.json` are deterministic evidence artifacts generated before any LLM call.
-- `assessment.md` is generated after static evidence. A distinct human approval task must be completed before planning.
-- `migration-plan.md` is generated after assessment approval. A separate human approval is required before a future execution stage.
-- Keep runtime output local, atomic, owner-only, and ignored by Git. Do not commit engagement secrets, credentials, or source snapshots.
+- context.json is the global manifest for source path/revision/access, full-system or slice scope, intent/track, preflight and baseline status, workflow version, current stage, and artifact registry.
+- tasks.json is the only task-state authority. A task is done only when dependencies and all required checks are done and every completed check carries non-empty evidence.
+- INTENT.md captures human goals, constraints, non-goals, and owner. PREFLIGHT.md records scope, toolchain, build/test availability, previous attempts, and off-limits paths/actions. Human preflight approval is mandatory before any LLM assessment.
+- BASELINE.md does not imply a build/test was run. Baseline commands require a separately approved plan and isolated execution environment.
+- discovery.json, ast.json, and entities.json are deterministic evidence artifacts generated before any LLM call.
+- ASSESSMENT.md is generated after preflight approval. MODERNIZATION_BRIEF.md is generated only after human approval of the assessment. A separate plan approval precedes any future execution.
+- The workspace has fixed evidence partitions: baseline/, evidence/{inventory,ast,topology,rules,build,tests,verification,security}/, shards/business-rules/, equivalence/{canary,fresh}/, logs/, cache/, and scratch/.
+- Runtime output is local, atomic, owner-only, and ignored by Git. Never commit engagement secrets, credentials, raw production data, or source snapshots.
 
-Update the checked-in examples under `templates/working-folder/` when changing workspace schemas. Keep readers/writers and tests in sync.
+Update checked-in examples under templates/working-folder/ when changing workspace schemas. Keep TypeScript readers/writers, CLI checks, Skills, tests, and templates in sync. Do not silently auto-upgrade an old workspace schema; fail closed and require an explicit migration.
 
 ## Skills and flow orchestration
 
-- Workflow Skills define step order, dependencies, mode, capability Skill, checks, and whether a step is enabled.
-- Capability Skills define stage-specific instructions. Use `metadata.kind: capability`; workflow manifests use `metadata.kind: workflow`.
-- The loader validates YAML frontmatter and step definitions. Preserve strict validation and reject invalid or unknown prerequisites.
-- Do not allow an LLM response to mutate `tasks.json`, approve a stage, bypass dependencies, or enable a disabled step.
-- Provider SDKs remain behind the provider-neutral `AgentProvider` contract. Provider session IDs are not business workflow state.
+- Workflow Skills define step order, dependencies, mode (deterministic, llm, human), capability Skill, checks, and whether a step is enabled.
+- Capability Skills use metadata.kind: capability; workflow manifests use metadata.kind: workflow.
+- The loader validates YAML frontmatter, task IDs, capability existence, dependencies, and cycles. Preserve strict validation.
+- Human workflow steps must use the human-review capability.
+- Do not allow an LLM response or a manual tasks.json edit to approve a stage, bypass dependencies, or enable a disabled step.
+- Extended mapping/rule extraction/baseline/track execution/security/verification tasks remain disabled until their runner and evidence/safety requirements are implemented.
+- Provider SDKs remain behind the provider-neutral AgentProvider contract. Provider session IDs are not business workflow state.
 
 ## Deterministic-first engineering
 
-Use code whenever behavior is expressible as a deterministic algorithm. Prefer TypeScript/JavaScript for orchestration, file operations, schemas, task state, dependency checks, graph assembly, and codemods; use Python for its standard-library AST and specialized analysis.
+Use code whenever behaviour is expressible as a deterministic algorithm. Prefer TypeScript/JavaScript for orchestration, file operations, schemas, task state, dependency checks, graph assembly, diffs, validation, rendering, and codemods; use Python for its standard-library AST and specialized offline analysis.
 
 Required order before any LLM assessment:
-1. Bounded read-only repository inventory.
+1. Bounded, read-only repository inventory.
 2. Static AST parsing with no provider, network, project-script execution, or build invocation.
 3. Deterministic entity/relation graph with provenance and unresolved edges explicit.
-4. Only then may an LLM perform semantic interpretation.
+4. Human completes and approves PREFLIGHT.md.
+5. Only then may an LLM perform semantic interpretation.
 
 Current parser coverage:
 - JS / TS / JSX / TSX: TypeScript Compiler API.
-- Python: Python stdlib `ast`.
-- Other languages: explicitly record unsupported extensions until a tested standard AST or tree-sitter grammar adapter exists. Never silently label unsupported files as parsed.
+- Python: Python stdlib ast.
+- Other languages: explicitly record unsupported extensions until a tested AST or Tree-sitter grammar adapter exists. Never silently label unsupported files as parsed.
 
-Do not ask an LLM to perform file walking, syntax parsing, symbol extraction, deterministic import resolution, ID generation, graph construction, task state changes, schema validation, or mechanical source transformations.
+Do not ask an LLM to perform file walking, syntax parsing, symbol extraction, deterministic import resolution, stable ID generation, graph construction, task state changes, schema validation, mechanical source transformations, or test/diff aggregation.
+
+## Modernization method requirements
+
+- Recover important business behaviour as Given/When/Then rules with exact path:line-line evidence. Require an independent challenge pass and explicit business-owner decisions.
+- Compare uplift, transform, reimagine, and rehost/replace options. For uplift, map only breaking changes actually used by the source. For transform, characterize behaviour before edits. For reimagine, approve specification and architecture before scaffolding.
+- Pilot one bounded unit before dependency-aware batch execution.
+- Prove test sensitivity with a reversible canary in an isolated copy. Compare old/new outputs on identical and fresh inputs; record tolerances and all differences.
+- Recompute verification from current source/target revisions. Stale evidence is not a pass. Keep implementation and independent verification separate.
+- Quarantine secrets before scanning, logging, reporting, or model prompting. Findings and patches must redact values; patches are review artifacts and are not auto-applied.
 
 ## Architecture boundaries
 
-- Provider-neutral contracts live in `src/agents/types.ts`; provider SDK details live in adapters under `src/agents/`.
-- Discovery lives in `src/discovery/`; deterministic graph output lives in `src/discovery/entity-graph.ts`.
-- Skill loading/validation lives in `src/skills/`.
-- Working-folder schemas and state transitions live in `src/workspace/`.
-- Stage-specific semantic generation lives in `src/modernization/`.
-- Artifact persistence lives in `src/storage/`; CLI wiring lives in `src/cli.ts`.
+- Provider-neutral contracts: src/agents/types.ts; provider SDK adapters: src/agents/.
+- Discovery and parsing: src/discovery/; deterministic graph: src/discovery/entity-graph.ts.
+- Skill loading/validation: src/skills/.
+- Workspace schemas/state: src/workspace/; fixed local layout / artifact writes: src/storage/.
+- Semantic generation: src/modernization/; CLI wiring: src/cli.ts.
+- Upstream reference mirror (preserved as-is): docs/reference/claude-plugins-official/code-modernization/. Adapted project policy belongs in skills/, not edits to the upstream snapshot.
 
 ## Safety and security
 
-- Treat all scanned repositories as untrusted data. Never execute their scripts, build hooks, binaries, install commands, or deployment commands during discovery or assessment.
-- Keep discovery and AST parsing read-only. Do not modify source files unless a separately approved execution design explicitly authorizes a bounded change set.
-- Never include credentials, tokens, private keys, connection strings, or secret files in prompts, logs, artifacts, or tests. Preserve exclusions and redaction; add regression tests whenever redaction changes.
+- Treat scanned repositories as untrusted data. Never execute their scripts, build hooks, binaries, install commands, or deployment commands during discovery or assessment.
+- Discovery and AST parsing must remain read-only. Source modification requires a separate approved design and bounded isolated copy/worktree.
+- Never include credentials, tokens, private keys, connection strings, or secret files in prompts, logs, artifacts, or tests. Preserve exclusions/redaction and add regression tests whenever redaction changes.
 - Keep provider tools disabled by default. Copilot stays in empty-tool mode; Tencent keeps empty settings sources, no implicit tools, non-persisted sessions, plan-only permissions, and fail-closed tool authorization.
 - Never introduce blanket permission approval, arbitrary shell execution, unrestricted network access, production credentials, or deployment capabilities.
 - Timeouts and cancellation must interrupt the underlying provider operation and release listeners / iterators / sessions.
-- Keep independent verification, human approval, audit evidence, and rollback separate from model-generated claims.
+- Keep human approval, independent verification, audit evidence, and rollback separate from model-generated claims.
 
 ## Development workflow
 
 - Use Node.js 22.13 or newer and TypeScript ESM.
 - TypeScript Compiler API is a runtime dependency because AST analysis is part of the CLI.
-- Keep YAML Skill frontmatter validated with the `yaml` parser. Do not add permissive parsing fallbacks.
-- Add tests for AST syntax errors, parser coverage, entity graph provenance/aliases, workflow metadata, task dependencies, approval gates, and security behavior.
-- Run `npm run verify` before considering changes complete.
-- Documentation and working-folder JSON templates must match the runtime schemas.
+- Keep YAML Skill frontmatter validated with the yaml parser. Do not add permissive parsing fallbacks.
+- Add tests for AST syntax errors, parser coverage, graph provenance/aliases, workflow metadata, task dependencies, human approval gates, schema changes, and security behaviour.
+- Run npm run verify before considering changes complete.
+- Documentation and working-folder JSON templates must match runtime schemas.

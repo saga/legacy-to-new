@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "sourceRevision": null,
+  "generatedAt": "{{iso-8601}}",
+  "rules": [],
+  "shards": [],
+  "merge": {
+    "status": "not-started",
+    "evidence": []
+  }
+}
