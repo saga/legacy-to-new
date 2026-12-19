@@ -22,5 +22,13 @@ jobs:
           cache: npm
       - name: 安装依赖
         run: npm ci
+      - name: 安装 Tree-sitter CLI
+        run: npm install --global tree-sitter-cli
+      - name: 生成并验证 COBOL WASM 语法
+        working-directory: src/parsers/cobol
+        run: |
+          tree-sitter generate
+          tree-sitter test
+          tree-sitter build --wasm
       - name: 构建并测试
         run: npm run verify
