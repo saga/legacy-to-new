@@ -180,9 +180,8 @@ module.exports = grammar({
       $.identifier, $.literal, $.integer, $.operator, $.punctuation,
     ),
 
-    compiler_directive: ($) => seq(
-      choice(kw("CBL"), kw("PROCESS"), kw(">>SOURCE"), kw(">>DEFINE"), kw(">>IF"), kw(">>END-IF")),
-      optional(choice($.identifier, $.literal, $.integer)),
+    compiler_directive: ($) => choice(
+      kw("CBL"), kw("PROCESS"), kw(">>SOURCE"), kw(">>DEFINE"), kw(">>IF"), kw(">>END-IF"),
     ),
 
     statement: ($) => choice(
