@@ -51,16 +51,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function parseProvider(value: unknown, label: string): ProviderId | undefined {
   if (value === undefined) return undefined;
   if (value === "copilot" || value === "tencent") return value;
-  throw new Error("Invalid provider in agent-routing.json at " + label);
+  throw new Error("agent-routing.json 中的 provider 配置无效：" + label);
 }
 function parseRecord(value: unknown, label: string): Record<string, string> {
   if (value === undefined) return {};
-  if (!isRecord(value)) throw new Error("Expected an object in agent-routing.json at " + label);
+  if (!isRecord(value)) throw new Error("agent-routing.json 中 " + label + " 必须是对象");
   const output: Record<string, string> = {};
   for (const [key, profile] of Object.entries(value)) {
     if (!/^[a-z0-9][a-z0-9._-]*$/i.test(key) || typeof profile !== "string" ||
         !/^[a-z0-9][a-z0-9._-]*$/i.test(profile)) {
-      throw new Error("Invalid route in agent-routing.json at " + label + "." + key);
+      throw new Error("agent-routing.json 中的路由无效：" + label + "." + key);
     }
     output[key] = profile;
   }
@@ -69,26 +69,26 @@ function parseRecord(value: unknown, label: string): Record<string, string> {
 export function validateAgentRouting(value: unknown): AgentRoutingConfig {
   if (!isRecord(value) || value.schemaVersion !== 1 ||
       typeof value.defaultProfile !== "string" || !isRecord(value.profiles)) {
-    throw new Error("agent-routing.json must use schemaVersion 1 with defaultProfile and profiles");
+    throw new Error("agent-routing.json 必须使用 schemaVersion 1，并提供 defaultProfile 和 profiles");
   }
   const profiles: Record<string, ModelProfile> = {};
   for (const [name, raw] of Object.entries(value.profiles)) {
     if (!/^[a-z0-9][a-z0-9._-]*$/i.test(name) || !isRecord(raw)) {
-      throw new Error("Invalid model profile: " + name);
+      throw new Error("模型配置名称无效：" + name);
     }
     const profile: ModelProfile = {};
     const provider = parseProvider(raw.provider, "profiles." + name + ".provider");
     if (provider) profile.provider = provider;
     if (raw.model !== undefined) {
       if (typeof raw.model !== "string" || !raw.model.trim() || raw.model.length > 200) {
-        throw new Error("Invalid model ID in profile: " + name);
+        throw new Error("模型配置中的 model ID 无效：" + name);
       }
       profile.model = raw.model.trim();
     }
     if (raw.timeoutMs !== undefined) {
       if (!Number.isInteger(raw.timeoutMs) || (raw.timeoutMs as number) < 1_000 ||
           (raw.timeoutMs as number) > 1_800_000) {
-        throw new Error("Invalid timeoutMs in model profile: " + name);
+        throw new Error("模型配置中的 timeoutMs 无效：" + name);
       }
       profile.timeoutMs = raw.timeoutMs as number;
     }
@@ -97,19 +97,19 @@ export function validateAgentRouting(value: unknown): AgentRoutingConfig {
   const skills = parseRecord(value.skills, "skills");
   const agents = parseRecord(value.agents, "agents");
   const defaultProfile = value.defaultProfile;
-  if (!profiles[defaultProfile]) throw new Error("defaultProfile is not defined in profiles");
+  if (!profiles[defaultProfile]) throw new Error("defaultProfile 未在 profiles 中定义");
   for (const [scope, routes] of [["skills", skills], ["agents", agents]] as const) {
     for (const [key, profile] of Object.entries(routes)) {
-      if (!profiles[profile]) throw new Error("Unknown model profile " + profile + " in " + scope + "." + key);
+      if (!profiles[profile]) throw new Error("未知模型配置 " + profile + "，位于 " + scope + "." + key);
     }
   }
   const maxParallelAgents = value.maxParallelAgents ?? 3;
   const maxSummaryChars = value.maxSummaryChars ?? 6_000;
   if (typeof maxParallelAgents !== "number" || !Number.isInteger(maxParallelAgents) || maxParallelAgents < 1 || maxParallelAgents > 8) {
-    throw new Error("maxParallelAgents must be an integer from 1 to 8");
+    throw new Error("maxParallelAgents 必须是 1 到 8 之间的整数");
   }
   if (typeof maxSummaryChars !== "number" || !Number.isInteger(maxSummaryChars) || maxSummaryChars < 1_000 || maxSummaryChars > 20_000) {
-    throw new Error("maxSummaryChars must be an integer from 1000 to 20000");
+    throw new Error("maxSummaryChars 必须是 1000 到 20000 之间的整数");
   }
   return { schemaVersion: 1, defaultProfile, profiles, skills, agents,
     maxParallelAgents: maxParallelAgents as number, maxSummaryChars: maxSummaryChars as number };
@@ -121,7 +121,7 @@ export async function loadAgentRouting(rootPath: string): Promise<AgentRoutingCo
   let value: unknown;
   try { value = JSON.parse(raw) as unknown; }
   catch (error) {
-    throw new Error("Invalid .legacy-modernization/agent-routing.json: " +
+    throw new Error("无效的 .legacy-modernization/agent-routing.json：" +
       (error instanceof Error ? error.message : String(error)));
   }
   return validateAgentRouting(value);
@@ -136,7 +136,7 @@ export function resolveAgentSelection(
 ): AgentSelection {
   const profileName = routing.agents[purpose] ?? routing.skills[skill] ?? routing.defaultProfile;
   const profile = routing.profiles[profileName];
-  if (!profile) throw new Error("Model profile is missing: " + profileName);
+  if (!profile) throw new Error("缺少模型配置：" + profileName);
   const provider = profile.provider ?? base.provider;
   const providerDefaultModel = provider === base.provider ? base.model
     : provider === "copilot"

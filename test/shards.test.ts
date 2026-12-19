@@ -6,6 +6,31 @@ import test from "node:test";
 import { scanRepository } from "../src/discovery/scanner.js";
 import { runShardedAnalysis } from "../src/discovery/shards.js";
 
+test("主机仓库无 AST 分片时仍记录未解析源码覆盖信息", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-mainframe-shards-"));
+  try {
+    await mkdir(join(root, "app", "cbl"), { recursive: true });
+    await mkdir(join(root, "app", "jcl"), { recursive: true });
+    await writeFile(join(root, "app", "cbl", "MAIN.cbl"),
+      "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. MAIN.\n");
+    await writeFile(join(root, "app", "jcl", "MAIN.jcl"),
+      "//MAINJOB JOB (ACCT)\n//STEP EXEC PGM=MAIN\n");
+    await writeFile(join(root, "app", "schema.ddl"), "CREATE TABLE T (ID INT);\n");
+
+    const snapshot = await scanRepository(root);
+    const result = await runShardedAnalysis(root, snapshot, { maxFilesPerShard: 10, concurrency: 1 });
+    assert.equal(result.manifest.shardCount, 0);
+    assert.equal(result.ast.analyzedFiles, 0);
+    const coverage = result.portfolio.coverage as {
+      inventoryFiles: number;
+      unparsedSourceFiles: { files: number; byExtension: Record<string, number> };
+    };
+    assert.equal(coverage.inventoryFiles, 3);
+    assert.equal(coverage.unparsedSourceFiles.files, 3);
+    assert.deepEqual(coverage.unparsedSourceFiles.byExtension, { ".cbl": 1, ".ddl": 1, ".jcl": 1 });
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test("shard analysis checkpoints each module and incrementally rebuilds only changed inputs", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-shards-"));
   try {

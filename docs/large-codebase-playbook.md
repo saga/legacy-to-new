@@ -40,7 +40,7 @@ COBOL 分析必须考虑程序入口、CALL / PERFORM、COPY / REPLACING、数�
 
 JCL 分析必须考虑 JOB / EXEC / DD、PROC 展开、符号参数、DISP、COND、IF/THEN/ELSE、调度日历、前后置关系、重跑和检查点。
 
-当前内置 COBOL/JCL 检查器是正则候选提取，不是完整语言前端。不会展开 COPY、解析动态 CALL、求值业务条件、解释 EBCDIC / packed decimal 或展开调度器语义。结果必须由熟悉主机系统的人员核验。
+当前内置 COBOL/JCL 检查器是正则候选提取，不是完整语言前端。不会展开 COPY、解析动态 CALL、求值业务条件、解释 EBCDIC / packed decimal 或展开调度器语义。结果必须由熟悉主机系统的人员核验。清点阶段已识别 BMS / CSD / DDL / DCL / PSB / DBD / 汇编 / 调度器等主机文件类型；由于 Tree-sitter 语法包不含主机语言，分片结果通过 `coverage.unparsedSourceFiles` 记录未纳入 AST 的源码，主机仓库需额外执行 `semantic`。
 
 ## 6. 覆盖与质量门禁
 

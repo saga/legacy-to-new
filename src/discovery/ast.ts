@@ -83,9 +83,38 @@ const LANGUAGE_BY_EXTENSION: Record<string, string> = {
 const SOURCE_EXTENSIONS = new Set(Object.keys(LANGUAGE_BY_EXTENSION).concat([
   ".fs", ".vb",
 ]));
+// 主机与结构化配置源码：Tree-sitter 语法包当前不包含这些语言，但清点阶段会识别为文本，
+// 需要在分片与评估上下文中明确记录为“未解析源码”，避免把 0 分片误判为没有源码。
+const UNPARSED_SOURCE_EXTENSIONS = new Set([
+  ".cbl", ".cob", ".cobol", ".cpy", ".jcl", ".proc", ".prc",
+  ".bms", ".csd", ".ddl", ".dcl", ".psb", ".dbd", ".ctl",
+  ".asm", ".mac", ".ca7", ".controlm", ".awk",
+]);
 
 export function isAstSourceFile(file: ScannedFile): boolean {
   return SOURCE_EXTENSIONS.has(file.extension);
+}
+
+export interface UnparsedSourceSummary {
+  files: number;
+  byExtension: Record<string, number>;
+  byLanguage: Record<string, number>;
+}
+
+/** 汇总已清点但当前 AST 流水线无法解析的源码文件，供 CLI 告警与评估上下文使用。 */
+export function summarizeUnparsedSourceFiles(snapshot: DiscoverySnapshot): UnparsedSourceSummary {
+  const byExtension: Record<string, number> = {};
+  const byLanguage: Record<string, number> = {};
+  let files = 0;
+  for (const file of snapshot.files) {
+    if (isAstSourceFile(file) || !UNPARSED_SOURCE_EXTENSIONS.has(file.extension)) continue;
+    files += 1;
+    byExtension[file.extension] = (byExtension[file.extension] ?? 0) + 1;
+    byLanguage[file.language] = (byLanguage[file.language] ?? 0) + 1;
+  }
+  const sortCounts = (counts: Record<string, number>): Record<string, number> =>
+    Object.fromEntries(Object.entries(counts).sort(([left], [right]) => left.localeCompare(right)));
+  return { files, byExtension: sortCounts(byExtension), byLanguage: sortCounts(byLanguage) };
 }
 const IMPORT_NODE_TYPES: Record<string, Set<string>> = {
   javascript: new Set(["import_statement", "export_statement"]),

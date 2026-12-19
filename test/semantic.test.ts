@@ -48,22 +48,51 @@ test("semantic overlay combines static, COBOL/JCL, compiler/LSP, cross-repositor
       "       PROGRAM-ID. PAYROLL.",
       "       DATA DIVISION.",
       "       WORKING-STORAGE SECTION.",
-      "       01 WS-SALARY PIC 9(7)V99.",
+      "       01 WS-RECORD.",
+      "          05 WS-SALARY PIC 9(7)V99.",
+      "          05 WS-TAX PIC 9(7)V99.",
       "       88 HIGH-SALARY VALUE 100000 THRU 9999999.",
       "       PROCEDURE DIVISION.",
+      "           DISPLAY 'UPDATE RESP INTO WS-RETURN-MSG'.",
+      "           MOVE 0 TO WS-TAX.",
       "       IF HIGH-SALARY",
-      "           MOVE 0 TO WS-TAX",
+      "           COMPUTE WS-TAX = WS-SALARY * 0.2",
       "       END-IF.",
       "       CALL 'TAXCALC'.",
       "       PERFORM CALCULATE-TAX.",
       "       COPY TAX-COPY.",
-      "       EXEC SQL SELECT EMP_ID INTO :WS-EMP FROM EMPLOYEE END-EXEC.",
+      "       EXEC SQL",
+      "           SELECT EMP_ID",
+      "           INTO :WS-EMP",
+      "           FROM EMPLOYEE",
+      "           WHERE EMP_ID = :WS-EMP",
+      "       END-EXEC.",
       "       EXEC CICS LINK PROGRAM('TAXSRV') END-EXEC.",
       "       EXEC CICS WRITEQ TS QUEUE('PAYROLL.Q') END-EXEC.",
     ].join("\n"));
 
+    await writeFile(join(root, "src", "CALLER.cbl"), [
+      "       IDENTIFICATION DIVISION.",
+      "       PROGRAM-ID. CALLER.",
+      "       PROCEDURE DIVISION.",
+      "           CALL 'PAYROLL'.",
+      "           COPY TAX-COPY.",
+    ].join("\n"));
+
     await writeFile(join(root, "src", "TAX-COPY.cpy"), [
       "       01 TAX-CODE PIC X(3).",
+    ].join("\n"));
+
+    await writeFile(join(root, "src", "schema.ddl"), [
+      "CREATE TABLE CARDDEMO.TRANSACTION_TYPE (",
+      "  TYPE_CODE CHAR(2) NOT NULL,",
+      "  TYPE_DESC VARCHAR(60),",
+      "  PRIMARY KEY (TYPE_CODE)",
+      ");",
+      "CREATE TABLE CARDDEMO.TRANSACTION (",
+      "  TRAN_ID CHAR(16),",
+      "  TYPE_CODE CHAR(2) REFERENCES CARDDEMO.TRANSACTION_TYPE(TYPE_CODE)",
+      ");",
     ].join("\n"));
 
     await mkdir(join(root, "jobs"), { recursive: true });
@@ -72,6 +101,10 @@ test("semantic overlay combines static, COBOL/JCL, compiler/LSP, cross-repositor
       "//STEP1 EXEC PGM=PAYROLL",
       "//INPUT DD DSN=PAY.INPUT,DISP=SHR",
       "//OUTPUT DD DSN=PAY.OUTPUT,DISP=NEW",
+    ].join("\n"));
+    await writeFile(join(root, "jobs", "PAYPROC.prc"), [
+      "//PAYPROC PROC",
+      "//STEP1 EXEC PGM=PAYROLL",
     ].join("\n"));
 
     await writeFile(join(root, "CMakeLists.txt"), [
@@ -166,6 +199,8 @@ test("semantic overlay combines static, COBOL/JCL, compiler/LSP, cross-repositor
     const snapshot = await scanRepository(root, 10_000, 24);
     assert.ok(snapshot.files.some((file) => file.path === "src/PAYROLL.cbl"));
     assert.ok(snapshot.files.some((file) => file.path === "jobs/PAYROLL.jcl"));
+    assert.ok(snapshot.files.some((file) => file.path === "jobs/PAYPROC.prc"));
+    assert.ok(snapshot.files.some((file) => file.path === "src/schema.ddl"));
     assert.ok(snapshot.files.some((file) => file.path === ".gitmodules"));
 
     const graph = await buildSemanticGraph(root, snapshot, emptyAst);
@@ -189,9 +224,42 @@ test("semantic overlay combines static, COBOL/JCL, compiler/LSP, cross-repositor
     assert.ok(edgeTypes.has("copies"));
     assert.ok(graph.nodes.some((node) => node.kind === "job"));
 
+    // 同一逻辑实体在不同文件/引用位置只应生成一个节点，且来源指向定义文件。
+    const payrollNodes = graph.nodes.filter((node) => node.kind === "program" && node.name === "PAYROLL");
+    assert.equal(payrollNodes.length, 1);
+    assert.equal(payrollNodes[0]?.source?.path, "src/PAYROLL.cbl");
+    const copybookNodes = graph.nodes.filter((node) => node.kind === "copybook" && node.name === "TAX-COPY");
+    assert.equal(copybookNodes.length, 1);
+    assert.equal(copybookNodes[0]?.source?.path, "src/TAX-COPY.cpy");
+    const procJob = graph.nodes.find((node) => node.kind === "job" && node.name === "PAYPROC");
+    assert.equal(procJob?.source?.path, "jobs/PAYPROC.prc");
+    const payrollEdges = graph.edges.filter((edge) => edge.target === payrollNodes[0]?.id);
+    assert.ok(payrollEdges.some((edge) => edge.type === "invokes" && edge.evidence.kind === "jcl"));
+    assert.ok(payrollEdges.some((edge) => edge.type === "invokes" && edge.evidence.kind === "cobol"));
+
+    // SQL 提取只应来自 DDL 与 EXEC SQL 块，不应把 COBOL DISPLAY/MOVE 文本当作表。
+    const tableNames = new Set(graph.nodes.filter((node) => node.kind === "table").map((node) => node.name));
+    assert.ok(tableNames.has("EMPLOYEE"));
+    assert.ok(tableNames.has("CARDDEMO.TRANSACTION_TYPE"));
+    assert.ok(!tableNames.has("WS-RETURN-MSG"));
+    assert.ok(!tableNames.has("RESP"));
+    assert.ok(!tableNames.has("GO"));
+    const ddlTable = graph.nodes.find((node) => node.kind === "table" && node.name === "CARDDEMO.TRANSACTION_TYPE");
+    assert.equal(ddlTable?.source?.path, "src/schema.ddl");
+    assert.ok(graph.edges.some((edge) => edge.type === "depends_on" &&
+      edge.evidence.kind === "static-pattern" && edge.evidence.detail === "REFERENCES CARDDEMO.TRANSACTION_TYPE"));
+    const employeeEdge = graph.edges.find((edge) => edge.type === "reads_data" && edge.evidence.detail === "FROM EMPLOYEE");
+    assert.equal(employeeEdge?.evidence.line, 21);
+
+    // COBOL 规则候选只保留高信号类别：88 条件名、01/77 记录级数据项、分支条件和算术/写操作。
     assert.ok(graph.cobolFindings.some((finding) => finding.kind === "condition-name" && finding.name === "HIGH-SALARY"));
-    assert.ok(graph.cobolFindings.some((finding) => finding.kind === "branch-condition"));
-    assert.ok(graph.cobolFindings.some((finding) => finding.kind === "business-action"));
+    assert.ok(graph.cobolFindings.some((finding) => finding.kind === "branch-condition" &&
+      !finding.detail.includes("END-IF")));
+    assert.ok(graph.cobolFindings.some((finding) => finding.kind === "business-action" && finding.name === "COMPUTE"));
+    assert.ok(!graph.cobolFindings.some((finding) => finding.kind === "business-action" && finding.name === "MOVE"));
+    assert.ok(graph.cobolFindings.some((finding) => finding.kind === "data-item" && finding.name === "WS-RECORD"));
+    assert.ok(!graph.cobolFindings.some((finding) => finding.kind === "data-item" && finding.name === "WS-SALARY"));
+    assert.ok(!graph.cobolFindings.some((finding) => finding.detail.includes("END-IF")));
     assert.ok(graph.coverage.compilerLspEdges >= 2);
     assert.equal(graph.coverage.runtimeSpans, 3);
     assert.equal(graph.coverage.externalEvidence["repositories.json"]?.loaded, true);

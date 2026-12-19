@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { AgentExecution, AgentProvider, AgentResolver, AgentSelection, TextGenerationRequest } from "../agents/types.js";
 import type { AppConfig } from "../config.js";
-import type { AstFileResult, AstSnapshot } from "../discovery/ast.js";
+import { summarizeUnparsedSourceFiles, type AstFileResult, type AstSnapshot } from "../discovery/ast.js";
 import type { EntityGraph } from "../discovery/entity-graph.js";
 import type { SemanticGraph } from "../semantic/graph.js";
 import { collectContextFiles, redactSensitiveValues, type DiscoverySnapshot } from "../discovery/scanner.js";
@@ -164,6 +164,7 @@ function coverageFacts(
       exclusions: snapshot.exclusions ?? null, truncationReasons: snapshot.truncationReasons ?? [],
     },
     ast: astPack.coverage, unsupportedExtensions: ast.unsupportedExtensions,
+    unparsedSourceFiles: summarizeUnparsedSourceFiles(snapshot),
     syntaxOrParserFailures: ast.files.filter((file) => file.status !== "parsed").length,
     entityGraph: graphPack.coverage,
     boundedSourceExcerpts: { selectedFiles: excerptCount, maxFiles: 24, maxCharacters: 36_000,
@@ -308,7 +309,8 @@ export async function createAssessment(
     readArtifact(rootPath, "INTENT.md"), readArtifact(rootPath, "PREFLIGHT.md"),
   ]);
   const inventory = compactDiscovery(snapshot), astPack = compactAst(ast), graphPack = compactEntities(entities);
-  const semanticPack = options?.semanticGraph ? compactSemanticEvidence(options.semanticGraph) : "Not generated; run semantic analysis to add semantic evidence.";
+  const compactSemantic = options?.semanticGraph ? compactSemanticEvidence(options.semanticGraph) : undefined;
+  const semanticPack = compactSemantic ?? "Not generated; run semantic analysis to add semantic evidence.";
   const shared = {
     inventory, coverage: coverageFacts(snapshot, ast, entities, contextFiles.length),
     semanticEvidence: semanticPack,
@@ -337,16 +339,17 @@ export async function createAssessment(
       purpose: "assessment.business-rules", title: "Business and data-boundary analyst",
       instructions: "Identify candidate business journeys, data objects, invariants, shared-data risks, transaction/job behaviour, and questions requiring owner input. Treat these as hypotheses.",
       evidence: { ...shared,
-        cobolFindings: options?.semanticGraph ? compactSemanticEvidence(options.semanticGraph).cobolFindings : [],
-        dataAndRuntimeEdges: options?.semanticGraph ? compactSemanticEvidence(options.semanticGraph).edges : [],
+        cobolFindings: compactSemantic ? compactSemantic.cobolFindings : [],
+        dataAndRuntimeEdges: compactSemantic ? compactSemantic.edges : [],
         excerpts: excerpts.filter((item) =>
-          /sql|schema|dao|repository|service|controller|job|batch|main|readme/i.test(item.path)).slice(0, 8) },
+          /sql|schema|dao|repository|service|controller|job|batch|main|readme|cbl|cob|cpy|jcl|prc|bms|ddl|cobol/i
+            .test(item.path)).slice(0, 8) },
     },
     {
       purpose: "assessment.risks", title: "Legacy modernization risk challenger",
       instructions: "Independently challenge likely architecture and migration assumptions. Focus on unsupported languages, missing tests, implicit coupling, data compatibility, security, operations, and unknowns.",
       evidence: { ...shared,
-        semanticUnknowns: options?.semanticGraph ? compactSemanticEvidence(options.semanticGraph).unresolved : [],
+        semanticUnknowns: compactSemantic ? compactSemantic.unresolved : [],
         diagnostics: astPack.diagnostics,
         unsupportedExtensions: astPack.unsupportedExtensions, sourceExcerpts: excerpts.slice(0, 6) },
     },

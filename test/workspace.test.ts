@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -21,6 +21,7 @@ test("working folder has context, dependency-aware tasks, and an entity graph", 
     assert.ok(await readArtifact(root, "INTENT.md"));
     assert.ok(await readArtifact(root, "PREFLIGHT.md"));
     assert.ok(await readArtifact(root, "BASELINE.md"));
+    assert.equal(await readFile(join(root, ".legacy-modernization", ".gitignore"), "utf8"), "*\n");
     const routing = JSON.parse((await readArtifact(root, "agent-routing.json"))!);
     assert.equal(routing.defaultProfile, "balanced");
     assert.equal(routing.agents["assessment.synthesis"], "strong");

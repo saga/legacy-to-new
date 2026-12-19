@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { isAstSourceFile, analyzeRepositoryAst, type AstSnapshot } from "./ast.js";
+import { isAstSourceFile, analyzeRepositoryAst, summarizeUnparsedSourceFiles, type AstSnapshot } from "./ast.js";
 import { buildEntityGraph, type EntityGraph } from "./entity-graph.js";
 import type { DiscoverySnapshot, ScannedFile } from "./scanner.js";
 import { readWorkspaceFile, writeWorkspaceFile } from "../storage/artifacts.js";
@@ -355,10 +355,12 @@ export async function runShardedAnalysis(
     manifestHash,
     coverage: {
       inventoryFiles: snapshot.totalFiles, inventoryTruncated: snapshot.truncated,
+      discoveryLanguages: snapshot.languageCounts,
       sourceFiles: manifest.sourceFileCount, shards: manifest.shardCount,
       analyzedFiles: mergedAst.analyzedFiles, parsedFiles: mergedAst.parsedFiles,
       parserFailures: mergedAst.files.filter((file) => file.status !== "parsed").length,
       unsupportedExtensions: mergedAst.unsupportedExtensions,
+      unparsedSourceFiles: summarizeUnparsedSourceFiles(snapshot),
     },
     execution: { cacheHits, rebuiltShards, totalShards: shards.length },
     graph: entities.stats,

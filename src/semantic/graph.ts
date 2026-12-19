@@ -211,25 +211,64 @@ function isCobol(file: ScannedFile): boolean {
 }
 
 function isJcl(file: ScannedFile): boolean {
-  return [".jcl", ".proc"].includes(file.extension);
+  return [".jcl", ".proc", ".prc"].includes(file.extension);
 }
+
+const LOGICAL_NODE_KINDS = new Set<SemanticNodeKind>([
+  "service", "package", "table", "file_resource", "queue", "job", "program", "copybook", "external",
+]);
+const UPPERCASE_IDENTITY_KINDS = new Set<SemanticNodeKind>([
+  "table", "file_resource", "queue", "job", "program", "copybook",
+]);
+const SQL_RESERVED_WORDS = new Set([
+  "SELECT", "VALUES", "SET", "WHERE", "ON", "AS", "TABLE", "INDEX", "VIEW",
+  "FROM", "JOIN", "INTO", "UPDATE", "DELETE", "INSERT", "CREATE", "ALTER", "DROP",
+  "UNION", "ALL", "DISTINCT", "CASE", "WHEN", "THEN", "ELSE", "END", "AND", "OR",
+  "NOT", "NULL", "WITH", "USING", "PRIMARY", "FOREIGN", "KEY", "CHECK", "DEFAULT",
+  "CONSTRAINT", "GRANT", "REVOKE", "COMMIT", "ROLLBACK", "PROCEDURE", "FUNCTION",
+  "TRIGGER", "DATABASE", "SCHEMA",
+]);
+
+type NamedNodeAdder = (
+  kind: SemanticNodeKind,
+  name: string,
+  source?: SemanticNode["source"],
+  attributes?: SemanticNode["attributes"],
+  definition?: boolean,
+) => string;
 
 function sqlReferences(
   content: string,
   path: string,
   sourceId: string,
-  addNamedNode: (kind: SemanticNodeKind, name: string, source?: SemanticNode["source"], attributes?: SemanticNode["attributes"]) => string,
+  addNamedNode: NamedNodeAdder,
   addEdge: (source: string, target: string, type: SemanticRelationType, evidence: SemanticEdge["evidence"], confidence: SemanticEdge["confidence"]) => void,
   kind: SemanticEvidenceKind,
+  baseLine = 1,
 ): void {
-  const pattern = /\b(FROM|JOIN|INTO|UPDATE|REFERENCES)\s+([A-Za-z0-9_$."-]+(?:\.[A-Za-z0-9_$."-]+)*)/gi;
+  const pattern = /\b(CREATE\s+TABLE|ALTER\s+TABLE|FROM|JOIN|INTO|UPDATE|REFERENCES)\s+([A-Za-z0-9_$."-]+(?:\.[A-Za-z0-9_$."-]+)*)/gi;
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(content)) !== null) {
-    const keyword = (match[1] ?? "").toUpperCase();
+    const rawKeyword = (match[1] ?? "").toUpperCase();
+    const keyword = rawKeyword.startsWith("CREATE") ? "CREATE"
+      : rawKeyword.startsWith("ALTER") ? "ALTER" : rawKeyword;
     const tableName = cleanName(match[2] ?? "").replace(/["\[\]]/g, "");
-    if (!tableName || tableName.startsWith(":") || /^(SELECT|VALUES|SET|WHERE|ON|AS)$/i.test(tableName)) continue;
+    if (!tableName || tableName.startsWith(":") || SQL_RESERVED_WORDS.has(tableName.toUpperCase())) continue;
+    if (/^[0-9]+$/.test(tableName)) continue;
+    // COBOL 主机变量与字段名通常含连字符；未加引号的 SQL 表名不会这样书写。
+    if (tableName.includes("-") && !tableName.includes(".")) continue;
+    const line = baseLine + lineAt(content, match.index) - 1;
+    if (keyword === "CREATE" || keyword === "ALTER") {
+      addNamedNode("table", tableName, { path, line }, { inferredFrom: "sql" }, true);
+      continue;
+    }
+    if (keyword === "REFERENCES") {
+      const target = addNamedNode("table", tableName, { path, line }, { inferredFrom: "sql" });
+      addEdge(sourceId, target, "depends_on",
+        { kind, path, line, detail: "REFERENCES " + tableName }, kind === "static-pattern" ? "medium" : "high");
+      continue;
+    }
     const context = content.slice(Math.max(0, match.index - 180), match.index).toUpperCase();
-    const line = lineAt(content, match.index);
     const isWrite = keyword === "INTO" || keyword === "UPDATE" ||
       (keyword === "FROM" && /\bDELETE\s*$/.test(context.slice(-32)));
     const target = addNamedNode("table", tableName, { path, line }, { inferredFrom: "sql" });
@@ -297,21 +336,37 @@ export async function buildSemanticGraph(
   let runtimeSpans = 0;
   let compilerLspEdges = 0;
 
+  const definedNodeIds = new Set<string>();
   const addNode = (
     kind: SemanticNodeKind,
     name: string,
     repoId = repositoryId,
     source?: SemanticNode["source"],
     attributes?: SemanticNode["attributes"],
+    definition = false,
   ): string => {
     const safeName = cleanName(name);
     const symbolIdentity = kind === "symbol" && typeof attributes?.usr === "string" ? "usr:" + attributes.usr : undefined;
-    const id = stableId(kind, repoId + ":" + (symbolIdentity ?? (source?.path ?? "") + ":" + safeName));
+    const logicalIdentity = LOGICAL_NODE_KINDS.has(kind)
+      ? (UPPERCASE_IDENTITY_KINDS.has(kind) ? safeName.toUpperCase() : safeName) : undefined;
+    const identity = symbolIdentity ?? logicalIdentity ?? ((source?.path ?? "") + ":" + safeName);
+    // 仓库节点按名称标识，保证根节点 ID 与 repository.id 一致；逻辑实体不包含引用位置。
+    const id = kind === "repository"
+      ? stableId("repository", safeName)
+      : stableId(kind, repoId + ":" + identity);
     const previous = nodes.get(id);
+    const previousIsDefinition = definedNodeIds.has(id);
+    if (definition) definedNodeIds.add(id);
+    const useNewSource = Boolean(source) && (!previous?.source || definition || !previousIsDefinition);
+    const mergedSource = useNewSource ? source : previous?.source;
+    const mergedAttributes = attributes || previous?.attributes
+      ? { ...(previous?.attributes ?? {}), ...(attributes ?? {}) } : undefined;
     nodes.set(id, {
-      id, kind, name: safeName, repositoryId: repoId,
-      ...(source ? { source } : {}),
-      ...(attributes ? { attributes: { ...(previous?.attributes ?? {}), ...attributes } } : {}),
+      id, kind,
+      name: previous && !definition ? previous.name : safeName,
+      repositoryId: repoId,
+      ...(mergedSource ? { source: mergedSource } : {}),
+      ...(mergedAttributes ? { attributes: mergedAttributes } : {}),
     });
     return id;
   };
@@ -334,13 +389,14 @@ export async function buildSemanticGraph(
     }
   };
 
-  const rootNode = addNode("repository", repositoryName, repositoryId, undefined, { root: root });
-  const addNamedNode = (
-    kind: SemanticNodeKind,
-    name: string,
+  const rootNode = addNode("repository", repositoryName, repositoryId, undefined, { root }, true);
+  const addNamedNode: NamedNodeAdder = (
+    kind,
+    name,
     source?: SemanticNode["source"],
     attributes?: SemanticNode["attributes"],
-  ): string => addNode(kind, name, repositoryId, source, attributes);
+    definition = false,
+  ): string => addNode(kind, name, repositoryId, source, attributes, definition);
 
   // 保留 Tree-sitter 调用点作为语法证据，不得重新标记为已解析调用。
   for (const file of ast.files) {
@@ -368,8 +424,8 @@ export async function buildSemanticGraph(
   for (const file of snapshot.files) {
     const extension = file.extension.toLowerCase();
     const fileName = basename(file.path).toLowerCase();
-    const semanticCandidate = [".c", ".h", ".cc", ".cpp", ".hpp", ".sql", ".yaml", ".yml", ".json",
-      ".xml", ".sh", ".bash", ".cbl", ".cob", ".cpy", ".cobol", ".jcl", ".proc", ".ini", ".cfg",
+    const semanticCandidate = [".c", ".h", ".cc", ".cpp", ".hpp", ".sql", ".ddl", ".yaml", ".yml", ".json",
+      ".xml", ".sh", ".bash", ".cbl", ".cob", ".cpy", ".cobol", ".jcl", ".proc", ".prc", ".ini", ".cfg",
       ".conf", ".properties", ".toml"].includes(extension) || fileName === ".gitmodules" ||
       ["C++", "C", "SQL"].includes(file.language);
     if (!semanticCandidate) continue;
@@ -384,7 +440,9 @@ export async function buildSemanticGraph(
     inspectedFiles += 1;
     const fileId = addFile(file.path);
 
-    if (extension === ".sql" || /\b(?:SELECT|INSERT\s+INTO|UPDATE\s+\w+|DELETE\s+FROM)\b/i.test(content)) {
+    // 仅对 SQL / DDL 文件做整文件 SQL 模式提取；COBOL 只在 EXEC SQL 块内提取，
+    // 避免把 DISPLAY 文本、MOVE 语句和自然语言注释误判为表引用。
+    if (extension === ".sql" || extension === ".ddl") {
       sqlReferences(content, file.path, fileId, addNamedNode, addEdge, "static-pattern");
     }
 
@@ -418,10 +476,11 @@ export async function buildSemanticGraph(
     }
 
     if (isCobol(file)) {
-      const programMatch = /\bPROGRAM-ID\s*\.\s*([A-Z0-9-]+)/i.exec(content);
+      const programMatch = /\bPROGRAM-ID\s*\.\s*['"]?([A-Z0-9-]+)/i.exec(content);
       const programName = cleanName(programMatch?.[1] ?? basename(file.path).replace(/\.[^.]+$/, ""));
-      const programId = addNamedNode(extension === ".cpy" ? "copybook" : "program", programName, { path: file.path,
-        ...(programMatch ? { line: lineAt(content, programMatch.index) } : {}) });
+      const isCopybook = extension === ".cpy";
+      const programId = addNamedNode(isCopybook ? "copybook" : "program", programName, { path: file.path,
+        ...(programMatch ? { line: lineAt(content, programMatch.index) } : {}) }, undefined, true);
       const lines = content.split(/\r?\n/);
       let inExecSql = false;
       let execSql = "";
@@ -434,38 +493,54 @@ export async function buildSemanticGraph(
           program: programName, source: { path: file.path, line: lineNumber },
           confidence: "low" as const, reviewStatus: "candidate" as const,
         };
-        const conditionName = /^\s*88\s+([A-Z0-9-]+)\s+(?:VALUE|VALUES)\s+(.+)$/i.exec(statement);
-        if (conditionName?.[1] && conditionName[2]) {
-          cobolFindings.push({
-            id: stableId("cobol_finding", file.path + ":" + lineNumber + ":" + conditionName[1]),
-            ...findingBase, kind: "condition-name", name: conditionName[1],
-            detail: "COBOL 88-level condition name with value condition: " + conditionName[2].trim(),
-          });
-        } else {
-          const dataItem = /^\s*(0[1-9]|[1-4][0-9]|6[6-9]|7[0-7])\s+([A-Z0-9-]+)\s+(PIC|PICTURE|REDEFINES|OCCURS|VALUE|USAGE)\b(.*)$/i.exec(statement);
-          if (dataItem?.[2]) {
+        const startsExecSql = /\bEXEC\s+SQL\b/i.test(statement);
+        const startsExecBlock = /\bEXEC\s+(?:SQL|CICS|DLI)\b/i.test(statement);
+        const wasInExecSql = inExecSql;
+        if (startsExecSql) { inExecSql = true; execSql = statement; execSqlLine = lineNumber; }
+        else if (inExecSql) execSql += "\n" + statement;
+        if (inExecSql && /\bEND-EXEC\b/i.test(statement)) {
+          sqlReferences(execSql, file.path, programId, addNamedNode, addEdge, "cobol", execSqlLine);
+          inExecSql = false; execSql = "";
+        }
+        const insideExecBlock = wasInExecSql || startsExecBlock;
+        if (!insideExecBlock) {
+          const conditionName = /^\s*88\s+([A-Z0-9-]+)\s+(?:VALUE|VALUES)\s+(.+)$/i.exec(statement);
+          if (conditionName?.[1] && conditionName[2]) {
             cobolFindings.push({
-              id: stableId("cobol_finding", file.path + ":" + lineNumber + ":" + dataItem[2]),
-              ...findingBase, kind: "data-item", name: dataItem[2],
-              detail: "COBOL data declaration " + dataItem[1] + " " + dataItem[3] + " " + (dataItem[4] ?? "").trim(),
+              id: stableId("cobol_finding", file.path + ":" + lineNumber + ":" + conditionName[1]),
+              ...findingBase, kind: "condition-name", name: conditionName[1],
+              detail: "COBOL 88-level condition name with value condition: " + conditionName[2].trim(),
+            });
+          } else {
+            // 仅记录记录级（01/77）数据项；02-49 字段级 PIC 声明属于数据布局，不列为业务规则候选。
+            const dataItem = /^\s*(01|77)\s+([A-Z0-9-]+)\b(.*)$/i.exec(statement);
+            if (dataItem?.[2] && dataItem[2].toUpperCase() !== "FILLER") {
+              cobolFindings.push({
+                id: stableId("cobol_finding", file.path + ":" + lineNumber + ":" + dataItem[2]),
+                ...findingBase, kind: "data-item", name: dataItem[2],
+                detail: ("COBOL record-level declaration " + dataItem[1] + " " + dataItem[2] + " " +
+                  (dataItem[3] ?? "").trim()).trim(),
+              });
+            }
+          }
+          // 避免把 END-IF / END-EVALUATE 等结束标记误识别为条件分支。
+          const branch = /(?:^|[^A-Z0-9-])\b(IF|WHEN|EVALUATE)\b\s+(.+)$/i.exec(statement);
+          if (branch?.[1] && branch[2]?.trim()) {
+            cobolFindings.push({
+              id: stableId("cobol_finding", file.path + ":" + lineNumber + ":branch:" + branch[1]),
+              ...findingBase, kind: "branch-condition", name: branch[1].toUpperCase(),
+              detail: "COBOL control-flow condition candidate: " + branch[2].trim().slice(0, 400),
             });
           }
-        }
-        const branch = /\b(IF|WHEN|EVALUATE)\b\s*(.*)$/i.exec(statement);
-        if (branch?.[1] && branch[2]?.trim()) {
-          cobolFindings.push({
-            id: stableId("cobol_finding", file.path + ":" + lineNumber + ":branch:" + branch[1]),
-            ...findingBase, kind: "branch-condition", name: branch[1].toUpperCase(),
-            detail: "COBOL control-flow condition candidate: " + branch[2].trim().slice(0, 400),
-          });
-        }
-        const action = /\b(MOVE|COMPUTE|ADD|SUBTRACT|MULTIPLY|DIVIDE|SET|WRITE|REWRITE|DELETE|SORT|MERGE)\b\s+(.+)$/i.exec(statement);
-        if (action?.[1] && action[2]?.trim()) {
-          cobolFindings.push({
-            id: stableId("cobol_finding", file.path + ":" + lineNumber + ":action:" + action[1]),
-            ...findingBase, kind: "business-action", name: action[1].toUpperCase(),
-            detail: "COBOL state/data operation candidate: " + action[2].trim().slice(0, 400),
-          });
+          // 纯 MOVE/SET 赋值噪声过高；只保留算术运算与持久化写操作作为业务动作候选。
+          const action = /\b(COMPUTE|ADD|SUBTRACT|MULTIPLY|DIVIDE|WRITE|REWRITE|DELETE|SORT|MERGE)\b\s+(.+)$/i.exec(statement);
+          if (action?.[1] && action[2]?.trim()) {
+            cobolFindings.push({
+              id: stableId("cobol_finding", file.path + ":" + lineNumber + ":action:" + action[1]),
+              ...findingBase, kind: "business-action", name: action[1].toUpperCase(),
+              detail: "COBOL state/data operation candidate: " + action[2].trim().slice(0, 400),
+            });
+          }
         }
         const call = /\bCALL\s+(['"])([^'"]+)\1/i.exec(statement);
         if (call?.[2]) {
@@ -496,12 +571,6 @@ export async function buildSemanticGraph(
           addEdge(programId, target, "depends_on",
             { kind: "cobol", path: file.path, line: lineNumber, detail: "SELECT/ASSIGN TO file mapping" }, "high");
         }
-        if (/\bEXEC\s+SQL\b/i.test(statement)) { inExecSql = true; execSql = statement; execSqlLine = lineNumber; }
-        else if (inExecSql) execSql += " " + statement;
-        if (inExecSql && /\bEND-EXEC\b/i.test(statement)) {
-          sqlReferences(execSql, file.path, programId, addNamedNode, addEdge, "cobol");
-          inExecSql = false; execSql = "";
-        }
         const cicsCall = /\b(?:LINK|XCTL)\s+PROGRAM\s*\(\s*['"]([^'"]+)['"]\s*\)/i.exec(statement);
         if (cicsCall?.[1]) {
           const target = addNamedNode("program", cicsCall[1], { path: file.path, line: lineNumber });
@@ -522,10 +591,10 @@ export async function buildSemanticGraph(
     if (isJcl(file)) {
       const lines = content.split(/\r?\n/);
       let activeJob = basename(file.path).replace(/\.[^.]+$/, "");
-      const jobMatch = /^\/\/([A-Z0-9#$@-]+)\s+JOB\b/im.exec(content);
+      const jobMatch = /^\/\/([A-Z0-9#$@-]+)\s+(?:JOB|PROC)\b/im.exec(content);
       if (jobMatch?.[1]) activeJob = jobMatch[1];
       const jobId = addNamedNode("job", activeJob, { path: file.path,
-        ...(jobMatch ? { line: lineAt(content, jobMatch.index) } : {}) });
+        ...(jobMatch ? { line: lineAt(content, jobMatch.index) } : {}) }, undefined, true);
       for (let index = 0; index < lines.length; index += 1) {
         const lineText = lines[index] ?? "";
         const lineNumber = index + 1;

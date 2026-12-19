@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { loadConfig } from "./config.js";
 import { createAgentProvider } from "./agents/factory.js";
 import { createAgentResolver, loadAgentRouting } from "./agents/routing.js";
-import { analyzeRepositoryAst, type AstSnapshot } from "./discovery/ast.js";
+import { analyzeRepositoryAst, summarizeUnparsedSourceFiles, type AstSnapshot } from "./discovery/ast.js";
 import { buildEntityGraph, type EntityGraph } from "./discovery/entity-graph.js";
 import { runShardedAnalysis } from "./discovery/shards.js";
 import { buildSemanticGraph, type SemanticGraph } from "./semantic/graph.js";
@@ -38,15 +38,15 @@ function parseArgs(args: string[]): ParsedArgs {
     else if (current.startsWith("--model=")) parsed.model = current.slice("--model=".length);
     else if (current === "--timeout-ms") {
       const value = Number(readValue(current));
-      if (!Number.isInteger(value)) throw new Error("--timeout-ms must be an integer");
+      if (!Number.isInteger(value)) throw new Error("--timeout-ms 必须是整数");
       parsed.timeoutMs = value;
     } else if (current.startsWith("--timeout-ms=")) {
       const value = Number(current.slice("--timeout-ms=".length));
-      if (!Number.isInteger(value)) throw new Error("--timeout-ms must be an integer");
+      if (!Number.isInteger(value)) throw new Error("--timeout-ms 必须是整数");
       parsed.timeoutMs = value;
     } else if (["--max-files", "--max-depth", "--shard-size", "--concurrency"].includes(current)) {
       const value = Number(readValue(current));
-      if (!Number.isInteger(value) || value < 1) throw new Error(current + " must be a positive integer");
+      if (!Number.isInteger(value) || value < 1) throw new Error(current + " 必须是正整数");
       if (current === "--max-files") parsed.maxFiles = value;
       else if (current === "--max-depth") parsed.maxDepth = value;
       else if (current === "--shard-size") parsed.shardSize = value;
@@ -54,7 +54,7 @@ function parseArgs(args: string[]): ParsedArgs {
     } else if (["--max-files", "--max-depth", "--shard-size", "--concurrency"].some((name) => current.startsWith(name + "="))) {
       const [name, raw] = current.split("=", 2);
       const value = Number(raw);
-      if (!Number.isInteger(value) || value < 1) throw new Error(name + " must be a positive integer");
+      if (!Number.isInteger(value) || value < 1) throw new Error(name + " 必须是正整数");
       if (name === "--max-files") parsed.maxFiles = value;
       else if (name === "--max-depth") parsed.maxDepth = value;
       else if (name === "--shard-size") parsed.shardSize = value;
@@ -82,6 +82,17 @@ function printHelp(): void {
     "工作区：<仓库>/.legacy-modernization/",
     "扫描只读；人工审批不等于迁移执行授权。受控执行目前禁用。",
   ].join("\n"));
+}
+function formatCounts(counts: Record<string, number>): string {
+  return Object.entries(counts).map(([name, count]) => name + " " + count).join("、");
+}
+function printUnparsedSourceWarning(root: string, snapshot: DiscoverySnapshot): void {
+  const unparsed = summarizeUnparsedSourceFiles(snapshot);
+  if (unparsed.files === 0) return;
+  console.log("未纳入 AST 分片的主机 / 结构化源码：" + unparsed.files + " 个（" +
+    formatCounts(unparsed.byExtension) + "）");
+  console.log("提示：当前 Tree-sitter 语法包不包含这些语言；可执行 npm run dev -- semantic " +
+    root + " 生成主机语义证据。");
 }
 async function readJsonArtifact<T>(root: string, name: string): Promise<T> {
   const content = await readArtifact(root, name);
@@ -133,7 +144,7 @@ async function runDeterministicStep(
       artifactName = "ast.json";
       await writeWorkspaceArtifact(state, artifactName, JSON.stringify(ast, null, 2) + "\n");
       console.log( "AST 已解析：" + ast.parsedFiles + "/" + ast.analyzedFiles +
-        (ast.truncated ? " (AST file limit reached)" : ""));
+        (ast.truncated ? "（达到 AST 文件上限）" : ""));
       break;
     }
     case "entity-graph": {
@@ -186,7 +197,8 @@ async function runDiscovery(root: string): Promise<void> {
     console.log("AST 声明数：" + ast.files.reduce((sum, file) => sum + file.symbols.length, 0));
     console.log("不支持的 AST 扩展名：" + (ast.unsupportedExtensions.join("、") || "无"));
     console.log("确定性分析阶段已完成；未调用 AI 提供方。");
-    console.log("Entity graph: " + entities.stats.entities + " entities / " + entities.stats.relations + " relations");
+    console.log("实体关系图：" + entities.stats.entities + " 个实体 / " + entities.stats.relations + " 条关系");
+    printUnparsedSourceWarning(root, snapshot);
     await logger.emit("run.completed", { inventoryFiles: snapshot.totalFiles, inventoryTruncated: snapshot.truncated,
       astFiles: ast.analyzedFiles, graph: entities.stats, logPath: ".legacy-modernization/" + logger.path });
     console.log("运行日志：" + resolve(root, ".legacy-modernization", logger.path));
@@ -266,6 +278,10 @@ async function runShardedDiscovery(root: string, parsed: ParsedArgs): Promise<vo
     console.log("跨分片导入依赖：" + (result.portfolio.crossShardDependencies as unknown[]).length);
     console.log("分片清单：" + resolve(root, ".legacy-modernization/shards/manifest.json"));
     console.log("分析汇总：" + resolve(root, ".legacy-modernization/shards/portfolio.json"));
+    if (result.manifest.shardCount === 0) {
+      console.log("警告：没有可被当前 AST 解析器分片的源码；本次结果只包含文件清点与文件级实体。");
+    }
+    printUnparsedSourceWarning(root, snapshot);
     console.log("运行日志：" + resolve(root, ".legacy-modernization", logger.path));
   } catch (error) {
     await resetInProgressTasks(state, "分片分析失败；任务状态已恢复，可在修复问题后重试。");
@@ -279,9 +295,6 @@ async function runSemantic(root: string): Promise<void> {
   const snapshot = await readJsonArtifact<DiscoverySnapshot>(root, "discovery.json");
   const ast = await readJsonArtifact<AstSnapshot>(root, "ast.json");
   await assertDiscoveryFresh(root, snapshot);
-  await invalidateTasksFrom(state, "assessment",
-    "语义证据重新生成，必须重新生成并批准评估和计划。",
-    ["ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
   const logger = new RunLogger(root, { command: "semantic", workflowVersion: workflow.version });
   try {
     await logger.emit("run.started", {
@@ -293,6 +306,10 @@ async function runSemantic(root: string): Promise<void> {
     const graph = await buildSemanticGraph(root, snapshot, ast);
     const output = JSON.stringify(graph, null, 2) + "\n";
     const artifact = ".legacy-modernization/semantic-graph.json";
+    // 新语义证据成功构建后才撤销依赖旧证据的下游审批与产物，避免失败时丢失旧评估。
+    await invalidateTasksFrom(state, "assessment",
+      "语义证据重新生成，必须重新生成并批准评估和计划。",
+      ["ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
     await writeWorkspaceArtifact(state, "semantic-graph.json", output);
     await logger.emit("artifact.written", {
       artifact, nodes: graph.stats.nodes, edges: graph.stats.edges,
@@ -350,7 +367,7 @@ async function runAssessment(root: string, providerName?: string, model?: string
     await logger.emit("stage.started", { stage: step.id, skill: step.skill,
       specialistCount: 4, maxParallelAgents: routing.maxParallelAgents });
     console.log("正在使用 " + synthesis.selection.provider + "/" +
-      synthesis.selection.model + " using isolated specialist sub-agents...");
+      synthesis.selection.model + "，隔离专家子代理执行中...");
     const result = await createAssessment(root, snapshot, ast, entities, workflow.body, assessmentSkill.body,
       synthesis.provider, stageConfig, {
         resolveAgent, logger, maxParallelAgents: routing.maxParallelAgents,
@@ -390,8 +407,8 @@ async function recordApproval(root: string, target: string): Promise<void> {
     if (target === "preflight") {
       const unanswered = findUnansweredPreflightFields(artifact);
       if (unanswered.length) {
-        throw new Error("无法批准 PREFLIGHT.md；请先填写所有未回答字段（" +
-          unanswered.length + " remaining).");
+        throw new Error("无法批准 PREFLIGHT.md；请先填写所有未回答字段（剩余 " +
+          unanswered.length + " 项）。");
       }
     }
     await logger.emit("approval.review.started", { target, taskId, artifact: ".legacy-modernization/" + artifactName });
@@ -403,7 +420,7 @@ async function recordApproval(root: string, target: string): Promise<void> {
     await logger.emit("approval.recorded", { target, taskId, artifact: ".legacy-modernization/" + artifactName,
       evidence, actor: "not-provided-by-cli" });
     await logger.emit("run.completed", { target, taskId });
-    console.log("Human approval checkpoint recorded for " + artifactName + ".");
+    console.log("已记录人工审批：" + artifactName + "。");
     console.log("运行日志：" + resolve(root, ".legacy-modernization", logger.path));
   } catch (error) {
     await logger.emit("run.failed", { target, taskId, error: describeError(error) }, "error").catch(() => undefined);
@@ -447,7 +464,7 @@ async function runPlan(root: string, providerName?: string, model?: string, time
     await logger.emit("stage.started", { stage: step.id, skill: step.skill,
       specialistCount: 3, maxParallelAgents: routing.maxParallelAgents });
     console.log("正在使用 " + synthesis.selection.provider + "/" +
-      synthesis.selection.model + " using isolated specialist sub-agents...");
+      synthesis.selection.model + "，隔离专家子代理执行中...");
     const result = await createMigrationPlan(root, snapshot, ast, entities, assessment,
       workflow.body, planningSkill.body, synthesis.provider, stageConfig, {
         resolveAgent, logger, maxParallelAgents: routing.maxParallelAgents,

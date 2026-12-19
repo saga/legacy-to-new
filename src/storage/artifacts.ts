@@ -101,9 +101,26 @@ function workspaceFilePath(rootPath: string, relativePath: string): string {
 }
 
 export async function initializeArtifactLayout(rootPath: string): Promise<void> {
-  await ensureSafeDirectory(rootPath, ARTIFACT_DIRECTORY, true);
+  const workspaceDirectory = await ensureSafeDirectory(rootPath, ARTIFACT_DIRECTORY, true);
   for (const child of WORKSPACE_DIRECTORIES) {
     await ensureSafeDirectory(rootPath, ARTIFACT_DIRECTORY + "/" + child, true);
+  }
+  if (!workspaceDirectory) throw new Error("无法创建现代化工作区目录");
+  // 工作区自带忽略规则，避免目标仓库把 .legacy-modernization/ 误提交。
+  const ignorePath = join(workspaceDirectory, ".gitignore");
+  try {
+    const info = await lstat(ignorePath);
+    if (info.isSymbolicLink()) throw new Error("工作区文件不能是符号链接：" + ignorePath);
+    if (!info.isFile()) throw new Error("工作区目标不是普通文件：" + ignorePath);
+  } catch (error) {
+    if (!error || typeof error !== "object" || !("code" in error) || error.code !== "ENOENT") throw error;
+    try {
+      await writeFile(ignorePath, "*\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
+    } catch (writeError) {
+      if (!writeError || typeof writeError !== "object" || !("code" in writeError) || writeError.code !== "EEXIST") {
+        throw writeError;
+      }
+    }
   }
 }
 

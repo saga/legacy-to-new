@@ -26,7 +26,7 @@ npm run dev -- plan /path/to/repository
 npm run dev -- approve plan /path/to/repository
 ```
 
-可选的 `semantic` 命令用于导入编译器、LSP、OpenTelemetry 和跨仓库证据。它不是扫描的替代品。
+可选的 `semantic` 命令用于导入编译器、LSP、OpenTelemetry 和跨仓库证据，并提取内置的 COBOL / JCL / DDL 等静态候选关系。它不是扫描的替代品；当前 Tree-sitter 语法包不含 COBOL / JCL 等主机语言，`shard` 会在输出和 `portfolio.json` 的 `coverage.unparsedSourceFiles` 中提示未解析的主机源码。
 
 ## 3. 阶段与门禁
 
@@ -55,7 +55,7 @@ npm run dev -- approve plan /path/to/repository
 - `ASSESSMENT.md`、`MODERNIZATION_BRIEF.md`：评估和计划产物。
 - `shards/`、`evidence/`、`logs/`、`cache/`：分片、证据、日志和缓存。
 
-目录权限默认限制为当前用户；写入采用原子替换，并拒绝符号链接。
+目录权限默认限制为当前用户；写入采用原子替换，并拒绝符号链接。工作区初始化时会写入 `.legacy-modernization/.gitignore`（内容为 `*`），使目标仓库无需修改自身 `.gitignore` 即可忽略工作区。
 
 ## 5. 证据新鲜度
 

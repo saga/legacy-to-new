@@ -36,7 +36,13 @@ npm run dev -- semantic /path/to/repository
 
 当前可识别 SQL 表引用、部分 C/C++ 文件和队列字面量、CMake FetchContent / find_package、vcpkg、Git 子模块、部分 COBOL 程序 / COPY / CICS / DB2 线索，以及 JCL JOB / EXEC / DD DSN。
 
+SQL 表引用只从 `.sql` / `.ddl` 文件和 COBOL `EXEC SQL` 块提取，不会扫描 COBOL 全文；`EXEC SQL` 多行块按实际行号记录证据。`CREATE TABLE` / `ALTER TABLE` 生成表定义节点，`REFERENCES` 生成 `depends_on`。同一 program / copybook / job / table / file_resource / queue 按名称归一化合并节点，定义文件来源优先于引用位置。`.prc` 按 JCL Procedure 解析。
+
+COBOL 规则候选只保留 88 条件名、01/77 记录级数据项、条件分支，以及算术与持久化写操作（`COMPUTE` / `ADD` / `SUBTRACT` / `MULTIPLY` / `DIVIDE` / `WRITE` / `REWRITE` / `DELETE` / `SORT` / `MERGE`）；纯 `MOVE` / `SET` 赋值不再作为候选，避免数千条逐行赋值淹没规则线索。
+
 这些模式不是完整语言解析器。动态分派、宏、存储过程内部、注入资源名称、JCL PROC 展开、调度日历、COPY REPLACING、COBOL 数据流和业务规则真值均无法据此确认。
+
+当前 Tree-sitter 语法包不包含 COBOL / JCL / BMS / DDL 等主机语言，AST 分片覆盖为 0 时，`shards/portfolio.json` 的 `coverage.unparsedSourceFiles` 会记录未解析源码数量与扩展名；主机仓库应执行 `semantic` 获取静态线索。
 
 COBOL 规则候选置信度较低，必须结合 Copybook、数据布局、事务边界和负责人复核，不能直接认定为业务规则。
 

@@ -23,7 +23,9 @@ const TEXT_EXTENSIONS = new Set([
   ".go", ".rs", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs",
   ".fs", ".vb", ".php", ".rb", ".r", ".m", ".mm", ".swift",
   ".dart", ".vue", ".svelte", ".sql", ".sh", ".bash", ".ps1",
-  ".cbl", ".cob", ".cpy", ".cobol", ".jcl", ".proc",
+  ".cbl", ".cob", ".cpy", ".cobol", ".jcl", ".proc", ".prc",
+  ".bms", ".csd", ".ddl", ".dcl", ".psb", ".dbd", ".ctl",
+  ".asm", ".mac", ".ca7", ".controlm", ".awk",
   ".bat", ".cmd", ".gradle", ".properties", ".ini", ".cfg",
   ".conf", ".proto", ".graphql", ".gql", ".tf", ".tfvars",
   ".lock", ".sum", ".mod", ".sln", ".csproj", ".props", ".targets",
@@ -38,7 +40,11 @@ const LANGUAGE_BY_EXTENSION: Record<string, string> = {
   ".cpp": "C++", ".hpp": "C++", ".cs": "C#", ".fs": "F#",
   ".vb": "Visual Basic", ".php": "PHP", ".rb": "Ruby", ".swift": "Swift",
   ".cbl": "COBOL", ".cob": "COBOL", ".cpy": "COBOL Copybook", ".cobol": "COBOL",
-  ".jcl": "JCL", ".proc": "JCL Procedure",
+  ".jcl": "JCL", ".proc": "JCL Procedure", ".prc": "JCL Procedure",
+  ".bms": "BMS Map", ".csd": "CICS CSD", ".ddl": "SQL DDL", ".dcl": "IMS DCL",
+  ".psb": "IMS PSB", ".dbd": "IMS DBD", ".ctl": "Control Cards",
+  ".asm": "Assembler", ".mac": "Assembler Macro",
+  ".ca7": "CA7 Scheduler", ".controlm": "Control-M Scheduler", ".awk": "AWK",
   ".dart": "Dart", ".sql": "SQL", ".html": "HTML", ".htm": "HTML",
   ".css": "CSS", ".scss": "CSS", ".sass": "CSS", ".less": "CSS",
   ".yaml": "YAML", ".yml": "YAML", ".json": "JSON", ".jsonc": "JSON",
@@ -135,6 +141,9 @@ function detectBuildSystems(files: readonly ScannedFile[]): string[] {
   if (names.has("Package.swift")) systems.add("Swift Package Manager");
   if (names.has("pubspec.yaml")) systems.add("Flutter / Dart");
   if (names.has("Dockerfile")) systems.add("Docker");
+  if (files.some((file) => [".cbl", ".cob", ".cobol", ".jcl", ".prc", ".proc"].includes(file.extension))) {
+    systems.add("z/OS (COBOL / JCL)");
+  }
   return [...systems].sort();
 }
 
@@ -346,12 +355,24 @@ export function redactSensitiveValues(content: string): string {
     );
 }
 
+const MAX_CONTEXT_FILES_PER_MODULE = 4;
+
+function contextModule(path: string): string {
+  const segments = path.split("/");
+  if (segments.length === 1) return "_root";
+  return segments.slice(0, Math.min(2, segments.length - 1)).join("/");
+}
+
 function contextScore(file: ScannedFile): number {
   const name = basename(file.path).toLowerCase();
   if (name === "readme.md" || name === "readme.rst" || name === "readme.txt") return 100;
   if (MANIFEST_NAMES.has(basename(file.path))) return 95;
   if (file.path.startsWith("docs/") || file.path.startsWith("doc/")) return 75;
   if (isEntryPoint(file.path)) return 65;
+  if ([".cbl", ".cob", ".cobol"].includes(file.extension)) return 60;
+  if ([".jcl", ".proc", ".prc"].includes(file.extension)) return 55;
+  if (file.extension === ".cpy") return 50;
+  if ([".bms", ".ddl", ".csd", ".psb", ".dbd", ".dcl"].includes(file.extension)) return 40;
   if ([".yaml", ".yml", ".toml", ".xml", ".json", ".sql"].includes(file.extension)) return 45;
   if ([".ts", ".tsx", ".js", ".jsx", ".java", ".py", ".go", ".rs", ".cs"].includes(file.extension)) return 30;
   return 10;
@@ -359,7 +380,8 @@ function contextScore(file: ScannedFile): number {
 
 /**
  * 选择有数量上限且过滤凭据的上下文片段，不会把整个仓库内容复制到提示词中。
- * 大文件会截断，每段内容都会保留相对路径。
+ * 大文件会截断，每段内容都会保留相对路径；单个模块的入选文件数受限，避免
+ * 某个大模块耗尽全部上下文预算。
  */
 export async function collectContextFiles(
   rootPath: string,
@@ -369,6 +391,7 @@ export async function collectContextFiles(
   const ranked = [...snapshot.files]
     .sort((left, right) => contextScore(right) - contextScore(left) || left.path.localeCompare(right.path));
   const selected: ContextFile[] = [];
+  const selectedByModule = new Map<string, number>();
   let remaining = MAX_CONTEXT_CHARS;
 
   const canonicalRoot = await realpath(root);
@@ -376,6 +399,8 @@ export async function collectContextFiles(
     if (selected.length >= MAX_CONTEXT_FILES || remaining <= 0) break;
     if (file.sizeBytes === 0 || file.sizeBytes > 256 * 1024) continue;
     if (isIgnoredPath(file.path)) continue;
+    const module = contextModule(file.path);
+    if ((selectedByModule.get(module) ?? 0) >= MAX_CONTEXT_FILES_PER_MODULE) continue;
 
     const absolutePath = resolve(root, file.path);
     const relativePath = relative(root, absolutePath);
@@ -400,6 +425,7 @@ export async function collectContextFiles(
     const clipped = content.length > limit;
     const excerpt = redactSensitiveValues(content.slice(0, limit));
     selected.push({ path: file.path, content: excerpt, truncated: clipped });
+    selectedByModule.set(module, (selectedByModule.get(module) ?? 0) + 1);
     remaining -= excerpt.length;
   }
 

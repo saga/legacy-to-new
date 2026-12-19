@@ -15,13 +15,13 @@ export interface AppConfig {
 function parseProvider(value: string | undefined): ProviderId {
   const normalized = (value ?? "copilot").trim().toLowerCase();
   if (normalized === "copilot" || normalized === "tencent") return normalized;
-  throw new Error("AI_PROVIDER must be either 'copilot' or 'tencent'; received: " + normalized);
+  throw new Error("AI_PROVIDER 必须是 'copilot' 或 'tencent'；当前值：" + normalized);
 }
 
 function parseTimeout(value: string | undefined, override?: number): number {
   const parsed = override ?? (value ? Number(value) : 180_000);
   if (!Number.isInteger(parsed) || parsed < 1_000 || parsed > 1_800_000) {
-    throw new Error("AI_TIMEOUT_MS must be an integer between 1000 and 1800000");
+    throw new Error("AI_TIMEOUT_MS 必须是 1000 到 1800000 之间的整数");
   }
   return parsed;
 }

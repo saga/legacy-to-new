@@ -282,7 +282,7 @@ function assertDependenciesDone(state: WorkspaceState, task: WorkspaceTask): voi
   if (!task.enabled || task.status === "blocked") throw new Error("该任务尚未启用：" + task.id);
   const incomplete = task.dependsOn.filter((dependency) =>
     state.tasks.tasks.find((item) => item.id === dependency)?.status !== "done");
-  if (incomplete.length) throw new Error("Task " + task.id + " 尚未满足依赖：" + incomplete.join(", "));
+  if (incomplete.length) throw new Error("任务 " + task.id + " 尚未满足依赖：" + incomplete.join(", "));
 }
 
 export async function startTask(state: WorkspaceState, taskId: string): Promise<void> {
