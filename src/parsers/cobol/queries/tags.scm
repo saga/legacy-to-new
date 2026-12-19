@@ -1,4 +1,4 @@
 (paragraph name: (paragraph_name) @name) @definition.function
 (data_description_entry name: (identifier) @name) @definition.variable
-(call_statement (identifier) @name) @reference.call
+(call_statement [(identifier) (literal)] @name) @reference.call
 (copy_statement copybook: (identifier) @name) @reference.import
