@@ -1,0 +1,21 @@
+==================
+Division 标题
+==================
+IDENTIFICATION DIVISION.
+DATA DIVISION.
+PROCEDURE DIVISION.
+---
+(source_file
+  (division_header)
+  (division_header)
+  (division_header))
+
+==================
+COPY 引用
+==================
+COPY CUSTOMER-REC.
+---
+(source_file
+  (copy_statement
+    copybook: (identifier))
+  (sentence_terminator))

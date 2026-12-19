@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,19 +20,29 @@ test("主机仓库无 AST 分片时仍记录未解析源码覆盖信息", async 
 
     const snapshot = await scanRepository(root);
     const result = await runShardedAnalysis(root, snapshot, { maxFilesPerShard: 10, concurrency: 1 });
-    assert.equal(result.manifest.shardCount, 0);
-    assert.equal(result.ast.analyzedFiles, 0);
-    assert.equal(result.ast.coverage?.status, "partial");
-    assert.equal(result.ast.coverage?.discoveredSourceFiles, 3);
-    assert.equal(result.ast.coverage?.unsupportedFiles, 3);
-    assert.deepEqual(result.ast.unsupportedExtensions, [".cbl", ".ddl", ".jcl"]);
+    const hasCobolGrammar = existsSync(join(process.cwd(), "src/parsers/cobol/tree-sitter-cobol.wasm"));
     const coverage = result.portfolio.coverage as {
       inventoryFiles: number;
       unparsedSourceFiles: { files: number; byExtension: Record<string, number> };
     };
+    assert.equal(result.ast.coverage?.status, "partial");
+    assert.equal(result.ast.coverage?.discoveredSourceFiles, 3);
     assert.equal(coverage.inventoryFiles, 3);
-    assert.equal(coverage.unparsedSourceFiles.files, 3);
-    assert.deepEqual(coverage.unparsedSourceFiles.byExtension, { ".cbl": 1, ".ddl": 1, ".jcl": 1 });
+    if (hasCobolGrammar) {
+      assert.equal(result.manifest.shardCount, 1);
+      assert.equal(result.ast.analyzedFiles, 1);
+      assert.equal(result.ast.coverage?.unsupportedFiles, 2);
+      assert.deepEqual(result.ast.unsupportedExtensions, [".ddl", ".jcl"]);
+      assert.equal(coverage.unparsedSourceFiles.files, 2);
+      assert.deepEqual(coverage.unparsedSourceFiles.byExtension, { ".ddl": 1, ".jcl": 1 });
+    } else {
+      assert.equal(result.manifest.shardCount, 0);
+      assert.equal(result.ast.analyzedFiles, 0);
+      assert.equal(result.ast.coverage?.unsupportedFiles, 3);
+      assert.deepEqual(result.ast.unsupportedExtensions, [".cbl", ".ddl", ".jcl"]);
+      assert.equal(coverage.unparsedSourceFiles.files, 3);
+      assert.deepEqual(coverage.unparsedSourceFiles.byExtension, { ".cbl": 1, ".ddl": 1, ".jcl": 1 });
+    }
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { getAvailableQueries, getWasmPath } from "tree-sitter-wasm";
 import { Language, Parser, Query, type Node as SyntaxNode } from "web-tree-sitter";
+import { prepareCobolSource } from "../parsers/cobol/source.js";
 import type { DiscoverySnapshot, ScannedFile } from "./scanner.js";
 
 export interface AstSymbol {
@@ -92,6 +93,10 @@ const LANGUAGE_BY_EXTENSION: Record<string, string> = {
   ".graphql": "graphql",
   ".gql": "graphql",
   ".tf": "hcl",
+  ".cbl": "cobol",
+  ".cob": "cobol",
+  ".cobol": "cobol",
+  ".cpy": "cobol",
 };
 const SOURCE_EXTENSIONS = new Set(Object.keys(LANGUAGE_BY_EXTENSION).concat([
   ".fs", ".vb",
@@ -104,8 +109,13 @@ const UNPARSED_SOURCE_EXTENSIONS = new Set([
   ".asm", ".mac", ".ca7", ".controlm", ".awk",
 ]);
 
+const COBOL_EXTENSIONS = new Set([".cbl", ".cob", ".cobol", ".cpy"]);
+const COBOL_WASM_PATH = resolve(import.meta.dirname, "../../src/parsers/cobol/tree-sitter-cobol.wasm");
+const COBOL_TAGS_PATH = resolve(import.meta.dirname, "../../src/parsers/cobol/queries/tags.scm");
+
 export function isAstSourceFile(file: ScannedFile): boolean {
-  return SOURCE_EXTENSIONS.has(file.extension);
+  if (!SOURCE_EXTENSIONS.has(file.extension)) return false;
+  return !COBOL_EXTENSIONS.has(file.extension) || existsSync(COBOL_WASM_PATH);
 }
 
 export interface UnparsedSourceSummary {
@@ -130,6 +140,7 @@ export function summarizeUnparsedSourceFiles(snapshot: DiscoverySnapshot): Unpar
   return { files, byExtension: sortCounts(byExtension), byLanguage: sortCounts(byLanguage) };
 }
 const IMPORT_NODE_TYPES: Record<string, Set<string>> = {
+  cobol: new Set(["copy_statement"]),
   javascript: new Set(["import_statement", "export_statement"]),
   typescript: new Set(["import_statement", "export_statement"]),
   tsx: new Set(["import_statement", "export_statement"]),
@@ -196,6 +207,7 @@ function parserError(file: ScannedFile, language: string, error: unknown): AstFi
 }
 
 function hasGrammar(language: string): boolean {
+  if (language === "cobol") return existsSync(COBOL_WASM_PATH);
   try {
     const wasmPath = getWasmPath(language as Parameters<typeof getWasmPath>[0]);
     return existsSync(wasmPath);
@@ -212,12 +224,16 @@ async function getParserBundle(grammar: string): Promise<ParserBundle> {
     parserInitialization ??= Parser.init();
     await parserInitialization;
 
-    const languagePath = getWasmPath(grammar as Parameters<typeof getWasmPath>[0]);
+    const languagePath = grammar === "cobol"
+      ? COBOL_WASM_PATH
+      : getWasmPath(grammar as Parameters<typeof getWasmPath>[0]);
     const language = await Language.load(languagePath);
     const parser = new Parser();
     parser.setLanguage(language);
 
-    const availableQueries = getAvailableQueries(grammar as Parameters<typeof getWasmPath>[0]) as Record<string, string>;
+    const availableQueries = grammar === "cobol"
+      ? { tags: COBOL_TAGS_PATH }
+      : getAvailableQueries(grammar as Parameters<typeof getWasmPath>[0]) as Record<string, string>;
     let querySource = "";
     let queryWarning: string | undefined;
     if (availableQueries.tags) {
@@ -267,6 +283,10 @@ function extractImportSpecifiers(text: string, grammar: string, nodeType: string
   const source = text.trim();
   if (!source) return [];
 
+  if (grammar === "cobol") {
+    const copy = source.match(/^\s*COPY\s+([A-Za-z0-9-]+)/i);
+    return copy?.[1] ? [copy[1]] : [];
+  }
   if (grammar === "python") {
     const fromImport = source.match(/^\s*from\s+([.\w]+)\s+import\b/m);
     if (fromImport?.[1]) return [fromImport[1]];

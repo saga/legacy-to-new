@@ -1,0 +1,23 @@
+{
+  "grammars": [
+    {
+      "name": "cobol",
+      "camelcase": "Cobol",
+      "scope": "source.cobol",
+      "path": ".",
+      "file-types": ["cbl", "cob", "cobol", "cpy"],
+      "highlights": "queries/highlights.scm",
+      "tags": "queries/tags.scm"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "MIT",
+    "description": "面向 IBM Enterprise COBOL 的自有 Tree-sitter 语法",
+    "authors": [
+      {
+        "name": "legacy-to-new contributors"
+      }
+    ]
+  }
+}

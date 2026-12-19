@@ -1,0 +1,13 @@
+(division_header) @keyword
+(section_header) @keyword
+(paragraph) @function
+(copy_statement) @keyword
+(exec_block) @keyword
+(level_number) @number
+(integer) @number
+(picture_string) @type
+(picture_repeat) @number
+(identifier) @variable
+(paragraph_name) @function
+(literal) @string
+(inline_comment) @comment
