@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { getAvailableQueries, getWasmPath } from "tree-sitter-wasm";
 import { Language, Parser, Query, type Node as SyntaxNode } from "web-tree-sitter";
+import { prepareCobolSource } from "../parsers/cobol/source.js";
 import type { DiscoverySnapshot, ScannedFile } from "./scanner.js";
 
 export interface AstSymbol {
