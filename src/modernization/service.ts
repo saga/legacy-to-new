@@ -28,7 +28,7 @@ interface SpecialistResult {
   summary: string;
   truncated: boolean;
 }
-interface CompactAstEvidence {
+interface CompactAstEvidence extends Record<string, unknown> {
   declarations: Record<string, unknown>[];
   imports: Record<string, unknown>[];
   calls: Record<string, unknown>[];
@@ -37,7 +37,7 @@ interface CompactAstEvidence {
   unsupportedExtensions: string[];
   coverage: Record<string, unknown>;
 }
-interface CompactEntityEvidence {
+interface CompactEntityEvidence extends Record<string, unknown> {
   stats: EntityGraph["stats"];
   relations: EntityGraph["relations"];
   coverage: Record<string, unknown>;
