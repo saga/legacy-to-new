@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "workspaceId": "{{generated-uuid}}",
+  "createdAt": "{{iso-8601}}",
+  "updatedAt": "{{iso-8601}}",
+  "target": {
+    "root": "{{absolute-target-repository-path}}",
+    "name": "{{repository-name}}"
+  },
+  "workflow": {
+    "skill": "legacy-modernization",
+    "version": 1
+  },
+  "status": "active",
+  "currentStage": "workspace-init",
+  "artifacts": {
+    "context": "context.json",
+    "tasks": "tasks.json",
+    "entities": "entities.json",
+    "ast": "ast.json",
+    "discovery": "discovery.json",
+    "assessment": "assessment.md",
+    "migrationPlan": "migration-plan.md"
+  }
+}

@@ -1,0 +1,235 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "{{iso-8601}}",
+  "tasks": [
+    {
+      "id": "workspace-init",
+      "title": "Initialize working folder",
+      "skill": "workspace-bootstrap",
+      "mode": "deterministic",
+      "dependsOn": [],
+      "enabled": true,
+      "status": "done",
+      "checks": [
+        {
+          "id": "context-created",
+          "description": "context.json exists",
+          "required": true,
+          "status": "done",
+          "evidence": [
+            ".legacy-modernization/context.json"
+          ],
+          "completedAt": "{{iso-8601}}"
+        },
+        {
+          "id": "tasks-created",
+          "description": "tasks.json exists",
+          "required": true,
+          "status": "done",
+          "evidence": [
+            ".legacy-modernization/tasks.json"
+          ],
+          "completedAt": "{{iso-8601}}"
+        },
+        {
+          "id": "entities-created",
+          "description": "entities.json exists",
+          "required": true,
+          "status": "done",
+          "evidence": [
+            ".legacy-modernization/entities.json"
+          ],
+          "completedAt": "{{iso-8601}}"
+        }
+      ],
+      "updatedAt": "{{iso-8601}}",
+      "completedAt": "{{iso-8601}}",
+      "notes": []
+    },
+    {
+      "id": "repository-discovery",
+      "title": "Repository inventory",
+      "skill": "repository-discovery",
+      "mode": "deterministic",
+      "dependsOn": [
+        "workspace-init"
+      ],
+      "enabled": true,
+      "status": "pending",
+      "checks": [
+        {
+          "id": "discovery-written",
+          "description": "discovery.json is written",
+          "required": true,
+          "status": "pending",
+          "evidence": []
+        }
+      ],
+      "updatedAt": "{{iso-8601}}",
+      "notes": []
+    },
+    {
+      "id": "static-ast-analysis",
+      "title": "Static AST analysis (no LLM)",
+      "skill": "ast-analysis",
+      "mode": "deterministic",
+      "dependsOn": [
+        "repository-discovery"
+      ],
+      "enabled": true,
+      "status": "pending",
+      "checks": [
+        {
+          "id": "ast-written",
+          "description": "ast.json is written",
+          "required": true,
+          "status": "pending",
+          "evidence": []
+        },
+        {
+          "id": "parser-coverage-recorded",
+          "description": "unsupported languages and parser failures are explicit",
+          "required": true,
+          "status": "pending",
+          "evidence": []
+        }
+      ],
+      "updatedAt": "{{iso-8601}}",
+      "notes": []
+    },
+    {
+      "id": "entity-graph",
+      "title": "Deterministic entity and relation graph",
+      "skill": "entity-graph",
+      "mode": "deterministic",
+      "dependsOn": [
+        "static-ast-analysis"
+      ],
+      "enabled": true,
+      "status": "pending",
+      "checks": [
+        {
+          "id": "entities-written",
+          "description": "entities.json records AST-backed entities, typed relations, and provenance",
+          "required": true,
+          "status": "pending",
+          "evidence": []
+        }
+      ],
+      "updatedAt": "{{iso-8601}}",
+      "notes": []
+    },
+    {
+      "id": "assessment",
+      "title": "Semantic modernization assessment",
+      "skill": "modernization-assessment",
+      "mode": "llm",
+      "dependsOn": [
+        "entity-graph"
+      ],
+      "enabled": true,
+      "status": "pending",
+      "checks": [
+        {
+          "id": "assessment-written",
+          "description": "assessment.md is generated from static evidence",
+          "required": true,
+          "status": "pending",
+          "evidence": []
+        }
+      ],
+      "updatedAt": "{{iso-8601}}",
+      "notes": []
+    },
+    {
+      "id": "assessment-review",
+      "title": "Human review of assessment",
+      "skill": "human-review",
+      "mode": "human",
+      "dependsOn": [
+        "assessment"
+      ],
+      "enabled": true,
+      "status": "pending",
+      "checks": [
+        {
+          "id": "assessment-approved",
+          "description": "Human owner approved assessment.md",
+          "required": true,
+          "status": "pending",
+          "evidence": []
+        }
+      ],
+      "updatedAt": "{{iso-8601}}",
+      "notes": []
+    },
+    {
+      "id": "migration-planning",
+      "title": "Migration planning",
+      "skill": "migration-planning",
+      "mode": "llm",
+      "dependsOn": [
+        "assessment-review"
+      ],
+      "enabled": true,
+      "status": "pending",
+      "checks": [
+        {
+          "id": "plan-written",
+          "description": "migration-plan.md is generated",
+          "required": true,
+          "status": "pending",
+          "evidence": []
+        }
+      ],
+      "updatedAt": "{{iso-8601}}",
+      "notes": []
+    },
+    {
+      "id": "migration-plan-review",
+      "title": "Human review of migration plan",
+      "skill": "human-review",
+      "mode": "human",
+      "dependsOn": [
+        "migration-planning"
+      ],
+      "enabled": true,
+      "status": "pending",
+      "checks": [
+        {
+          "id": "plan-approved",
+          "description": "Human owner approved migration-plan.md",
+          "required": true,
+          "status": "pending",
+          "evidence": []
+        }
+      ],
+      "updatedAt": "{{iso-8601}}",
+      "notes": []
+    },
+    {
+      "id": "controlled-execution",
+      "title": "Controlled source-code execution",
+      "skill": "controlled-execution",
+      "mode": "deterministic",
+      "dependsOn": [
+        "migration-plan-review"
+      ],
+      "enabled": false,
+      "status": "blocked",
+      "checks": [
+        {
+          "id": "execution-enabled",
+          "description": "Isolated executor, tool allowlist, audit, and rollback are implemented",
+          "required": true,
+          "status": "pending",
+          "evidence": []
+        }
+      ],
+      "updatedAt": "{{iso-8601}}",
+      "notes": [
+        "Intentionally disabled in this release."
+      ]
+    }
+  ]
+}

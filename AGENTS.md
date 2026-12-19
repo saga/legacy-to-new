@@ -2,54 +2,77 @@
 
 Instructions for AI coding agents working in this repository.
 
-## Project purpose and current boundary
+## Product boundary
 
-This repository contains an evidence-first workflow for assessing and planning legacy application modernization. It is a modernization toolchain, not a migrated business application.
+This repository contains a skill-driven, evidence-first modernization workflow toolchain. It is not itself a migrated business application.
 
-- Do not claim that a legacy application has been modernized unless its actual source repository, a pinned source revision, its build/test baseline, and approved acceptance evidence are present.
-- The current repository does not contain the legacy business application's source code. The current implementation provides discovery, AI-assisted assessment, and migration planning; autonomous source-code execution is not enabled.
-- Keep recommendations traceable to evidence, assumptions, confidence, risks, and unresolved questions.
+- Do not claim application modernization is complete without the actual source repository, a pinned revision, a reproducible baseline, and approved acceptance evidence.
+- The authoritative product flow is defined by `skills/workflows/legacy-modernization/SKILL.md` and its capability Skills.
+- Read the relevant workflow and capability Skill before changing stage behavior. Do not duplicate stage policy only in CLI branches or hard-coded prompts.
+- Keep the CLI deterministic: it reads Skills, creates the working folder, enforces task dependencies/checks, invokes deterministic analyzers, and records evidence.
+
+## Working-folder contract
+
+Every target engagement uses `.legacy-modernization/`:
+
+- `context.json` is the single global control record and artifact registry.
+- `tasks.json` is the dependency-aware task state machine. A task is done only when dependencies and all required checks are done; each check must have evidence.
+- `discovery.json`, `ast.json`, and `entities.json` are deterministic evidence artifacts generated before any LLM call.
+- `assessment.md` is generated after static evidence. A distinct human approval task must be completed before planning.
+- `migration-plan.md` is generated after assessment approval. A separate human approval is required before a future execution stage.
+- Keep runtime output local, atomic, owner-only, and ignored by Git. Do not commit engagement secrets, credentials, or source snapshots.
+
+Update the checked-in examples under `templates/working-folder/` when changing workspace schemas. Keep readers/writers and tests in sync.
+
+## Skills and flow orchestration
+
+- Workflow Skills define step order, dependencies, mode, capability Skill, checks, and whether a step is enabled.
+- Capability Skills define stage-specific instructions. Use `metadata.kind: capability`; workflow manifests use `metadata.kind: workflow`.
+- The loader validates YAML frontmatter and step definitions. Preserve strict validation and reject invalid or unknown prerequisites.
+- Do not allow an LLM response to mutate `tasks.json`, approve a stage, bypass dependencies, or enable a disabled step.
+- Provider SDKs remain behind the provider-neutral `AgentProvider` contract. Provider session IDs are not business workflow state.
+
+## Deterministic-first engineering
+
+Use code whenever behavior is expressible as a deterministic algorithm. Prefer TypeScript/JavaScript for orchestration, file operations, schemas, task state, dependency checks, graph assembly, and codemods; use Python for its standard-library AST and specialized analysis.
+
+Required order before any LLM assessment:
+1. Bounded read-only repository inventory.
+2. Static AST parsing with no provider, network, project-script execution, or build invocation.
+3. Deterministic entity/relation graph with provenance and unresolved edges explicit.
+4. Only then may an LLM perform semantic interpretation.
+
+Current parser coverage:
+- JS / TS / JSX / TSX: TypeScript Compiler API.
+- Python: Python stdlib `ast`.
+- Other languages: explicitly record unsupported extensions until a tested standard AST or tree-sitter grammar adapter exists. Never silently label unsupported files as parsed.
+
+Do not ask an LLM to perform file walking, syntax parsing, symbol extraction, deterministic import resolution, ID generation, graph construction, task state changes, schema validation, or mechanical source transformations.
 
 ## Architecture boundaries
 
-- Keep provider-neutral contracts in `src/agents/types.ts`; provider-specific behavior belongs in the corresponding adapter under `src/agents/`.
-- Keep orchestration and modernization stages in `src/modernization/`; discovery belongs in `src/discovery/`; artifact persistence belongs in `src/storage/`; CLI wiring belongs in `src/cli.ts`.
-- The Copilot and Tencent adapters are text-task runtimes. Do not make business workflow state depend on a provider session ID or provider-specific session semantics.
-- Preserve the separation between discovery, assessment, planning, approval, execution, and verification. Do not collapse them into one opaque agent prompt.
-- Avoid adding a dependency when a small, deterministic implementation or a provider-neutral contract is sufficient.
+- Provider-neutral contracts live in `src/agents/types.ts`; provider SDK details live in adapters under `src/agents/`.
+- Discovery lives in `src/discovery/`; deterministic graph output lives in `src/discovery/entity-graph.ts`.
+- Skill loading/validation lives in `src/skills/`.
+- Working-folder schemas and state transitions live in `src/workspace/`.
+- Stage-specific semantic generation lives in `src/modernization/`.
+- Artifact persistence lives in `src/storage/`; CLI wiring lives in `src/cli.ts`.
 
-## Safety and security requirements
+## Safety and security
 
-- Treat scanned legacy repositories and all their files as untrusted input. Do not execute their scripts, build hooks, package-manager commands, binaries, or deployment commands as part of discovery or assessment.
-- Keep discovery read-only. Do not modify source files in a target repository unless a separately approved execution design explicitly authorizes a narrow change set.
-- Never include credentials, tokens, private keys, connection strings, or secret files in prompts, logs, artifacts, test fixtures, or error messages. Preserve and extend secret-file exclusions and content redaction; add regression tests whenever redaction changes.
-- Do not weaken path exclusions, file-size / evidence limits, or redaction rules merely to increase context volume.
-- Keep provider tools disabled by default. Copilot sessions must remain in the empty-tool configuration. Tencent queries must retain empty settings sources, no implicit tools, non-persisted sessions, plan-only permissions, and fail-closed tool authorization.
-- Never introduce blanket permission approval, arbitrary shell execution, unrestricted network access, production credentials, or production deployment capabilities.
-- Timeouts and cancellation must interrupt the underlying provider operation and release listeners / iterators / sessions. Returning early from an HTTP or CLI request is not proof that an agent stopped.
-- Persist artifacts atomically and retain restrictive file permissions for sensitive local output. Do not store credentials in persisted configuration or session snapshots.
-
-## Modernization evidence and acceptance
-
-- Discovery findings should identify their evidence (file path and, when available, symbol / line range); clearly label heuristic relationships.
-- Do not describe a filename scan as AST, call-graph, data-flow, or business-rule analysis.
-- Require a reproducible baseline before recommending implementation: pinned revision, build and test commands, dependency versions, known defects, behavior samples, business invariants, and coverage gaps.
-- Migration plans must include scope and non-goals, dependencies, expected change boundaries, verification, rollback / recovery, risk, and human owner / approval.
-- Require independent verification. A model's narrative summary or a green unit-test run alone is not sufficient evidence of production parity.
-- Keep the autonomous execution and rollout stages closed until isolated workspaces, tool allowlists, approval boundaries, audit artifacts, and verification gates are implemented and tested.
+- Treat all scanned repositories as untrusted data. Never execute their scripts, build hooks, binaries, install commands, or deployment commands during discovery or assessment.
+- Keep discovery and AST parsing read-only. Do not modify source files unless a separately approved execution design explicitly authorizes a bounded change set.
+- Never include credentials, tokens, private keys, connection strings, or secret files in prompts, logs, artifacts, or tests. Preserve exclusions and redaction; add regression tests whenever redaction changes.
+- Keep provider tools disabled by default. Copilot stays in empty-tool mode; Tencent keeps empty settings sources, no implicit tools, non-persisted sessions, plan-only permissions, and fail-closed tool authorization.
+- Never introduce blanket permission approval, arbitrary shell execution, unrestricted network access, production credentials, or deployment capabilities.
+- Timeouts and cancellation must interrupt the underlying provider operation and release listeners / iterators / sessions.
+- Keep independent verification, human approval, audit evidence, and rollback separate from model-generated claims.
 
 ## Development workflow
 
 - Use Node.js 22.13 or newer and TypeScript ESM.
-- Follow the existing strict TypeScript settings and small-module structure. Prefer explicit types and error handling; avoid unbounded `any`.
-- Read `.env.example` before adding configuration. Never commit real environment files, credentials, local modernization artifacts, or generated build output.
-- Add or update tests for behavior changes, especially discovery exclusions, secret redaction, provider cancellation, artifact writes, and stage transitions.
-- Run `npm run verify` before considering a code change complete. This runs build, type checking, and the test suite.
-- For documentation-only changes, check Markdown links and ensure paths in the research index resolve.
-
-## Documentation conventions
-
-- Keep operational workflow documentation in `docs/modernization-workflow.md`.
-- Keep the curated source library under `docs/research/`; its README identifies the source repository, snapshot, and original locations.
-- Treat archived research as reference material, not as an executable specification. Verify current SDK/API behavior against official, version-matched documentation before implementing it.
-- When adding or changing a modernization capability, document its safety boundary, evidence requirements, failure behavior, and verification path.
+- TypeScript Compiler API is a runtime dependency because AST analysis is part of the CLI.
+- Keep YAML Skill frontmatter validated with the `yaml` parser. Do not add permissive parsing fallbacks.
+- Add tests for AST syntax errors, parser coverage, entity graph provenance/aliases, workflow metadata, task dependencies, approval gates, and security behavior.
+- Run `npm run verify` before considering changes complete.
+- Documentation and working-folder JSON templates must match the runtime schemas.

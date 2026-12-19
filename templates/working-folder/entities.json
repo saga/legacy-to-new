@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "{{iso-8601}}",
+  "generator": "deterministic-ast-entity-graph",
+  "entities": [],
+  "relations": [],
+  "aliasIndex": {},
+  "stats": {
+    "entities": 0,
+    "relations": 0,
+    "files": 0,
+    "symbols": 0,
+    "unresolvedImports": 0
+  }
+}

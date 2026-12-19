@@ -1,14 +1,17 @@
 export { CopilotProvider } from "./agents/copilot.js";
 export { TencentProvider } from "./agents/tencent.js";
 export { createAgentProvider } from "./agents/factory.js";
-export type {
-  AgentProvider,
-  ProviderId,
-  TextGenerationRequest,
-  TextGenerationResult,
-} from "./agents/types.js";
+export type { AgentProvider, ProviderId, TextGenerationRequest, TextGenerationResult } from "./agents/types.js";
 export { loadConfig } from "./config.js";
 export { collectContextFiles, scanRepository } from "./discovery/scanner.js";
 export type { ContextFile, DiscoverySnapshot, ScannedFile } from "./discovery/scanner.js";
+export { analyzeRepositoryAst } from "./discovery/ast.js";
+export type { AstSnapshot, AstFileResult, AstSymbol, AstImport, AstCall } from "./discovery/ast.js";
+export { buildEntityGraph } from "./discovery/entity-graph.js";
+export type { EntityGraph, KnowledgeEntity, KnowledgeRelation } from "./discovery/entity-graph.js";
+export { loadCapabilitySkill, loadSkill, loadWorkflowSkill } from "./skills/loader.js";
+export type { AgentSkill } from "./skills/loader.js";
+export { initializeWorkspace, loadWorkspace, startTask, markCheckDone, completeTask, approveTask } from "./workspace/store.js";
+export type { WorkspaceContext, WorkspaceTask, TasksDocument, TaskCheck } from "./workspace/types.js";
 export { createAssessment, createMigrationPlan } from "./modernization/service.js";
 export { readArtifact, writeArtifact } from "./storage/artifacts.js";
