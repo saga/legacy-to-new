@@ -182,7 +182,7 @@ module.exports = grammar({
 
     compiler_directive: ($) => seq(
       choice(kw("CBL"), kw("PROCESS"), kw(">>SOURCE"), kw(">>DEFINE"), kw(">>IF"), kw(">>END-IF")),
-      repeat(choice($.identifier, $.literal, $.integer, $.operator, $.punctuation)),
+      optional(choice($.identifier, $.literal, $.integer)),
     ),
 
     statement: ($) => choice(
