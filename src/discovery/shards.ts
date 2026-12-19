@@ -209,7 +209,7 @@ function mergeAstSnapshots(shards: readonly AstSnapshot[], sourceFileCount: numb
   const unsupportedByExtension: Record<string, number> = { ...unparsed.byExtension };
   for (const item of shards) {
     for (const [extension, count] of Object.entries(item.coverage?.unsupportedByExtension ?? {})) {
-      if (!(extension in unsupportedByExtension)) unsupportedByExtension[extension] = count;
+      unsupportedByExtension[extension] = (unsupportedByExtension[extension] ?? 0) + count;
     }
   }
   const syntaxErrorFiles = files.filter((file) => file.status === "syntax_error").length;
