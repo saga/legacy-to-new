@@ -23,6 +23,7 @@ const TEXT_EXTENSIONS = new Set([
   ".go", ".rs", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs",
   ".fs", ".vb", ".php", ".rb", ".r", ".m", ".mm", ".swift",
   ".dart", ".vue", ".svelte", ".sql", ".sh", ".bash", ".ps1",
+  ".cbl", ".cob", ".cpy", ".cobol", ".jcl", ".proc",
   ".bat", ".cmd", ".gradle", ".properties", ".ini", ".cfg",
   ".conf", ".proto", ".graphql", ".gql", ".tf", ".tfvars",
   ".lock", ".sum", ".mod", ".sln", ".csproj", ".props", ".targets",
@@ -36,6 +37,8 @@ const LANGUAGE_BY_EXTENSION: Record<string, string> = {
   ".rs": "Rust", ".c": "C", ".h": "C/C++", ".cc": "C++",
   ".cpp": "C++", ".hpp": "C++", ".cs": "C#", ".fs": "F#",
   ".vb": "Visual Basic", ".php": "PHP", ".rb": "Ruby", ".swift": "Swift",
+  ".cbl": "COBOL", ".cob": "COBOL", ".cpy": "COBOL Copybook", ".cobol": "COBOL",
+  ".jcl": "JCL", ".proc": "JCL Procedure",
   ".dart": "Dart", ".sql": "SQL", ".html": "HTML", ".htm": "HTML",
   ".css": "CSS", ".scss": "CSS", ".sass": "CSS", ".less": "CSS",
   ".yaml": "YAML", ".yml": "YAML", ".json": "JSON", ".jsonc": "JSON",
@@ -93,7 +96,7 @@ function isIgnoredPath(relativePath: string): boolean {
 
 function isTextCandidate(fileName: string): boolean {
   const lower = fileName.toLowerCase();
-  if (["dockerfile", "makefile", "jenkinsfile", "procfile", "license", "notice"].includes(lower)) return true;
+  if (["dockerfile", "makefile", "jenkinsfile", "procfile", "license", "notice", ".gitmodules"].includes(lower)) return true;
   return TEXT_EXTENSIONS.has(extname(fileName).toLowerCase());
 }
 

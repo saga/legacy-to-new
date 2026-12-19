@@ -38,3 +38,18 @@ A rule without a source citation is a hypothesis, not an accepted rule. Test nam
 - Structured shard/merge records under `shards/business-rules/`.
 
 Do not modify source code or claim a rule is approved. Human owners review the cards in the separate rules-review stage.
+
+## COBOL, copybooks, CICS, DB2, and JCL
+
+Treat COBOL as a data-and-transaction language, not merely a list of paragraphs. For each bounded program/copybook/job family, inspect and cross-reference:
+
+- Program entry and control flow: `PROGRAM-ID`, `CALL` (literal and data-driven), `PERFORM`, `PERFORM THRU`, `GO TO`, `EVALUATE`, `IF/ELSE`, `SEARCH`, `SORT/MERGE`, and error/abend branches.
+- Data contracts: `01`–`49` records, `66`/ `77` items, `88` condition names, `PIC/PICTURE`, `USAGE`, signed and packed-decimal fields, `REDEFINES`, `OCCURS DEPENDING ON`, `RENAMES`, `VALUE`, and `COPY ... REPLACING`. Preserve offsets, precision, sign, encoding, and overlapping layouts as explicit questions.
+- Side effects and transaction semantics: `SELECT/ASSIGN`, `FD/SD`, `OPEN/READ/WRITE/REWRITE/DELETE/CLOSE`, embedded DB2 `EXEC SQL`, cursors, commit/rollback, CICS `LINK/XCTL/RETURN`, temporary storage / transient data queues, MQ, VSAM, file transfers, and restart/recovery markers.
+- Batch orchestration: JCL `JOB`, `EXEC PGM/PROC`, `DD DSN`, `DISP`, symbolic parameters, PROC expansion, predecessor/successor conditions (`COND`, `IF/THEN/ELSE`), scheduler calendars, reruns, checkpoints, and restart semantics.
+
+Produce rule candidates as hypotheses, not accepted business rules. A line containing `IF`, `EVALUATE`, `WHEN`, `MOVE`, `COMPUTE`, or `88` is only a clue: resolve the referenced fields and condition names through copybooks and data declarations, then follow the read/write and transaction boundary. Record exact program/copybook/JCL path and line, source revision, expanded-copybook context (when available), data representation, caller/job context, and an owner question.
+
+The semantic graph's COBOL findings are deliberately shallow candidates. They do not expand COPY statements, resolve dynamic CALL targets, evaluate condition expressions, interpret packed-decimal/EBCDIC data, or prove a financial/operational rule. Use a maintained COBOL parser/compiler or mainframe analysis tool for full syntax and symbol resolution; use actual DB2/CICS/MQ/VSAM and scheduler metadata where approved. Do not infer that a file/table/job is absent because it was not found by literal-pattern extraction.
+
+Before a rule can be marked accepted, write Given/When/Then positive, negative, boundary, retry, restart, and error cases; map it to tests or approved operational examples; obtain independent challenge and business-owner confirmation. Preserve rejected/unresolved interpretations and all conflicting record layouts.
