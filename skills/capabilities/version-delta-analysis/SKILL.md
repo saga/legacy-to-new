@@ -1,20 +1,20 @@
 ---
 name: version-delta-analysis
-description: Build an evidence-driven catalog of target-version breaking changes that the legacy code actually uses.
+description: 仅针对同栈升级，将目标版本破坏性变更映射到源码真实用法。
 metadata:
   kind: capability
 ---
 
-# Version Delta Analysis
+# 版本差异分析
 
-Use this capability only for a same-stack version uplift. It is not a generic dependency-upgrade checklist.
+仅用于同栈升级，不是通用依赖更新清单。
 
-1. Pin the source and target versions, runtime, compiler, build tools, package manager, and lockfiles. Fail closed when a version is unknown.
-2. Gather authoritative release notes, migration guides, compiler diagnostics, deprecation catalogs, and API compatibility data for the pinned version pair.
-3. Map each target breaking change to concrete source call sites, symbols, configuration keys, or build declarations in the repository.
-4. Classify each item as used, possibly used, not used, or unknown. A framework change that the code does not use is not a migration task.
-5. Record mitigation, affected modules, automated fix availability, test coverage, severity, and references for every used delta.
-6. Flag when the delta implies a rewrite of most of the code; recommend transform/reimagine review rather than forcing uplift.
-7. Build a dual-target test plan before touching code. Keep a pilot unit separate from the later dependency-ordered batches.
+1. 固定源码 / 目标版本、运行时、编译器、构建工具和锁文件；未知版本时停止。
+2. 收集对应版本的官方发行说明、迁移指南、编译器诊断和 API 兼容数据。
+3. 将每项破坏性变化映射到仓库实际调用点、符号、配置键或构建声明。
+4. 标记为已使用、可能使用、未使用或未知。
+5. 记录修复方式、受影响模块、自动化修复、测试覆盖、严重性和参考资料。
+6. 若变化意味着大部分代码需要重写，建议重新评估模块改造或重新设计路径。
+7. 修改前准备双版本测试和有界试点。
 
-Required output: `DELTA_CATALOG.md` and structured source/version references. Never infer compatibility from a successful package install alone. Do not edit source files.
+输出 DELTA_CATALOG.md 和结构化版本 / 源码引用。不得仅凭依赖安装成功就推断兼容。

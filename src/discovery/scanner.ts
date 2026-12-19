@@ -1,4 +1,4 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
 
 const DEFAULT_MAX_FILES = 3_000;
@@ -65,6 +65,7 @@ export interface ScannedFile {
   extension: string;
   language: string;
   sizeBytes: number;
+  modifiedAtMs: number;
 }
 
 export interface DiscoverySnapshot {
@@ -78,6 +79,16 @@ export interface DiscoverySnapshot {
   manifests: string[];
   entryPoints: string[];
   files: ScannedFile[];
+  directories: Array<{ path: string; modifiedAtMs: number }>;
+  exclusions: {
+    excludedFiles: number;
+    excludedDirectories: number;
+    oversizedFiles: number;
+    symlinks: number;
+    byReason: Record<string, number>;
+    samples: Array<{ path: string; reason: string; kind: "file" | "directory" }>;
+  };
+  truncationReasons: string[];
 }
 
 export interface ContextFile {
@@ -136,59 +147,122 @@ function isEntryPoint(path: string): boolean {
   ].includes(name);
 }
 
+function ignoredReason(relativePath: string, isDirectory: boolean): string | undefined {
+  const segments = relativePath.split("/");
+  if (segments.some((segment) => IGNORED_DIRS.has(segment))) return "依赖、构建或工作区目录";
+  const fileName = basename(relativePath);
+  if (!isDirectory && SECRET_FILE.test(fileName)) return "凭据配置文件";
+  if (SECRET_PATH.test(relativePath)) return "疑似凭据路径";
+  if (!isDirectory && SECRET_EXTENSION.has(extname(fileName).toLowerCase())) return "私钥或证书文件";
+  return undefined;
+}
+
 export async function scanRepository(
   rootPath: string,
   maxFiles = DEFAULT_MAX_FILES,
   maxDepth = 12,
 ): Promise<DiscoverySnapshot> {
   if (!Number.isInteger(maxFiles) || maxFiles < 1 || maxFiles > 1_000_000) {
-    throw new Error("maxFiles must be an integer between 1 and 1000000");
+    throw new Error("文件数量上限必须是 1 到 1,000,000 之间的整数");
   }
   if (!Number.isInteger(maxDepth) || maxDepth < 1 || maxDepth > 64) {
-    throw new Error("maxDepth must be an integer between 1 and 64");
+    throw new Error("目录深度上限必须是 1 到 64 之间的整数");
   }
-  const root = resolve(rootPath);
+  const root = await realpath(resolve(rootPath));
   const rootInfo = await stat(root);
-  if (!rootInfo.isDirectory()) throw new Error("Repository path is not a directory: " + root);
+  if (!rootInfo.isDirectory()) throw new Error("仓库路径不是目录：" + root);
 
   const files: ScannedFile[] = [];
+  const directories: Array<{ path: string; modifiedAtMs: number }> = [];
+  const exclusions: DiscoverySnapshot["exclusions"] = {
+    excludedFiles: 0, excludedDirectories: 0, oversizedFiles: 0, symlinks: 0,
+    byReason: {}, samples: [],
+  };
+  const truncationReasons: string[] = [];
   let truncated = false;
 
+  const recordExclusion = (path: string, reason: string, kind: "file" | "directory"): void => {
+    if (kind === "file") exclusions.excludedFiles += 1;
+    else exclusions.excludedDirectories += 1;
+    if (reason === "超过单文件大小上限") exclusions.oversizedFiles += 1;
+    if (reason === "符号链接") exclusions.symlinks += 1;
+    exclusions.byReason[reason] = (exclusions.byReason[reason] ?? 0) + 1;
+    if (exclusions.samples.length < 200 && reason !== "疑似凭据路径" && reason !== "凭据配置文件") {
+      exclusions.samples.push({ path, reason, kind });
+    }
+  };
+
   const walk = async (directory: string, depth: number): Promise<void> => {
-    if (depth > maxDepth || files.length >= maxFiles) {
+    const relativeDirectory = relative(root, directory).split(sep).join("/") || ".";
+    if (depth > maxDepth) {
       truncated = true;
+      if (!truncationReasons.includes("达到目录深度上限")) truncationReasons.push("达到目录深度上限");
+      recordExclusion(relativeDirectory, "达到目录深度上限", "directory");
       return;
     }
+    if (files.length >= maxFiles) {
+      truncated = true;
+      if (!truncationReasons.includes("达到文件数量上限")) truncationReasons.push("达到文件数量上限");
+      return;
+    }
+
+    const directoryInfo = await stat(directory);
+    directories.push({ path: relativeDirectory, modifiedAtMs: directoryInfo.mtimeMs });
     const entries = await readdir(directory, { withFileTypes: true });
     entries.sort((left, right) => left.name.localeCompare(right.name));
     for (const entry of entries) {
-      if (files.length >= maxFiles) {
-        truncated = true;
-        return;
-      }
       const absolutePath = join(directory, entry.name);
       const relativePath = relative(root, absolutePath).split(sep).join("/");
-      if (isIgnoredPath(relativePath)) continue;
+      if (files.length >= maxFiles) {
+        truncated = true;
+        if (!truncationReasons.includes("达到文件数量上限")) truncationReasons.push("达到文件数量上限");
+        return;
+      }
+      if (entry.isSymbolicLink()) {
+        recordExclusion(relativePath, "符号链接", "file");
+        continue;
+      }
 
       if (entry.isDirectory()) {
+        const reason = ignoredReason(relativePath, true);
+        if (reason) {
+          recordExclusion(relativePath, reason, "directory");
+          continue;
+        }
         await walk(absolutePath, depth + 1);
         continue;
       }
-      if (!entry.isFile() || !isTextCandidate(entry.name)) continue;
+      if (!entry.isFile()) continue;
+
+      const ignored = ignoredReason(relativePath, false);
+      if (ignored) {
+        recordExclusion(relativePath, ignored, "file");
+        continue;
+      }
+      if (!isTextCandidate(entry.name)) {
+        recordExclusion(relativePath, "非文本或不在清单内的文件类型", "file");
+        continue;
+      }
 
       const fileInfo = await stat(absolutePath);
-      if (fileInfo.size > MAX_FILE_BYTES) continue;
+      if (fileInfo.size > MAX_FILE_BYTES) {
+        recordExclusion(relativePath, "超过单文件大小上限", "file");
+        continue;
+      }
       files.push({
         path: relativePath,
         extension: extname(entry.name).toLowerCase(),
         language: languageFor(entry.name),
         sizeBytes: fileInfo.size,
+        modifiedAtMs: fileInfo.mtimeMs,
       });
     }
   };
 
   await walk(root, 0);
   files.sort((left, right) => left.path.localeCompare(right.path));
+  directories.sort((left, right) => left.path.localeCompare(right.path));
+  exclusions.samples.sort((left, right) => left.path.localeCompare(right.path));
 
   const languageCounts: Record<string, number> = {};
   for (const file of files) {
@@ -205,24 +279,70 @@ export async function scanRepository(
       Object.entries(languageCounts).sort((left, right) => right[1] - left[1]),
     ),
     buildSystems: detectBuildSystems(files),
-    manifests: files
-      .filter((file) => MANIFEST_NAMES.has(basename(file.path)))
-      .map((file) => file.path),
+    manifests: files.filter((file) => MANIFEST_NAMES.has(basename(file.path))).map((file) => file.path),
     entryPoints: files.filter((file) => isEntryPoint(file.path)).map((file) => file.path),
     files,
+    directories,
+    exclusions,
+    truncationReasons,
   };
+}
+
+export async function assertDiscoveryFresh(rootPath: string, snapshot: DiscoverySnapshot): Promise<void> {
+  const root = await realpath(resolve(rootPath));
+  const stale: string[] = [];
+  if (!Array.isArray(snapshot.directories) || !snapshot.directories.length) {
+    throw new Error("扫描结果缺少目录指纹；请重新执行 npm run dev -- shard <仓库路径>");
+  }
+  for (const item of snapshot.directories) {
+    const absolutePath = resolve(root, item.path === "." ? "" : item.path);
+    const relativePath = relative(root, absolutePath);
+    if (isAbsolute(relativePath) || relativePath === ".." || relativePath.startsWith(".." + sep)) {
+      stale.push(item.path);
+      continue;
+    }
+    try {
+      const info = await lstat(absolutePath);
+      if (info.isSymbolicLink() || !info.isDirectory() || info.mtimeMs !== item.modifiedAtMs) stale.push(item.path);
+    } catch {
+      stale.push(item.path);
+    }
+    if (stale.length >= 20) break;
+  }
+  if (stale.length < 20) {
+    for (const item of snapshot.files) {
+      const absolutePath = resolve(root, item.path);
+      const relativePath = relative(root, absolutePath);
+      if (isAbsolute(relativePath) || relativePath === ".." || relativePath.startsWith(".." + sep)) {
+        stale.push(item.path);
+        continue;
+      }
+      try {
+        const info = await lstat(absolutePath);
+        if (info.isSymbolicLink() || !info.isFile() ||
+            info.size !== item.sizeBytes || info.mtimeMs !== item.modifiedAtMs) stale.push(item.path);
+      } catch {
+        stale.push(item.path);
+      }
+      if (stale.length >= 20) break;
+    }
+  }
+  if (stale.length) {
+    throw new Error("仓库内容自上次扫描后已变化，旧分析和审批不能继续使用。请重新执行 npm run dev -- shard <仓库路径>。变化示例：" +
+      stale.slice(0, 5).join("、"));
+  }
 }
 
 export function redactSensitiveValues(content: string): string {
   return content
-    .replace(/(Bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, "$1[REDACTED]")
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, "$1[已遮蔽]")
     .replace(
-      /((?:"|')?(?:password|passwd|secret|client.?secret|api.?key|access.?token|refresh.?token|authorization|private.?key)(?:"|')?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,
-      "$1[REDACTED]",
+      /(["']?[\w.-]*(?:access.?token|refresh.?token|id.?token|auth.?token|token|password|passwd|secret|api.?key|authorization|private.?key|credential|cookie|connection.?string)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi,
+      "$1[已遮蔽]",
     )
     .replace(
       /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g,
-      "[REDACTED PRIVATE KEY]",
+      "[已遮蔽私钥]",
     );
 }
 
@@ -238,8 +358,8 @@ function contextScore(file: ScannedFile): number {
 }
 
 /**
- * Select a bounded, credential-filtered context pack. Full repository contents are never
- * copied into a prompt; large files are clipped and every excerpt keeps its relative path.
+ * 选择有数量上限且过滤凭据的上下文片段，不会把整个仓库内容复制到提示词中。
+ * 大文件会截断，每段内容都会保留相对路径。
  */
 export async function collectContextFiles(
   rootPath: string,
@@ -251,16 +371,24 @@ export async function collectContextFiles(
   const selected: ContextFile[] = [];
   let remaining = MAX_CONTEXT_CHARS;
 
+  const canonicalRoot = await realpath(root);
   for (const file of ranked) {
     if (selected.length >= MAX_CONTEXT_FILES || remaining <= 0) break;
     if (file.sizeBytes === 0 || file.sizeBytes > 256 * 1024) continue;
     if (isIgnoredPath(file.path)) continue;
 
     const absolutePath = resolve(root, file.path);
-    if (!absolutePath.startsWith(root + sep)) continue;
+    const relativePath = relative(root, absolutePath);
+    if (isAbsolute(relativePath) || relativePath === ".." || relativePath.startsWith(".." + sep)) continue;
 
     let content: string;
     try {
+      const info = await lstat(absolutePath);
+      if (info.isSymbolicLink() || !info.isFile()) continue;
+      const canonicalPath = await realpath(absolutePath);
+      const canonicalRelative = relative(canonicalRoot, canonicalPath);
+      if (isAbsolute(canonicalRelative) || canonicalRelative === ".." ||
+          canonicalRelative.startsWith(".." + sep)) continue;
       const bytes = await readFile(absolutePath);
       if (bytes.includes(0)) continue;
       content = bytes.toString("utf8");

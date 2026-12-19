@@ -1,23 +1,25 @@
 ---
 name: independent-verification
-description: Independently verify modernization equivalence, test sensitivity, and module-level outcomes from fresh evidence.
+description: 使用新鲜证据独立验证现代化等价性、测试灵敏度和模块结果。
 metadata:
   kind: capability
 ---
 
-# Independent Verification
+# 独立验证
 
-Verification is an independent evidence pass, not a summary of the implementer's claims.
+验证必须独立于实现者，不得复述实现者的自我评价。
 
-## Required checks
+## 必需检查
 
-1. Pin the source revision, modernized revision, environment, and exact commands used. Re-run the target tests from a clean state where the required toolchain is available.
-2. Map every accepted P0/P1 business rule and acceptance criterion to one or more executable tests. List unmapped rules and untested conditions explicitly.
-3. Run a canary: introduce a deliberate, reversible fault in an isolated test copy and prove the relevant test fails. Remove the fault and prove the clean test passes. Never introduce the canary into the user's source tree.
-4. For transform tracks, run legacy and modernized implementations against the same controlled inputs and compare outputs. Use explicit, domain-approved tolerances; never hide material differences with loose tolerances.
-5. Exercise fresh, previously unused boundary cases in addition to recorded baseline examples. Record how cases were selected and avoid leaking expected outputs into the comparison harness.
-6. Recompute all verdicts from current evidence. Stale test runs, earlier passes, and unverified summaries do not count.
-7. Assign one verdict per module: pass, pass-with-approved-difference, fail, blocked, or not-applicable. Each verdict links to command logs, inputs, outputs, diffs, and reviewer sign-off.
-8. Produce a proof pack that another engineer can reproduce without relying on this agent's conversation.
+1. 固定旧版 / 新版 commit、工作环境和准确执行命令；在干净状态重跑测试。
+2. 将所有已接受的 P0/P1 规则和验收条件映射到可执行测试，列出未覆盖规则。
+3. 在隔离副本中引入可逆故障，证明对应测试会失败；撤销故障后再证明测试通过。
+4. 模块改造使用相同输入运行旧 / 新实现，并按业务批准的容差比较输出和副作用。
+5. 加入此前未使用过的新鲜边界样例，并记录样例选择方式。
+6. 从当前证据重新计算判定；旧测试结果和过期摘要不能算通过。
+7. 每个模块给出通过、带批准差异通过、失败、阻塞或不适用的判定。
+8. 生成其他工程师可独立重放的证据包。
 
-Required output: `VERIFICATION.md`, `VERIFICATION.json`, per-module evidence, test-to-rule traceability, canary results, fresh-case results, and explicit human acceptance of any difference. A model must never self-approve its own implementation.
+## 输出
+
+VERIFICATION.md、VERIFICATION.json、模块级证据、规则到测试追踪、故障注入结果、新鲜样例结果及人工接受记录。模型不得批准自己的实现。

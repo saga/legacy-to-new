@@ -1,24 +1,24 @@
 ---
 name: controlled-execution
-description: Future capability for applying explicitly approved migration patches in an isolated, auditable execution environment.
+description: 在隔离、审计且经过明确授权的环境中执行现代化变更；当前禁用。
 metadata:
   kind: capability
 ---
 
-# Controlled Execution (Disabled)
+# 受控执行（禁用）
 
-This capability is intentionally disabled. Do not perform file mutations, build/install/test commands, or shell actions against a target repository.
+当前不得对目标仓库执行文件修改、构建、安装、测试或 shell 命令。
 
-It may be enabled only after all of the following are implemented and tested:
+只有同时完成以下要求后，才能讨论启用：
 
-- Isolated worktrees/containers with verified source revision and a clean working copy; the original source remains untouched.
-- Narrow path allowlists and per-command tool allowlists; no arbitrary shell or implicit network access.
-- Explicit human approval for each execution batch, including command, working directory, inputs, expected side effects, network access, and credentials required.
-- Secret and credential isolation; production credentials and production data are prohibited.
-- CPU, memory, file, process, network, and time limits; cancellation must stop the underlying operation.
-- Atomic, reviewable patch application with before/after hashes and complete audit logs.
-- Independent Reviewer/Judge execution, characterization/equivalence tests, test-sensitivity canary, and acceptance traceability.
-- Rollback procedure tested against the exact batch and data migration plan.
-- CI coverage for allowlist enforcement, path traversal, symlink escape, command injection, hostile repository content, timeout/cancellation, partial failure, and cleanup.
+- 在隔离 worktree / 容器中验证固定源码版本，原始仓库保持不变。
+- 为路径、命令和工具设置窄白名单；禁止任意 shell 和隐式网络访问。
+- 每个执行批次都要人工批准命令、目录、输入、预期副作用、网络和凭据需求。
+- 隔离秘密和凭据，禁止生产凭据与生产数据。
+- 限制 CPU、内存、文件、进程、网络和执行时间；取消操作必须终止底层进程。
+- 补丁原子应用，保存前后哈希和完整审计日志。
+- 由独立 Reviewer/Judge 执行等价验证、故障注入和验收追踪。
+- 对准确批次和数据迁移步骤完成回滚演练。
+- 测试路径穿越、符号链接、命令注入、恶意仓库、超时、取消、部分失败和清理。
 
-A plan approval alone is not execution permission. Execution must fail closed on a missing prerequisite, changed source revision, dirty worktree, missing evidence, denied tool, or unavailable reviewer.
+计划审批不是执行授权。任何前置条件缺失、源码版本变化、工作区不干净或独立审阅不可用时都必须失败关闭。

@@ -1,0 +1,14 @@
+# 架构决策记录（ADR）
+
+本目录记录影响长期架构、运行边界、安全模型和团队协作方式的关键决策。已接受的决策不应只存在于聊天记录、代码注释或临时文档中。
+
+| 编号 | 决策 | 状态 |
+|---|---|---|
+| [ADR-0001](0001-evidence-first-and-skill-workflow.md) | 证据优先、Skill 定义流程、CLI 管状态 | 已接受 |
+| [ADR-0002](0002-nodejs-26-runtime.md) | 统一使用 Node.js 26 及以上版本 | 已接受 |
+| [ADR-0003](0003-single-cli-entrypoint.md) | 一个 CLI 入口，精简 npm scripts | 已接受 |
+| [ADR-0004](0004-workspace-filesystem-security.md) | 工作区拒绝符号链接并记录扫描覆盖缺口 | 已接受 |
+| [ADR-0005](0005-evidence-freshness-and-approval-invalidation.md) | 证据变化后撤销下游产物和审批 | 已接受 |
+| [ADR-0006](0006-chinese-first-party-documentation.md) | 自有文档和注释统一使用简体中文 | 已接受 |
+
+新增决策时，复制相邻编号并记录背景、决策、替代方案、后果和状态。不要覆盖已接受 ADR 的历史结论；后续变化应新增 ADR 并注明取代关系。

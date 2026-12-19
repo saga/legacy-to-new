@@ -1,18 +1,18 @@
 ---
 name: reimagine-track
-description: Reimagine a legacy system from recovered specifications and an independently critiqued target architecture.
+description: 从已确认业务规格和独立评审的目标架构重新设计遗留系统。
 metadata:
   kind: capability
 ---
 
-# Reimagine Track
+# 重新设计路径
 
-1. Mine the accepted intent, preflight answers, assessments, reviewed business rules, data objects, integrations, and module topology into an explicit system specification.
-2. Resolve conflicts with domain owners. Keep unknown behaviour visible; do not turn a plausible feature into a requirement.
-3. Draft an AI-native specification and target architecture, including service boundaries, contracts, data ownership, observability, security, deployment, failure modes, and migration/coexistence strategy.
-4. Run an independent architecture critic against the proposal. Require explicit treatment of data consistency, operability, security, cost, coupling, reversibility, and hidden requirements.
-5. Stop for a human checkpoint. No scaffold or parallel implementation begins before target specification and architecture are approved.
-6. Scaffold bounded services/contracts from the approved architecture. Create an explicit knowledge handoff so independent implementation agents share the same domain language, source citations, decisions, and non-goals.
-7. Preserve traceability from each requirement/rule to service, contract, test, and verification evidence.
+1. 从已批准意图、预检、评估、已审阅业务规则、数据对象、接口和拓扑形成系统规格。
+2. 与业务负责人解决冲突，明确未知行为；不得把合理猜测写成需求。
+3. 草拟目标架构，描述服务边界、契约、数据归属、可观测性、安全、部署、故障模式和并存迁移策略。
+4. 由独立架构评审检查一致性、运维、安全、成本、耦合、可逆性和隐含需求。
+5. 在人工批准规格和架构前停止，不得开始脚手架或并行实现。
+6. 获批后才可生成有界服务与契约，并建立跨团队知识交接。
+7. 每项需求 / 规则都必须追踪到服务、契约、测试和验证证据。
 
-Required output: AI_NATIVE_SPEC.md, REIMAGINED_ARCHITECTURE.md, architecture critique, decision records, and service-level knowledge handoff. Scaffolding is not proof of behavioural equivalence.
+输出 AI_NATIVE_SPEC.md、REIMAGINED_ARCHITECTURE.md、架构质疑和决策记录。脚手架不代表行为等价。

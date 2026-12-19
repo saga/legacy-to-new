@@ -367,7 +367,7 @@ export async function runShardedAnalysis(
   };
   await writeWorkspaceFile(root, "shards/manifest.json", JSON.stringify(manifest, null, 2) + "\n");
   await writeWorkspaceFile(root, "shards/portfolio.json", JSON.stringify(portfolio, null, 2) + "\n");
-  // Keep existing assess/plan commands compatible; detailed evidence remains sharded on disk.
+  // 保持 assess / plan 命令兼容；详细证据仍按分片保存在磁盘上。
   await writeWorkspaceFile(root, "ast.json", JSON.stringify(mergedAst, null, 2) + "\n");
   await writeWorkspaceFile(root, "entities.json", JSON.stringify(entities, null, 2) + "\n");
   await logger?.emit("shard.run.completed", {

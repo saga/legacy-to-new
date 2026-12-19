@@ -22,7 +22,7 @@
     }
   },
   "intent": {
-    "goal": "Understand and modernize the legacy system safely",
+    "goal": "在证据可追溯和人工审批的前提下安全理解并现代化遗留系统",
     "track": "undecided",
     "targetStack": null,
     "constraints": [],

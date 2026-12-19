@@ -20,10 +20,10 @@ function composePrompt(systemPrompt: string, prompt: string): string {
 }
 
 /**
- * Request-scoped Copilot adapter.
+ * 按请求创建和释放 Copilot 会话的适配器。
  *
- * Empty mode disables ambient coding-agent tools. This first-stage workflow is
- * analysis-only; do not add tools without host-owned authorization and auditing.
+ * empty 模式会关闭编码代理的环境工具。本阶段工作流仅用于
+ * 分析；未经宿主授权和审计，不得增加工具。
  */
 export class CopilotProvider implements AgentProvider {
   readonly id = "copilot" as const;
@@ -98,7 +98,7 @@ export class CopilotProvider implements AgentProvider {
       if (timeout) clearTimeout(timeout);
       request.signal?.removeEventListener("abort", onAbort);
 
-      // Drain a cancelled or failed startup/turn briefly before disconnecting the client.
+      // 取消或启动 / 请求失败后，先短暂等待底层操作结束，再断开客户端。
       if (abortRequested && operation) {
         await Promise.race([
           operation.then(() => undefined, () => undefined),
@@ -110,13 +110,13 @@ export class CopilotProvider implements AgentProvider {
         try {
           await session.disconnect();
         } catch {
-          // Preserve the primary task result/error; client.stop() still performs cleanup.
+          // 保留主要任务结果或错误；client.stop() 仍会执行清理。
         }
       }
       try {
         await client.stop();
       } catch {
-        // Cleanup failures must not mask the primary model or timeout error.
+        // 清理失败不得覆盖模型调用或超时的原始错误。
       }
     }
   }

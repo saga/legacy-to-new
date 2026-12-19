@@ -1,18 +1,18 @@
 ---
 name: modernization-baseline
-description: Capture a reproducible, revision-pinned baseline for the unmodified legacy system.
+description: 在隔离环境中为未修改的遗留系统采集可复现基线；当前禁用。
 metadata:
   kind: capability
 ---
 
-# Modernization Baseline
+# 遗留系统基线
 
-1. Confirm PREFLIGHT.md and the approved plan allow the proposed command. Never infer permission from an available shell or tool.
-2. Pin source commit, dirty-state status, runtime/toolchain versions, package manager, lockfiles, environment variables by name (not secret value), OS/container image, locale, time zone, and relevant feature flags.
-3. Before running any build, install, or test command, display the exact command, working directory, expected side effects, and required network/credential access for human approval.
-4. Execute only approved commands in an isolated working copy with redacted logs and bounded time/resource budgets. Never execute against production or use production credentials.
-5. Capture build and test outcomes separately. Record skipped, flaky, quarantined, and unavailable tests; do not convert skipped into passed.
-6. Preserve raw command logs, exit status, timestamps, and input/output fixtures. Hash evidence files and record the hashes.
-7. A baseline is valid only for its pinned source revision and environment. Any relevant change invalidates dependent baseline and verification artifacts.
+1. 检查预检与已批准计划是否允许准确命令。
+2. 固定源码 commit、dirty 状态、运行时 / 工具链、锁文件、操作系统、容器、区域设置、时区和功能开关。
+3. 运行构建、安装或测试前，向人工展示准确命令、工作目录、副作用、网络和凭据要求。
+4. 只在隔离副本中执行获批命令，限制资源并脱敏日志。
+5. 区分构建结果、测试结果、跳过项、flaky 项和不可用测试。
+6. 保存原始日志、退出码、时间戳、样例、输出和哈希。
+7. 源码版本或环境变化后，基线及依赖它的验证证据全部失效。
 
-Required output: BASELINE.md plus raw logs and evidence manifest. This capability is currently disabled in the workflow until command approval and isolation are implemented.
+输出 BASELINE.md 和原始证据。本阶段在执行器与审批门禁实现前保持禁用。

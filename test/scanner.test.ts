@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { collectContextFiles, scanRepository } from "../src/discovery/scanner.js";
+import { assertDiscoveryFresh, collectContextFiles, redactSensitiveValues, scanRepository } from "../src/discovery/scanner.js";
 
 test("scanner discovers project structure while excluding generated and secret files", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-to-new-"));
@@ -27,6 +27,10 @@ test("scanner discovers project structure while excluding generated and secret f
     assert.deepEqual(snapshot.manifests, ["package.json"]);
     assert.deepEqual(snapshot.entryPoints, ["src/main.ts"]);
     assert.equal(snapshot.languageCounts.TypeScript, 1);
+    assert.ok(snapshot.exclusions.excludedDirectories >= 3);
+    assert.ok(snapshot.exclusions.excludedFiles >= 2);
+    assert.equal(snapshot.exclusions.byReason["凭据配置文件"], 1);
+    assert.ok(snapshot.directories.some((directory) => directory.path === "."));
     assert.ok(!snapshot.files.some((file) => file.path.includes(".env")));
     assert.ok(!snapshot.files.some((file) => file.path.includes("private-key")));
 
@@ -52,4 +56,36 @@ test("scanner respects its file limit and reports truncation", async () => {
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+
+test("扫描快照记录排除项、大文件并检测仓库变化", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-to-new-coverage-"));
+  try {
+    await writeFile(join(root, "app.ts"), "export const app = 1;\\n");
+    await writeFile(join(root, "large.ts"), Buffer.alloc(5 * 1024 * 1024 + 1));
+    await writeFile(join(root, "image.png"), Buffer.from([1, 2, 3]));
+    const snapshot = await scanRepository(root);
+    assert.equal(snapshot.truncated, false);
+    assert.equal(snapshot.exclusions.oversizedFiles, 1);
+    assert.ok(snapshot.exclusions.byReason["非文本或不在清单内的文件类型"] >= 1);
+    await assertDiscoveryFresh(root, snapshot);
+
+    await writeFile(join(root, "app.ts"), "export const app = 'changed';\\n");
+    await assert.rejects(assertDiscoveryFresh(root, snapshot), /旧分析和审批不能继续使用/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("敏感字段遮蔽支持 camelCase、snake_case 和连接字符串", () => {
+  const source = [
+    '{"accessToken":"token-a"}',
+    '{"refresh_token":"token-b"}',
+    '{"clientSecret":"secret-c"}',
+    '{"ConnectionString":"server=db;password=pwd"}',
+  ].join(" ");
+  const redacted = redactSensitiveValues(source);
+  assert.doesNotMatch(redacted, /token-a|token-b|secret-c|password=pwd/);
+  assert.ok((redacted.match(/已遮蔽/g) ?? []).length >= 4);
 });

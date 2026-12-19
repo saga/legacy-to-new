@@ -399,7 +399,7 @@ function parseFile(filePath: string, grammar: string, source: string, bundle: Pa
   }
 }
 
-/** Parse supported source files locally using prebuilt Tree-sitter WASM grammars. */
+/** 使用预编译 Tree-sitter WASM 语法包在本地解析受支持的源码文件。 */
 export async function analyzeRepositoryAst(rootPath: string, snapshot: DiscoverySnapshot): Promise<AstSnapshot> {
   const root = resolve(rootPath);
   const sourceFiles = snapshot.files.filter((file) => SOURCE_EXTENSIONS.has(file.extension));

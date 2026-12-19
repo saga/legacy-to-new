@@ -1,32 +1,26 @@
 ---
 name: human-review
-description: Record explicit human approval for preflight boundaries, assessments, business-rule decisions, and modernization plans.
+description: 对预检边界、评估、业务规则和迁移计划记录明确人工决定。
 metadata:
   kind: capability
 ---
 
-# Human Review
+# 人工审阅
 
-The reviewer, not the model, owns the decision. Read the complete artifact and supporting evidence before approving.
+决策权属于审阅人，不属于模型。审批前必须阅读完整产物及其支持证据。
 
-## Preflight review
+## 预检审阅
 
-For PREFLIGHT.md, confirm that the human has answered the repository boundary (whole system or slice), included/excluded paths, build/test environment, custom tooling, prior attempts, source revision, named owner, and off-limits data/actions. Unanswered fields must remain a blocker. Confirm discovery was read-only and no build, install, test, or legacy command was executed without explicit authorization.
+确认 PREFLIGHT.md 中的系统边界、纳入 / 排除路径、构建测试环境、自定义工具、历史尝试、源码版本、负责人和禁止操作均已回答。仍含 UNANSWERED 时必须阻止审批。确认发现阶段只读，没有未授权执行旧系统命令。
 
-## Assessment and plan review
+## 评估与计划审阅
 
-Verify:
-- source facts have resolvable path/line evidence;
-- assumptions, unknowns, conflicts, and owner questions are explicit;
-- stack fingerprint, dependency graph, scope, risks, and readiness claims match evidence;
-- the selected track (uplift, transform, reimagine, rehost/replace, or investigate) is justified and alternatives are compared;
-- pilot boundaries, prerequisites, acceptance criteria, rollback, owners, and reviewer are specific;
-- no task claims a build, test, migration, or deployment occurred without raw evidence.
+检查来源行号、事实 / 假设 / 未知、依赖图、范围、风险、准备度、迁移路径、试点、验收、回滚和负责人。不得把模型声称的构建、测试或迁移当成真实结果。
 
-## Business rule review
+## 业务规则审阅
 
-For each rule, record confirmed, rejected, duplicate, or unresolved. Check Given/When/Then cases, source citations, edge conditions, affected data objects, priority, and test coverage. A rule is not accepted merely because an agent extracted it.
+逐条确认、拒绝、合并或标为未决。检查 Given / When / Then、源码引用、边界条件、数据对象和测试覆盖。
 
-## Approval contract
+## 审批契约
 
-Approval is recorded only by the matching CLI command. A generated document, model response, or edited tasks.json does not constitute human approval. Keep a short decision note and reviewer identity/role without storing personal secrets.
+只有匹配的 CLI 命令可以写入审批状态。审批必须绑定被审阅文件的 SHA-256。文件内容变化时必须重新审批。记录审阅角色和决策说明，不记录个人秘密。

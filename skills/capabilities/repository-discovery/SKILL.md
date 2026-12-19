@@ -1,21 +1,24 @@
 ---
 name: repository-discovery
-description: Perform a bounded deterministic inventory of a legacy repository without executing project code.
+description: 以只读方式清点遗留仓库、技术栈、目录边界和排除项。
 metadata:
   kind: capability
 ---
 
-# Repository Discovery
+# 仓库清点
 
-Use local code only.
+使用本地确定性逻辑，不执行项目代码。
 
-1. Pin the target root and capture a stable inventory of source/configuration files and build manifests.
-2. Exclude generated trees, dependency trees, VCS internals, credentials, secret files, and oversized inputs.
-3. Identify languages, manifests, build systems, and likely entry points from deterministic filename rules.
-4. Do not run package scripts, compilers, build tools, install hooks, deployment commands, or unknown binaries.
-5. Preserve relative paths and record truncation. This phase does not claim AST, call graph, business rule, or data-flow analysis.
-6. For large estates, record a scale profile: repository/submodule count, approximate LOC and counting method when available, source-file counts, language composition, top-level modules, build units, owners, criticality, and first-party/generated/vendor/test/config/schema classifications.
-7. Define and review a coverage ledger. Every excluded/generated/vendor/oversized/unsupported area must have a path pattern and reason; do not silently drop a source tree because it is noisy.
-8. Identify natural shard boundaries from packages, deployable units, CODEOWNERS, business capabilities, data ownership, transaction/job families, and integration seams. Do not split by equal line count alone.
-9. Record repositories or external artefacts not scanned (database schemas, jobs, queues, file layouts, runtime traces) as explicit evidence gaps.
-10. Persist the bounded result as discovery.json. Inventory completion means only that the configured scan completed; it does not mean the whole system was covered if limits or exclusions apply.
+1. 固定目标目录，记录源码文件、配置文件和构建清单。
+2. 排除生成目录、依赖目录、版本控制目录、凭据文件和超大文件；记录每项排除原因。
+3. 从文件名和清单识别语言、框架、构建系统和可能入口点。
+4. 不执行包脚本、编译器、构建工具、安装钩子、部署命令或未知二进制。
+5. 保留相对路径和截断信息。清点完成不代表已经完成 AST、调用图、业务规则或数据流分析。
+6. 记录仓库 / 子模块数量、代码规模估计方法、语言组成、模块边界、负责人及生成 / 第三方代码分类。
+7. 识别自然分片边界；不要只按代码行数均分。
+8. 将未扫描的数据库、作业、队列、文件布局和运行轨迹登记为证据缺口。
+9. 生成 discovery.json。达到配置上限或排除范围存在缺口时，必须明确声明覆盖不完整。
+
+## 输出
+
+discovery.json，包含目录指纹、纳入文件、排除统计、样本、技术栈、清单、入口点和截断原因。

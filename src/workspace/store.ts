@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { resolve, basename } from "node:path";
-import { initializeArtifactLayout, readArtifact, writeArtifact } from "../storage/artifacts.js";
+import { initializeArtifactLayout, readArtifact, writeArtifact, removeArtifact } from "../storage/artifacts.js";
 import type { AgentSkill } from "../skills/loader.js";
 import type { TaskCheck, TasksDocument, WorkspaceContext, WorkspaceTask, WorkflowStepDefinition } from "./types.js";
 
@@ -38,75 +38,75 @@ interface InitialEntityGraph {
   stats: { entities: number; relations: number; files: number; symbols: number; unresolvedImports: number };
 }
 
-const INTENT_TEMPLATE = `# Engagement intent
+const INTENT_TEMPLATE = `# 项目意图
 
-**System:** UNANSWERED
-**Business problem:** UNANSWERED
-**Desired outcomes:** UNANSWERED
-**Preferred modernization track:** undecided (uplift / transform / reimagine / rehost / replace / investigate)
-**Target stack or platform:** UNANSWERED
-**Constraints:** UNANSWERED
-**Non-goals:** UNANSWERED
-**Business / technical owner:** UNANSWERED
+**系统名称：** UNANSWERED
+**业务问题：** UNANSWERED
+**期望结果：** UNANSWERED
+**首选现代化路径：** 尚未决定（同栈升级 / 模块改造 / 重新设计 / 迁移部署 / 替换 / 进一步调查）
+**目标技术栈或平台：** UNANSWERED
+**约束：** UNANSWERED
+**明确不做的事项：** UNANSWERED
+**业务负责人 / 技术负责人：** UNANSWERED
 
-This file captures human intent. It is not inferred from repository contents. Update it before approving preflight.
+本文件只记录人工确认的目标，不从仓库内容推断。请在批准预检前填写。
 `;
 
-const PREFLIGHT_TEMPLATE = `# Modernization preflight
+const PREFLIGHT_TEMPLATE = `# 现代化预检
 
-Complete every field with the system owner. Replace each UNANSWERED with an answer or an explicit NOT APPLICABLE — reason. The CLI blocks approval while unanswered markers remain.
+请与系统负责人共同填写全部字段。将每个 UNANSWERED 替换为明确答案，或填写“不适用 — 原因”。命令行会阻止仍含 UNANSWERED 的预检表通过审批。
 
-## Source and scope
+## 源码与范围
 
-- **Source repository / path:** UNANSWERED
-- **Pinned source revision (commit/tag):** UNANSWERED
-- **Is this the whole system or a slice? (whole / slice):** UNANSWERED
-- **Included paths / modules:** UNANSWERED
-- **Excluded paths / modules:** UNANSWERED
-- **Approximate physical/logical LOC, source-file count, and measurement method:** UNANSWERED
-- **Number of repositories/submodules and top-level module/package boundaries:** UNANSWERED
-- **Generated/vendor/third-party code classification and exclusion policy:** UNANSWERED
-- **Database schemas, stored procedures, copybooks/record layouts, files, queues, jobs, and other non-code assets in scope:** UNANSWERED
-- **Available architecture maps, CODEOWNERS, module owners, and business capability owners:** UNANSWERED
-- **Source may be modified during discovery? (must be no):** NO — read-only
-- **Protected / off-limits paths, data, and actions:** UNANSWERED
+- **源仓库 / 路径：** UNANSWERED
+- **固定源码版本（commit / tag）：** UNANSWERED
+- **分析整个系统还是局部切片（whole / slice）：** UNANSWERED
+- **纳入的路径 / 模块：** UNANSWERED
+- **排除的路径 / 模块：** UNANSWERED
+- **代码行数、源码文件数及统计方法：** UNANSWERED
+- **仓库 / 子模块数量及顶层模块边界：** UNANSWERED
+- **生成代码、供应商代码和第三方代码的分类与排除策略：** UNANSWERED
+- **数据库结构、存储过程、Copybook / 记录布局、文件、队列和批处理作业：** UNANSWERED
+- **现有架构图、模块负责人和业务负责人：** UNANSWERED
+- **分析期间是否允许修改源码（必须为否）：** 否 — 只读
+- **受保护路径、敏感数据和禁止操作：** UNANSWERED
 
-## Environment and toolchain
+## 环境与工具链
 
-- **Can this environment build the exact source revision? (yes / no / unknown):** UNANSWERED
-- **Can this environment run the relevant tests? (yes / no / unknown):** UNANSWERED
-- **Required runtimes, compilers, package managers, and versions:** UNANSWERED
-- **Custom build/test scripts or infrastructure:** UNANSWERED
-- **Network, credentials, services, or hardware dependencies:** UNANSWERED
-- **Availability of compiler/LSP indexes, static-analysis tools, sanitized runtime traces, job histories, and data-lineage evidence:** UNANSWERED
-- **Have any build/install/test commands been run? If yes, list exact commands and evidence:** UNANSWERED
+- **当前环境能否构建这一固定版本（是 / 否 / 未知）：** UNANSWERED
+- **当前环境能否运行相关测试（是 / 否 / 未知）：** UNANSWERED
+- **所需运行时、编译器、包管理器及版本：** UNANSWERED
+- **自定义构建 / 测试脚本或基础设施：** UNANSWERED
+- **网络、凭据、外部服务或硬件依赖：** UNANSWERED
+- **是否有编译器 / LSP 索引、静态分析、脱敏运行轨迹、作业历史和数据血缘证据：** UNANSWERED
+- **是否已经运行过构建 / 安装 / 测试命令；如有，列出命令和证据：** UNANSWERED
 
-## History and ownership
+## 历史与负责人
 
-- **Previous modernization / migration attempts and outcomes:** UNANSWERED
-- **Known incidents, critical edge cases, or behaviour traps:** UNANSWERED
-- **Business-critical journeys, transaction/job families, service levels, and peak/blackout windows:** UNANSWERED
-- **Business owner and technical contact (role/team is sufficient):** UNANSWERED
-- **Approval constraints and decision makers:** UNANSWERED
+- **以前的现代化 / 迁移尝试及结果：** UNANSWERED
+- **已知事故、关键边界条件和行为陷阱：** UNANSWERED
+- **关键业务旅程、交易 / 作业族、服务等级和维护窗口：** UNANSWERED
+- **业务负责人和技术联系人（填写角色 / 团队即可）：** UNANSWERED
+- **审批限制和决策人：** UNANSWERED
 
-## Human decision
+## 人工决策
 
-- **Approved analysis boundary:** UNANSWERED
-- **Permitted analysis actions:** read-only inventory, static parsing, and evidence extraction unless explicitly expanded here.
-- **Prohibited actions:** source edits, dependency installation, build/test execution, deployment, and production access unless separately approved.
-- **Reviewer decision / notes:** UNANSWERED
-- **Reviewer role and approval date:** UNANSWERED
+- **批准的分析边界：** UNANSWERED
+- **允许的分析行为：** 只读清点、静态解析和证据提取；除非此处明确扩大范围。
+- **禁止的行为：** 修改源码、安装依赖、运行构建 / 测试、部署和访问生产环境；除非另有审批。
+- **审阅结论 / 备注：** UNANSWERED
+- **审阅人角色和批准日期：** UNANSWERED
 
-No build, install, test, migration, or deployment command is implied to be authorized by completing this form. Each such operation requires a separately approved plan and isolated execution design.
+填写本表不代表授权执行构建、安装、测试、迁移或部署。每项操作都必须另行批准具体命令、工作副本、环境和副作用。
 `;
 
-const BASELINE_TEMPLATE = `# Legacy baseline
+const BASELINE_TEMPLATE = `# 遗留系统基线
 
-**Status:** NOT CAPTURED
-**Source revision:** UNANSWERED
-**Environment / toolchain fingerprint:** UNANSWERED
+**状态：** 尚未采集
+**源码版本：** UNANSWERED
+**环境 / 工具链指纹：** UNANSWERED
 
-No build or test has been run by workspace initialization. Capture a reproducible baseline only after the plan explicitly authorizes the exact commands, working copy, environment, and side effects. Preserve raw logs and hashes under baseline/ and evidence/build/ / evidence/tests/.
+初始化工作区不会执行构建或测试。只有在计划明确批准具体命令、工作副本、环境及副作用后，才能采集可复现基线。原始日志和哈希应保存在 baseline/、evidence/build/ 和 evidence/tests/。
 `;
 
 const AGENT_ROUTING_TEMPLATE = `{
@@ -153,7 +153,7 @@ function createTask(step: WorkflowStepDefinition, at: string): WorkspaceTask {
       status: "pending", evidence: [],
     })),
     updatedAt: at,
-    notes: enabled ? [] : ["Disabled by workflow Skill; its runner and safety/evidence prerequisites are not implemented."],
+    notes: enabled ? [] : ["该阶段尚未启用：执行器及安全、证据前置条件尚未实现。"],
   };
 }
 
@@ -172,7 +172,7 @@ function initialContext(rootPath: string, workflow: AgentSkill, at: string): Wor
       scope: { kind: "unknown", include: [], exclude: [] },
     },
     intent: {
-      goal: "Understand and modernize the legacy system safely",
+      goal: "在证据可追溯和人工审批的前提下安全理解并现代化遗留系统",
       track: "undecided",
       targetStack: null,
       constraints: [],
@@ -212,7 +212,7 @@ export async function initializeWorkspace(rootPath: string, workflow: AgentSkill
   const contextRaw = await readArtifact(root, ARTIFACTS.context);
   const tasksRaw = await readArtifact(root, ARTIFACTS.tasks);
   if ((contextRaw && !tasksRaw) || (!contextRaw && tasksRaw)) {
-    throw new Error("Working folder is incomplete (context.json/tasks.json mismatch); back it up and repair it before continuing.");
+    throw new Error("工作区不完整：context.json 与 tasks.json 不匹配。请先备份并修复。");
   }
   if (contextRaw && tasksRaw) {
     const context = JSON.parse(contextRaw) as WorkspaceContext;
@@ -221,7 +221,7 @@ export async function initializeWorkspace(rootPath: string, workflow: AgentSkill
     if (context.schemaVersion !== 2 || tasks.schemaVersion !== 2 ||
         context.workflow.skill !== workflow.name || context.workflow.version !== workflow.version ||
         context.target.root !== root || !entityGraph) {
-      throw new Error("Existing working folder is incompatible with schema/workflow v2; back it up and migrate it explicitly before continuing.");
+      throw new Error("现有工作区与当前结构或工作流版本不兼容。请先备份，再执行明确迁移。");
     }
     return { context, tasks };
   }
@@ -262,27 +262,27 @@ export async function loadWorkspace(rootPath: string): Promise<WorkspaceState> {
   const root = resolve(rootPath);
   const contextRaw = await readArtifact(root, ARTIFACTS.context);
   const tasksRaw = await readArtifact(root, ARTIFACTS.tasks);
-  if (!contextRaw || !tasksRaw) throw new Error("Working folder is missing. Run 'legacy-to-new init " + root + "' first.");
+  if (!contextRaw || !tasksRaw) throw new Error("工作区不存在。请先执行 npm run dev -- shard " + root + "。");
   const context = JSON.parse(contextRaw) as WorkspaceContext;
   const tasks = JSON.parse(tasksRaw) as TasksDocument;
   if (context.schemaVersion !== 2 || tasks.schemaVersion !== 2) {
-    throw new Error("Unsupported working-folder schema version; schema v2 is required. Back up and explicitly migrate older workspaces.");
+    throw new Error("工作区结构版本不受支持。请先备份旧工作区并完成显式迁移。");
   }
-  if (context.target.root !== root) throw new Error("Working folder target root does not match the requested repository");
+  if (context.target.root !== root) throw new Error("工作区记录的仓库路径与本次指定路径不一致");
   return { context, tasks };
 }
 
 function findTask(state: WorkspaceState, taskId: string): WorkspaceTask {
   const task = state.tasks.tasks.find((item) => item.id === taskId);
-  if (!task) throw new Error("Workflow does not define task: " + taskId);
+  if (!task) throw new Error("工作流未定义任务：" + taskId);
   return task;
 }
 
 function assertDependenciesDone(state: WorkspaceState, task: WorkspaceTask): void {
-  if (!task.enabled || task.status === "blocked") throw new Error("Task is disabled by the workflow skill: " + task.id);
+  if (!task.enabled || task.status === "blocked") throw new Error("该任务尚未启用：" + task.id);
   const incomplete = task.dependsOn.filter((dependency) =>
     state.tasks.tasks.find((item) => item.id === dependency)?.status !== "done");
-  if (incomplete.length) throw new Error("Task " + task.id + " is blocked by: " + incomplete.join(", "));
+  if (incomplete.length) throw new Error("Task " + task.id + " 尚未满足依赖：" + incomplete.join(", "));
 }
 
 export async function startTask(state: WorkspaceState, taskId: string): Promise<void> {
@@ -303,9 +303,9 @@ export async function markCheckDone(
   const task = findTask(state, taskId);
   assertDependenciesDone(state, task);
   const check = task.checks.find((item) => item.id === checkId);
-  if (!check) throw new Error("Task " + taskId + " has no check: " + checkId);
+  if (!check) throw new Error("Task " + taskId + " 不包含检查项：" + checkId);
   if (!evidence.length || evidence.some((item) => !item.trim())) {
-    throw new Error("Completed checks must have non-empty evidence: " + taskId + "/" + checkId);
+    throw new Error("已完成的检查必须附带证据：" + taskId + "/" + checkId);
   }
   check.status = "done";
   check.evidence = [...new Set(evidence)];
@@ -327,7 +327,7 @@ export async function completeTask(state: WorkspaceState, taskId: string): Promi
   assertDependenciesDone(state, task);
   const missing = task.checks.filter((check) => check.required && check.status !== "done");
   if (missing.length) {
-    throw new Error("Cannot complete " + taskId + "; required checks remain: " + missing.map((check) => check.id).join(", "));
+    throw new Error("无法完成任务 " + taskId + "；以下必需检查尚未完成：" + missing.map((check) => check.id).join(", "));
   }
   task.status = "done";
   task.completedAt = now();
@@ -338,11 +338,11 @@ export async function completeTask(state: WorkspaceState, taskId: string): Promi
 
 export async function approveTask(state: WorkspaceState, taskId: string, evidence: string): Promise<void> {
   const task = findTask(state, taskId);
-  if (task.mode !== "human") throw new Error("Only a human-review task can be approved: " + taskId);
+  if (task.mode !== "human") throw new Error("只有人工审阅任务才能由人工批准：" + taskId);
   assertDependenciesDone(state, task);
-  if (!evidence.trim()) throw new Error("Human approval requires a non-empty decision record: " + taskId);
+  if (!evidence.trim()) throw new Error("人工审批必须填写非空决策记录：" + taskId);
   const requiredChecks = task.checks.filter((check) => check.required);
-  if (!requiredChecks.length) throw new Error("Human-review task has no required approval checks: " + taskId);
+  if (!requiredChecks.length) throw new Error("人工审阅任务没有必需的审批检查项：" + taskId);
   for (const check of requiredChecks) {
     check.status = "done";
     check.evidence = [evidence];
@@ -367,4 +367,66 @@ export function taskIsDone(state: WorkspaceState, taskId: string): boolean {
 
 export async function writeWorkspaceArtifact(state: WorkspaceState, name: string, content: string): Promise<string> {
   return writeArtifact(state.context.target.root, name, content);
+}
+
+function resetTask(task: WorkspaceTask, reason: string): void {
+  task.status = task.enabled ? "pending" : "blocked";
+  for (const check of task.checks) {
+    check.status = "pending";
+    check.evidence = [];
+    delete check.completedAt;
+  }
+  delete task.startedAt;
+  delete task.completedAt;
+  task.updatedAt = now();
+  if (reason && !task.notes.includes(reason)) task.notes.push(reason);
+}
+
+/** 使目标任务及其所有下游任务失效，防止旧审批被新证据沿用。 */
+export async function invalidateTasksFrom(
+  state: WorkspaceState, taskId: string, reason: string, artifactsToRemove: string[] = [],
+): Promise<void> {
+  const target = findTask(state, taskId);
+  const invalidated = new Set<string>([target.id]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const task of state.tasks.tasks) {
+      if (invalidated.has(task.id)) continue;
+      if (task.dependsOn.some((dependency) => invalidated.has(dependency))) {
+        invalidated.add(task.id);
+        changed = true;
+      }
+    }
+  }
+  for (const task of state.tasks.tasks) {
+    if (invalidated.has(task.id)) resetTask(task, reason);
+  }
+  if (invalidated.has("preflight-review")) {
+    state.context.preflight.status = "pending";
+    delete state.context.preflight.approvedAt;
+  }
+  for (const name of artifactsToRemove) await removeArtifact(state.context.target.root, name);
+  state.context.currentStage = target.dependsOn.at(-1) ?? "workspace-init";
+  state.context.status = "active";
+  await persist(state);
+}
+
+/** 任务异常中断时撤销 in_progress 状态，确保下次执行可以重试。 */
+export async function resetInProgressTasks(state: WorkspaceState, reason: string): Promise<void> {
+  let changed = false;
+  for (const task of state.tasks.tasks) {
+    if (task.status !== "in_progress") continue;
+    resetTask(task, reason);
+    changed = true;
+  }
+  if (changed) {
+    state.context.status = "active";
+    await persist(state);
+  }
+}
+
+/** 删除工作区根目录下的一个产物。 */
+export async function removeWorkspaceArtifact(state: WorkspaceState, name: string): Promise<void> {
+  await removeArtifact(state.context.target.root, name);
 }

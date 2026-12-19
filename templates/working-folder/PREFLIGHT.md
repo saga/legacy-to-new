@@ -1,46 +1,46 @@
-# Modernization preflight
+# 现代化预检
 
-Complete every field with the system owner. Replace each `UNANSWERED` with an answer or an explicit `NOT APPLICABLE — reason`. The CLI blocks approval while unanswered markers remain.
+请与系统负责人共同填写全部字段。将每个 UNANSWERED 替换为明确答案，或填写“不适用 — 原因”。命令行会阻止仍含 UNANSWERED 的预检表通过审批。
 
-## Source and scope
+## 源码与范围
 
-- **Source repository / path:** UNANSWERED
-- **Pinned source revision (commit/tag):** UNANSWERED
-- **Is this the whole system or a slice? (whole / slice):** UNANSWERED
-- **Included paths / modules:** UNANSWERED
-- **Excluded paths / modules:** UNANSWERED
-- **Approximate physical/logical LOC, source-file count, and measurement method:** UNANSWERED
-- **Number of repositories/submodules and top-level module/package boundaries:** UNANSWERED
-- **Generated/vendor/third-party code classification and exclusion policy:** UNANSWERED
-- **Database schemas, stored procedures, copybooks/record layouts, files, queues, jobs, and other non-code assets in scope:** UNANSWERED
-- **Available architecture maps, CODEOWNERS, module owners, and business capability owners:** UNANSWERED
-- **Source may be modified during discovery? (must be no):** NO — read-only
-- **Protected / off-limits paths, data, and actions:** UNANSWERED
+- **源仓库 / 路径：** UNANSWERED
+- **固定源码版本（commit / tag）：** UNANSWERED
+- **分析整个系统还是局部切片（whole / slice）：** UNANSWERED
+- **纳入的路径 / 模块：** UNANSWERED
+- **排除的路径 / 模块：** UNANSWERED
+- **代码行数、源码文件数及统计方法：** UNANSWERED
+- **仓库 / 子模块数量及顶层模块边界：** UNANSWERED
+- **生成代码、供应商代码和第三方代码的分类与排除策略：** UNANSWERED
+- **数据库结构、存储过程、Copybook / 记录布局、文件、队列和批处理作业：** UNANSWERED
+- **现有架构图、模块负责人和业务负责人：** UNANSWERED
+- **分析期间是否允许修改源码（必须为否）：** 否 — 只读
+- **受保护路径、敏感数据和禁止操作：** UNANSWERED
 
-## Environment and toolchain
+## 环境与工具链
 
-- **Can this environment build the exact source revision? (yes / no / unknown):** UNANSWERED
-- **Can this environment run the relevant tests? (yes / no / unknown):** UNANSWERED
-- **Required runtimes, compilers, package managers, and versions:** UNANSWERED
-- **Custom build/test scripts or infrastructure:** UNANSWERED
-- **Network, credentials, services, or hardware dependencies:** UNANSWERED
-- **Availability of compiler/LSP indexes, static-analysis tools, sanitized runtime traces, job histories, and data-lineage evidence:** UNANSWERED
-- **Have any build/install/test commands been run? If yes, list exact commands and evidence:** UNANSWERED
+- **当前环境能否构建这一固定版本（是 / 否 / 未知）：** UNANSWERED
+- **当前环境能否运行相关测试（是 / 否 / 未知）：** UNANSWERED
+- **所需运行时、编译器、包管理器及版本：** UNANSWERED
+- **自定义构建 / 测试脚本或基础设施：** UNANSWERED
+- **网络、凭据、外部服务或硬件依赖：** UNANSWERED
+- **是否有编译器 / LSP 索引、静态分析、脱敏运行轨迹、作业历史和数据血缘证据：** UNANSWERED
+- **是否已经运行过构建 / 安装 / 测试命令；如有，列出命令和证据：** UNANSWERED
 
-## History and ownership
+## 历史与负责人
 
-- **Previous modernization / migration attempts and outcomes:** UNANSWERED
-- **Known incidents, critical edge cases, or behaviour traps:** UNANSWERED
-- **Business-critical journeys, transaction/job families, service levels, and peak/blackout windows:** UNANSWERED
-- **Business owner and technical contact (role/team is sufficient):** UNANSWERED
-- **Approval constraints and decision makers:** UNANSWERED
+- **以前的现代化 / 迁移尝试及结果：** UNANSWERED
+- **已知事故、关键边界条件和行为陷阱：** UNANSWERED
+- **关键业务旅程、交易 / 作业族、服务等级和维护窗口：** UNANSWERED
+- **业务负责人和技术联系人（填写角色 / 团队即可）：** UNANSWERED
+- **审批限制和决策人：** UNANSWERED
 
-## Human decision
+## 人工决策
 
-- **Approved analysis boundary:** UNANSWERED
-- **Permitted analysis actions:** read-only inventory, static parsing, and evidence extraction unless explicitly expanded here.
-- **Prohibited actions:** source edits, dependency installation, build/test execution, deployment, and production access unless separately approved.
-- **Reviewer decision / notes:** UNANSWERED
-- **Reviewer role and approval date:** UNANSWERED
+- **批准的分析边界：** UNANSWERED
+- **允许的分析行为：** 只读清点、静态解析和证据提取；除非此处明确扩大范围。
+- **禁止的行为：** 修改源码、安装依赖、运行构建 / 测试、部署和访问生产环境；除非另有审批。
+- **审阅结论 / 备注：** UNANSWERED
+- **审阅人角色和批准日期：** UNANSWERED
 
-No build, install, test, migration, or deployment command is implied to be authorized by completing this form. Each such operation requires a separately approved plan and isolated execution design.
+填写本表不代表授权执行构建、安装、测试、迁移或部署。每项操作都必须另行批准具体命令、工作副本、环境和副作用。

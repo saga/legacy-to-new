@@ -12,6 +12,8 @@ test("run logger writes correlated JSONL events without storing prompts or secre
     const logger = new RunLogger(root, { command: "assess", workflowVersion: 2 });
     await logger.emit("agent.request.started", {
       prompt: "this raw prompt must not be persisted",
+      accessToken: "token-must-not-be-logged",
+      refresh_token: "refresh-token-must-not-be-logged",
       inputRefs: [".legacy-modernization/ast.json"],
       provider: "copilot", model: "opus",
     });
@@ -28,7 +30,7 @@ test("run logger writes correlated JSONL events without storing prompts or secre
     assert.equal(records[0]!.command, "assess");
     assert.equal(records[0]!.workflowVersion, 2);
     assert.equal((records[0]!.prompt as string), "[OMITTED]");
-    assert.doesNotMatch(text!, /this raw prompt must not be persisted|super-secret-value/);
-    assert.match(text!, /REDACTED/);
+    assert.doesNotMatch(text!, /this raw prompt must not be persisted|super-secret-value|token-must-not-be-logged|refresh-token-must-not-be-logged/);
+    assert.match(text!, /已遮蔽/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

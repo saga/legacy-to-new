@@ -1,25 +1,25 @@
-# Working-folder template (schema v2)
+# 工作区模板（结构版本 2）
 
-The CLI creates this private control plane at `.legacy-modernization/` in the target repository. Runtime values such as UUIDs, absolute paths, timestamps, and task state are generated from the authoritative workflow Skill.
+CLI 会在目标仓库下创建私有目录 .legacy-modernization/。UUID、绝对路径、时间戳和任务状态由工作流自动生成。
 
-## Control and decision files
+## 控制与决策文件
 
-- `context.json`: single engagement manifest — source path/revision, read-only boundary, whole-system/slice scope, desired outcomes, selected modernization track, preflight/baseline status, current stage, and artifact registry.
-- `tasks.json`: sole task-state authority — workflow Skill task graph, dependencies, execution mode, enabled/blocked state, required checks, timestamps, and evidence.
-- `INTENT.md`: human-stated business problem, outcomes, track preference, constraints, non-goals, and owner.
-- `PREFLIGHT.md`: human-completed scope, environment/toolchain, previous attempts, source revision, prohibited paths/actions, and approval record. LLM assessment is blocked until this is approved.
-- `BASELINE.md`: baseline status and source/environment pin. Workspace initialization does not run a build or test.
-- `agent-routing.json`: per-Skill and per-specialist model profiles, concurrency cap, and summary budget. Profile names are logical routing tiers; model IDs are provider-specific.
-- `entities.json`: deterministic, provenance-preserving graph; initially empty.
-- `discovery.json` / `ast.json`: local inventory and parser evidence, generated before any LLM call.
-- `ASSESSMENT.md`: evidence-based assessment; generated after preflight approval.
-- `MODERNIZATION_BRIEF.md`: track-specific plan; generated after assessment approval.
+- context.json：目标仓库、源码路径 / 版本、只读边界、意图、路径选择、预检和基线状态。
+- tasks.json：唯一任务状态来源，包含依赖、执行模式、启用状态、必需检查、证据和时间戳。
+- INTENT.md：人工填写业务问题、期望结果、首选路径、约束、非目标和负责人。
+- PREFLIGHT.md：人工确认范围、环境、工具链、历史尝试、源码版本、负责人和禁止操作。
+- BASELINE.md：基线状态和源码 / 环境版本；初始化不会运行构建或测试。
+- agent-routing.json：模型档位、角色路由、并发上限和摘要长度。
+- entities.json：确定性实体关系图，初始化时为空。
+- discovery.json / ast.json：模型调用前生成的本地清点和解析证据。
+- ASSESSMENT.md：预检批准后生成的评估。
+- MODERNIZATION_BRIEF.md：评估批准后生成的迁移计划。
 
-## Evidence/artifact files produced by later stages
+## 后续阶段产物
 
-`TOPOLOGY.json`, `TOPOLOGY.html`, `DATA_OBJECTS.md`, `BUSINESS_RULES.md`, `RULE_REVIEWS.json`, `DELTA_CATALOG.md`, `PLAYBOOK.md`, `VERIFICATION.md`, `VERIFICATION.json`, `SECURITY_FINDINGS.md`, `REPORT.html`, and `EVIDENCE_MANIFEST.json`. These are registered up front but are not fabricated at initialization. Optional/advanced steps remain blocked until their runners and safety gates are implemented.
+TOPOLOGY.json、TOPOLOGY.html、DATA_OBJECTS.md、BUSINESS_RULES.md、RULE_REVIEWS.json、DELTA_CATALOG.md、PLAYBOOK.md、VERIFICATION.md、VERIFICATION.json、SECURITY_FINDINGS.md、REPORT.html 和 EVIDENCE_MANIFEST.json 预留为后续产物。对应执行阶段尚未启用，不会在初始化时伪造这些文件。
 
-## Directory layout
+## 目录
 
 ```text
 .legacy-modernization/
@@ -34,11 +34,12 @@ The CLI creates this private control plane at `.legacy-modernization/` in the ta
 ├── ASSESSMENT.md
 ├── MODERNIZATION_BRIEF.md
 ├── agent-routing.json
+├── semantic-evidence/
 ├── shards/
 │   ├── manifest.json
 │   ├── portfolio.json
-│   └── <shard-id>/checkpoint.json + ast.json + entities.json
-├── baseline/                 # pinned baseline inputs, outputs, and manifests
+│   └── <shard-id>/
+├── baseline/
 ├── evidence/
 │   ├── inventory/
 │   ├── ast/
@@ -48,36 +49,19 @@ The CLI creates this private control plane at `.legacy-modernization/` in the ta
 │   ├── tests/
 │   ├── verification/
 │   └── security/
-├── shards/business-rules/    # bounded extraction shards and merge records
+├── shards/business-rules/
 ├── equivalence/
-│   ├── canary/               # isolated mutation-sensitivity checks
-│   └── fresh/                # previously unused verification cases
-├── logs/                      # correlated JSONL traces; prompt/source payloads are omitted
+│   ├── canary/
+│   └── fresh/
+├── logs/
 ├── cache/
 └── scratch/
 ```
 
-## State and provenance contract
+## 状态与来源契约
 
-A task is `done` only when every required check is done, each completed check has non-empty evidence, and dependencies are done. A human decision is a distinct task; writing a document or completing an LLM call is not approval. Every generated artifact should record source revision, tool/version, generation time, and evidence references. Mark dependent artifacts stale whenever their source revision or relevant inputs change.
+任务只有在必需检查全部完成、每项检查都有证据、依赖任务均完成后才可标记 done。人工审批是独立任务，不得由模型输出或直接编辑 tasks.json 代替。
 
-Keep the working folder local, owner-only, and ignored by Git. Do not store credentials, raw secrets, production data, or source snapshots here. Original source remains read-only unless a separately approved isolated execution design explicitly authorizes a bounded copy.
+扫描记录目录和文件指纹。源码发生变化时，必须重新扫描；相关下游产物和审批会自动失效。审批记录绑定被审阅文件的 SHA-256，文件修改后不可沿用。
 
-
-## Model routing and context isolation
-
-The generated config contains logical `strong`, `balanced`, and `economy` profiles. Configure each with an exact provider model ID:
-
-```json
-{
-  "profiles": {
-    "strong": { "provider": "copilot", "model": "<exact Opus / Astra / Neon ID>" },
-    "balanced": { "provider": "copilot", "model": "<exact Sonnet / Sol ID>" },
-    "economy": { "provider": "tencent", "model": "<exact Haiku / Luna ID>" }
-  }
-}
-```
-
-These are illustrative model families, not portable aliases. The selected adapter must support the exact ID. Agent-role routing wins over Skill routing; Skill routing wins over the default profile; CLI `--model` overrides all roles. Assessment runs four isolated specialists plus synthesis; planning runs three specialists plus synthesis. Every specialist receives a fresh, bounded request rather than shared conversation history.
-
-Run logs are JSONL files at `logs/<run-id>.jsonl`. They record correlated run/trace/span IDs, model selection, input references/hashes, timing, output hashes, provider-reported usage, and redacted error stacks, but not raw prompts/source or secrets.
+所有运行产物应记录源码版本、工具版本、生成时间和证据引用。工作区保持本地、当前用户可访问并被 Git 忽略。不得保存凭据、原始生产数据或完整源码副本。

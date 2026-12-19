@@ -9,16 +9,17 @@ import { analyzeRepositoryAst, type AstSnapshot } from "./discovery/ast.js";
 import { buildEntityGraph, type EntityGraph } from "./discovery/entity-graph.js";
 import { runShardedAnalysis } from "./discovery/shards.js";
 import { buildSemanticGraph, type SemanticGraph } from "./semantic/graph.js";
-import { scanRepository, type DiscoverySnapshot } from "./discovery/scanner.js";
+import { assertDiscoveryFresh, scanRepository, type DiscoverySnapshot } from "./discovery/scanner.js";
 import { createAssessment, createMigrationPlan } from "./modernization/service.js";
 import { loadCapabilitySkill, loadWorkflowSkill } from "./skills/loader.js";
 import { readArtifact } from "./storage/artifacts.js";
 import { describeError, RunLogger } from "./observability/run-logger.js";
 import {
   approveTask, completeTask, initializeWorkspace, loadWorkspace, markCheckDone,
-  startTask, taskIsDone, writeWorkspaceArtifact,
+  startTask, writeWorkspaceArtifact, invalidateTasksFrom, resetInProgressTasks,
 } from "./workspace/store.js";
 import type { WorkflowStepDefinition } from "./workspace/types.js";
+import { findUnansweredPreflightFields } from "./workspace/preflight.js";
 
 const APP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 interface ParsedArgs { positionals: string[]; provider?: string; model?: string; timeoutMs?: number; maxFiles?: number; maxDepth?: number; shardSize?: number; concurrency?: number; force?: boolean; }
@@ -28,7 +29,7 @@ function parseArgs(args: string[]): ParsedArgs {
     const current = args[index]!;
     const readValue = (name: string): string => {
       const value = args[index + 1];
-      if (!value || value.startsWith("--")) throw new Error("Missing value for " + name);
+      if (!value || value.startsWith("--")) throw new Error("缺少参数值：" + name);
       index += 1; return value;
     };
     if (current === "--provider") parsed.provider = readValue(current);
@@ -60,34 +61,51 @@ function parseArgs(args: string[]): ParsedArgs {
       else parsed.concurrency = value;
     } else if (current === "--force") parsed.force = true;
     else if (current === "--help" || current === "-h") parsed.positionals.push("--help");
-    else if (current.startsWith("--")) throw new Error("Unknown option: " + current);
+    else if (current.startsWith("--")) throw new Error("未知参数：" + current);
     else parsed.positionals.push(current);
   }
   return parsed;
 }
 function printHelp(): void {
   console.log([
-    "legacy-to-new — skill-driven, evidence-first legacy modernization", "",
-    "Usage:",
-    "  legacy-to-new init [repository-path]",
-    "  legacy-to-new discover [repository-path]",
-    "  legacy-to-new shard [repository-path] [--max-files 100000] [--max-depth 24] [--shard-size 500] [--concurrency 4] [--force]",
-    "  legacy-to-new semantic [repository-path]  # import compiler/LSP/OTel evidence and extract data/job/COBOL candidates",
-    "  legacy-to-new assess [repository-path] [--provider copilot|tencent] [--model name]",
-    "  legacy-to-new approve preflight|assessment|plan [repository-path]",
-    "  legacy-to-new plan [repository-path] [--provider copilot|tencent] [--model name]",
-    "Model routes: .legacy-modernization/agent-routing.json; run logs: .legacy-modernization/logs/.",
-    "  legacy-to-new status [repository-path]", "",
-    "Working folder: <repository>/.legacy-modernization/",
-    "Workflow order and required checks are loaded from skills/workflows/legacy-modernization/SKILL.md.",
-    "AST parsing and entity graph construction are deterministic local steps; init/discover do not call an LLM.",
-    "Human approval is required before planning and future execution. Controlled execution is disabled.",
+    "遗留系统现代化工具", "",
+    "用法：",
+    "  npm run dev -- shard <仓库路径>          初始化并完成清点、分片 AST 和关系图",
+    "  npm run dev -- semantic <仓库路径>       可选：叠加编译器、LSP、运行时和主机系统证据",
+    "  npm run dev -- approve <阶段> <仓库路径> 人工批准 preflight / assessment / plan",
+    "  npm run dev -- assess <仓库路径>         生成现代化评估",
+    "  npm run dev -- plan <仓库路径>           生成迁移计划",
+    "  npm run dev -- status <仓库路径>         查看任务状态",
+    "",
+    "分片参数：--max-files、--max-depth、--shard-size、--concurrency、--force",
+    "模型参数：--provider、--model、--timeout-ms",
+    "工作区：<仓库>/.legacy-modernization/",
+    "扫描只读；人工审批不等于迁移执行授权。受控执行目前禁用。",
   ].join("\n"));
 }
 async function readJsonArtifact<T>(root: string, name: string): Promise<T> {
   const content = await readArtifact(root, name);
-  if (!content) throw new Error("Missing .legacy-modernization/" + name + "; run 'legacy-to-new discover " + root + "' first.");
+  if (!content) throw new Error("缺少 .legacy-modernization/" + name + "；请先执行 npm run dev -- shard " + root + "。");
   return JSON.parse(content) as T;
+}
+
+async function assertApprovalFresh(
+  state: Awaited<ReturnType<typeof loadWorkspace>>, taskId: string, artifactName: string,
+): Promise<void> {
+  const root = state.context.target.root;
+  const task = state.tasks.tasks.find((item) => item.id === taskId);
+  const artifact = await readArtifact(root, artifactName);
+  const expected = task?.checks.flatMap((check) => check.evidence)
+    .map((evidence) => /sha256:([a-f0-9]{64})/i.exec(evidence)?.[1])
+    .find(Boolean);
+  if (!artifact || !expected) {
+    const stage = taskId === "preflight-review" ? "preflight" : taskId === "assessment-review" ? "assessment" : "plan";
+    throw new Error("缺少与当前文件绑定的审批记录。请重新执行 npm run dev -- approve " + stage + " " + root + "。");
+  }
+  const actual = createHash("sha256").update(artifact).digest("hex");
+  if (actual !== expected) {
+    throw new Error(artifactName + " 已在审批后发生变化，旧审批已失效。请重新审阅并批准。");
+  }
 }
 function evidenceForStep(step: WorkflowStepDefinition, artifact: string, skillPath: string): Map<string, string[]> {
   const evidence = new Map<string, string[]>();
@@ -114,7 +132,7 @@ async function runDeterministicStep(
       const ast = await analyzeRepositoryAst(root, snapshot);
       artifactName = "ast.json";
       await writeWorkspaceArtifact(state, artifactName, JSON.stringify(ast, null, 2) + "\n");
-      console.log("AST parsed: " + ast.parsedFiles + "/" + ast.analyzedFiles +
+      console.log( "AST 已解析：" + ast.parsedFiles + "/" + ast.analyzedFiles +
         (ast.truncated ? " (AST file limit reached)" : ""));
       break;
     }
@@ -124,11 +142,11 @@ async function runDeterministicStep(
       const graph = buildEntityGraph(snapshot, ast);
       artifactName = "entities.json";
       await writeWorkspaceArtifact(state, artifactName, JSON.stringify(graph, null, 2) + "\n");
-      console.log("Entity graph: " + graph.stats.entities + " entities / " + graph.stats.relations + " relations");
+      console.log("实体关系图：" + graph.stats.entities + " 个实体 / " + graph.stats.relations + " 条关系");
       break;
     }
     default:
-      throw new Error("No deterministic handler is registered for capability Skill: " + step.skill);
+      throw new Error("没有为以下能力 Skill 注册确定性执行器：" + step.skill);
   }
   const artifactPath = ".legacy-modernization/" + artifactName;
   const checkEvidence = evidenceForStep(step, artifactPath, capability.path);
@@ -140,18 +158,21 @@ async function runDeterministicStep(
 }
 function findStep(workflow: Awaited<ReturnType<typeof loadWorkflowSkill>>, skill: string): WorkflowStepDefinition {
   const step = workflow.steps.find((item) => item.skill === skill);
-  if (!step) throw new Error("Workflow Skill does not declare required capability: " + skill);
+  if (!step) throw new Error("工作流 Skill 未声明所需能力：" + skill);
   return step;
 }
 async function runDiscovery(root: string): Promise<void> {
   const workflow = await loadWorkflowSkill(APP_ROOT);
   const state = await initializeWorkspace(root, workflow);
+  await invalidateTasksFrom(state, "preflight-review",
+    "源码清点、AST 或关系图重新生成，必须重新填写并批准预检。",
+    ["semantic-graph.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
   const logger = new RunLogger(root, { command: "discover", workflowVersion: workflow.version });
   try {
     await logger.emit("run.started", { command: "discover", workflowVersion: workflow.version });
     const steps = workflow.steps.filter((step) =>
       step.enabled !== false && step.mode === "deterministic" && step.skill !== "workspace-bootstrap");
-    console.log("Executing " + steps.length + " deterministic workflow steps defined by " + workflow.name + " v" + workflow.version);
+    console.log("执行工作流 " + workflow.name + " v" + workflow.version + " 定义的 " + steps.length + " 个确定性阶段");
     for (const step of steps) {
       await logger.emit("stage.started", { stage: step.id, skill: step.skill, mode: step.mode });
       await runDeterministicStep(root, state, step);
@@ -160,16 +181,17 @@ async function runDiscovery(root: string): Promise<void> {
     const snapshot = await readJsonArtifact<DiscoverySnapshot>(root, "discovery.json");
     const ast = await readJsonArtifact<AstSnapshot>(root, "ast.json");
     const entities = await readJsonArtifact<EntityGraph>(root, "entities.json");
-    console.log("Repository: " + snapshot.root);
-    console.log("Files inventoried: " + snapshot.totalFiles + (snapshot.truncated ? " (file limit reached)" : ""));
-    console.log("AST declarations: " + ast.files.reduce((sum, file) => sum + file.symbols.length, 0));
-    console.log("Unsupported AST extensions: " + (ast.unsupportedExtensions.join(", ") || "none"));
-    console.log("Completed deterministic stages. No AI provider was called.");
+    console.log("仓库：" + snapshot.root);
+    console.log("已清点文件：" + snapshot.totalFiles + (snapshot.truncated ? "（达到文件数上限）" : ""));
+    console.log("AST 声明数：" + ast.files.reduce((sum, file) => sum + file.symbols.length, 0));
+    console.log("不支持的 AST 扩展名：" + (ast.unsupportedExtensions.join("、") || "无"));
+    console.log("确定性分析阶段已完成；未调用 AI 提供方。");
     console.log("Entity graph: " + entities.stats.entities + " entities / " + entities.stats.relations + " relations");
     await logger.emit("run.completed", { inventoryFiles: snapshot.totalFiles, inventoryTruncated: snapshot.truncated,
       astFiles: ast.analyzedFiles, graph: entities.stats, logPath: ".legacy-modernization/" + logger.path });
-    console.log("Run log: " + resolve(root, ".legacy-modernization", logger.path));
+    console.log("运行日志：" + resolve(root, ".legacy-modernization", logger.path));
   } catch (error) {
+    await resetInProgressTasks(state, "仓库清点失败；任务状态已恢复，可在修复问题后重试。");
     await logger.emit("run.failed", { error: describeError(error) }, "error").catch(() => undefined);
     throw error;
   } finally { await logger.flush(); }
@@ -178,6 +200,9 @@ async function runDiscovery(root: string): Promise<void> {
 async function runShardedDiscovery(root: string, parsed: ParsedArgs): Promise<void> {
   const workflow = await loadWorkflowSkill(APP_ROOT);
   const state = await initializeWorkspace(root, workflow);
+  await invalidateTasksFrom(state, "preflight-review",
+    "源码清点、AST 或关系图重新生成，必须重新填写并批准预检。",
+    ["semantic-graph.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
   const logger = new RunLogger(root, { command: "shard", workflowVersion: workflow.version });
   try {
     await logger.emit("run.started", {
@@ -233,16 +258,17 @@ async function runShardedDiscovery(root: string, parsed: ParsedArgs): Promise<vo
       crossShardDependencies: (result.portfolio.crossShardDependencies as unknown[]).length,
       logPath: ".legacy-modernization/" + logger.path,
     });
-    console.log("Inventory: " + snapshot.totalFiles + " files" + (snapshot.truncated ? " (truncated)" : ""));
-    console.log("Shards: " + result.manifest.shardCount + " | source files: " + result.manifest.sourceFileCount);
-    console.log("AST: " + result.ast.parsedFiles + "/" + result.ast.analyzedFiles + " parsed");
-    console.log("Incremental reuse: " + result.cacheHits + " cached | " + result.rebuiltShards + " rebuilt");
-    console.log("Graph: " + result.entities.stats.entities + " entities / " + result.entities.stats.relations + " relations");
-    console.log("Cross-shard imports: " + (result.portfolio.crossShardDependencies as unknown[]).length);
-    console.log("Manifest: " + resolve(root, ".legacy-modernization/shards/manifest.json"));
-    console.log("Portfolio: " + resolve(root, ".legacy-modernization/shards/portfolio.json"));
-    console.log("Run log: " + resolve(root, ".legacy-modernization", logger.path));
+    console.log("已清点：" + snapshot.totalFiles + " 个文件" + (snapshot.truncated ? "（结果已截断）" : ""));
+    console.log("分片数：" + result.manifest.shardCount + " | 源码文件：" + result.manifest.sourceFileCount);
+    console.log("AST 解析：" + result.ast.parsedFiles + "/" + result.ast.analyzedFiles);
+    console.log("增量复用：" + result.cacheHits + " 个缓存命中 | " + result.rebuiltShards + " 个重新构建"");
+    console.log("关系图：" + result.entities.stats.entities + " 个实体 / " + result.entities.stats.relations + " 条关系"");
+    console.log("跨分片导入依赖：" + (result.portfolio.crossShardDependencies as unknown[]).length);
+    console.log("分片清单：" + resolve(root, ".legacy-modernization/shards/manifest.json"));
+    console.log("分析汇总：" + resolve(root, ".legacy-modernization/shards/portfolio.json"));
+    console.log("运行日志：" + resolve(root, ".legacy-modernization", logger.path));
   } catch (error) {
+    await resetInProgressTasks(state, "分片分析失败；任务状态已恢复，可在修复问题后重试。");
     await logger.emit("run.failed", { error: describeError(error) }, "error").catch(() => undefined);
     throw error;
   } finally { await logger.flush(); }
@@ -252,6 +278,10 @@ async function runSemantic(root: string): Promise<void> {
   const state = await loadWorkspace(root);
   const snapshot = await readJsonArtifact<DiscoverySnapshot>(root, "discovery.json");
   const ast = await readJsonArtifact<AstSnapshot>(root, "ast.json");
+  await assertDiscoveryFresh(root, snapshot);
+  await invalidateTasksFrom(state, "assessment",
+    "语义证据重新生成，必须重新生成并批准评估和计划。",
+    ["ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
   const logger = new RunLogger(root, { command: "semantic", workflowVersion: workflow.version });
   try {
     await logger.emit("run.started", {
@@ -272,13 +302,13 @@ async function runSemantic(root: string): Promise<void> {
     });
     await logger.emit("stage.completed", { stage: "semantic-evidence", artifact });
     await logger.emit("run.completed", { artifact, logPath: ".legacy-modernization/" + logger.path });
-    console.log("Semantic graph: " + graph.stats.nodes + " nodes / " + graph.stats.edges + " edges");
-    console.log("Compiler/LSP edges: " + graph.coverage.compilerLspEdges);
-    console.log("Runtime spans: " + graph.coverage.runtimeSpans);
-    console.log("COBOL business-rule candidates: " + graph.cobolFindings.length);
-    console.log("Unresolved evidence items: " + graph.unresolved.length);
-    console.log("Artifact: " + resolve(root, ".legacy-modernization/semantic-graph.json"));
-    console.log("Run log: " + resolve(root, ".legacy-modernization", logger.path));
+    console.log("语义证据图：" + graph.stats.nodes + " 个节点 / " + graph.stats.edges + " 条关系"");
+    console.log("编译器 / LSP 关系：" + graph.coverage.compilerLspEdges);
+    console.log("运行时轨迹：" + graph.coverage.runtimeSpans);
+    console.log("COBOL 业务规则候选：" + graph.cobolFindings.length);
+    console.log("未解析证据：" + graph.unresolved.length);
+    console.log("产物：" + resolve(root, ".legacy-modernization/semantic-graph.json"));
+    console.log("运行日志：" + resolve(root, ".legacy-modernization", logger.path));
   } catch (error) {
     await logger.emit("run.failed", { error: describeError(error) }, "error").catch(() => undefined);
     throw error;
@@ -290,10 +320,14 @@ async function runAssessment(root: string, providerName?: string, model?: string
   const workflow = await loadWorkflowSkill(APP_ROOT);
   const step = findStep(workflow, "modernization-assessment");
   const state = await loadWorkspace(root);
-  await startTask(state, step.id);
   const snapshot = await readJsonArtifact<DiscoverySnapshot>(root, "discovery.json");
   const ast = await readJsonArtifact<AstSnapshot>(root, "ast.json");
   const entities = await readJsonArtifact<EntityGraph>(root, "entities.json");
+  await assertDiscoveryFresh(root, snapshot);
+  await assertApprovalFresh(state, "preflight-review", "PREFLIGHT.md");
+  await invalidateTasksFrom(state, "assessment",
+    "评估重新生成，必须重新审阅评估并重新批准计划。",
+    ["ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
   const semanticText = await readArtifact(root, "semantic-graph.json");
   const semanticGraph = semanticText ? JSON.parse(semanticText) as SemanticGraph : undefined;
   const assessmentSkill = await loadCapabilitySkill(APP_ROOT, step.skill);
@@ -308,13 +342,14 @@ async function runAssessment(root: string, providerName?: string, model?: string
     model: synthesis.selection.model, timeoutMs: synthesis.selection.timeoutMs };
   const logger = new RunLogger(root, { command: "assess", workflowVersion: workflow.version });
   try {
+    await startTask(state, step.id);
     await logger.emit("run.started", { command: "assess", skill: step.skill,
       provider: synthesis.selection.provider, model: synthesis.selection.model,
       modelProfile: synthesis.selection.profile, inventoryFiles: snapshot.totalFiles,
       inventoryTruncated: snapshot.truncated, astFiles: ast.analyzedFiles, graph: entities.stats });
     await logger.emit("stage.started", { stage: step.id, skill: step.skill,
       specialistCount: 4, maxParallelAgents: routing.maxParallelAgents });
-    console.log("Generating assessment with " + synthesis.selection.provider + "/" +
+    console.log("正在使用 " + synthesis.selection.provider + "/" +
       synthesis.selection.model + " using isolated specialist sub-agents...");
     const result = await createAssessment(root, snapshot, ast, entities, workflow.body, assessmentSkill.body,
       synthesis.provider, stageConfig, {
@@ -330,9 +365,10 @@ async function runAssessment(root: string, providerName?: string, model?: string
       bytes: Buffer.byteLength(result, "utf8") });
     await logger.emit("stage.completed", { stage: step.id, artifact });
     await logger.emit("run.completed", { artifact, logPath: ".legacy-modernization/" + logger.path });
-    console.log("Assessment generated. Review it, then run 'legacy-to-new approve assessment " + root + "'.");
-    console.log("Run log: " + resolve(root, ".legacy-modernization", logger.path));
+    console.log("评估已生成。请审阅后执行 npm run dev -- approve assessment " + root + "。"");
+    console.log("运行日志：" + resolve(root, ".legacy-modernization", logger.path));
   } catch (error) {
+    await resetInProgressTasks(state, "评估执行失败；任务状态已恢复，可在修复问题后重试。");
     await logger.emit("run.failed", { error: describeError(error) }, "error").catch(() => undefined);
     throw error;
   } finally { await logger.flush(); }
@@ -341,7 +377,7 @@ async function recordApproval(root: string, target: string): Promise<void> {
   const taskId = target === "preflight" ? "preflight-review"
     : target === "assessment" ? "assessment-review"
     : target === "plan" ? "migration-plan-review" : undefined;
-  if (!taskId) throw new Error("Approval target must be 'preflight', 'assessment', or 'plan'");
+  if (!taskId) throw new Error("审批阶段必须为 preflight、assessment 或 plan");
   const workflow = await loadWorkflowSkill(APP_ROOT);
   const logger = new RunLogger(root, { command: "approve", workflowVersion: workflow.version });
   try {
@@ -350,24 +386,25 @@ async function recordApproval(root: string, target: string): Promise<void> {
     const artifactName = target === "preflight" ? "PREFLIGHT.md"
       : target === "assessment" ? "ASSESSMENT.md" : "MODERNIZATION_BRIEF.md";
     const artifact = await readArtifact(root, artifactName);
-    if (!artifact) throw new Error("Cannot approve; .legacy-modernization/" + artifactName + " does not exist.");
+    if (!artifact) throw new Error("无法审批：.legacy-modernization/" + artifactName + " 不存在。");
     if (target === "preflight") {
-      const unanswered = artifact.split("\n").filter((line) =>
-        /^\s*-\s*\*\*[^*]+\*\*:\s*UNANSWERED\s*$/.test(line));
+      const unanswered = findUnansweredPreflightFields(artifact);
       if (unanswered.length) {
-        throw new Error("Cannot approve PREFLIGHT.md; complete all unanswered fields first (" +
+        throw new Error("无法批准 PREFLIGHT.md；请先填写所有未回答字段（" +
           unanswered.length + " remaining).");
       }
     }
     await logger.emit("approval.review.started", { target, taskId, artifact: ".legacy-modernization/" + artifactName });
     const skill = await loadCapabilitySkill(APP_ROOT, "human-review");
-    const evidence = ".legacy-modernization/" + artifactName + " manually reviewed using " + skill.name;
+    const digest = createHash("sha256").update(artifact).digest("hex");
+    const evidence = ".legacy-modernization/" + artifactName + " sha256:" + digest +
+      "；已使用 " + skill.name + " 完成人工审阅。";
     await approveTask(state, taskId, evidence);
     await logger.emit("approval.recorded", { target, taskId, artifact: ".legacy-modernization/" + artifactName,
       evidence, actor: "not-provided-by-cli" });
     await logger.emit("run.completed", { target, taskId });
     console.log("Human approval checkpoint recorded for " + artifactName + ".");
-    console.log("Run log: " + resolve(root, ".legacy-modernization", logger.path));
+    console.log("运行日志：" + resolve(root, ".legacy-modernization", logger.path));
   } catch (error) {
     await logger.emit("run.failed", { target, taskId, error: describeError(error) }, "error").catch(() => undefined);
     throw error;
@@ -378,14 +415,18 @@ async function runPlan(root: string, providerName?: string, model?: string, time
   const workflow = await loadWorkflowSkill(APP_ROOT);
   const step = findStep(workflow, "migration-planning");
   const state = await loadWorkspace(root);
-  await startTask(state, step.id);
   const snapshot = await readJsonArtifact<DiscoverySnapshot>(root, "discovery.json");
   const ast = await readJsonArtifact<AstSnapshot>(root, "ast.json");
   const entities = await readJsonArtifact<EntityGraph>(root, "entities.json");
+  await assertDiscoveryFresh(root, snapshot);
+  await assertApprovalFresh(state, "assessment-review", "ASSESSMENT.md");
+  await invalidateTasksFrom(state, "migration-planning",
+    "迁移计划重新生成，必须重新审阅并批准。",
+    ["MODERNIZATION_BRIEF.md"]);
   const semanticText = await readArtifact(root, "semantic-graph.json");
   const semanticGraph = semanticText ? JSON.parse(semanticText) as SemanticGraph : undefined;
   const assessment = await readArtifact(root, "ASSESSMENT.md");
-  if (!assessment) throw new Error("Assessment artifact is missing.");
+  if (!assessment) throw new Error("评估产物不存在。");
   const planningSkill = await loadCapabilitySkill(APP_ROOT, step.skill);
   const config = loadConfig({
     ...(providerName ? { provider: providerName } : {}), ...(model ? { model } : {}),
@@ -398,13 +439,14 @@ async function runPlan(root: string, providerName?: string, model?: string, time
     model: synthesis.selection.model, timeoutMs: synthesis.selection.timeoutMs };
   const logger = new RunLogger(root, { command: "plan", workflowVersion: workflow.version });
   try {
+    await startTask(state, step.id);
     await logger.emit("run.started", { command: "plan", skill: step.skill,
       provider: synthesis.selection.provider, model: synthesis.selection.model,
       modelProfile: synthesis.selection.profile, inventoryFiles: snapshot.totalFiles,
       inventoryTruncated: snapshot.truncated, astFiles: ast.analyzedFiles, graph: entities.stats });
     await logger.emit("stage.started", { stage: step.id, skill: step.skill,
       specialistCount: 3, maxParallelAgents: routing.maxParallelAgents });
-    console.log("Generating migration plan with " + synthesis.selection.provider + "/" +
+    console.log("正在使用 " + synthesis.selection.provider + "/" +
       synthesis.selection.model + " using isolated specialist sub-agents...");
     const result = await createMigrationPlan(root, snapshot, ast, entities, assessment,
       workflow.body, planningSkill.body, synthesis.provider, stageConfig, {
@@ -420,23 +462,24 @@ async function runPlan(root: string, providerName?: string, model?: string, time
       bytes: Buffer.byteLength(result, "utf8") });
     await logger.emit("stage.completed", { stage: step.id, artifact });
     await logger.emit("run.completed", { artifact, logPath: ".legacy-modernization/" + logger.path });
-    console.log("Migration plan generated. Review it, then run 'legacy-to-new approve plan " + root + "'.");
-    console.log("Run log: " + resolve(root, ".legacy-modernization", logger.path));
+    console.log("迁移计划已生成。请审阅后执行 npm run dev -- approve plan " + root + "。"");
+    console.log("运行日志：" + resolve(root, ".legacy-modernization", logger.path));
   } catch (error) {
+    await resetInProgressTasks(state, "计划生成失败；任务状态已恢复，可在修复问题后重试。");
     await logger.emit("run.failed", { error: describeError(error) }, "error").catch(() => undefined);
     throw error;
   } finally { await logger.flush(); }
 }
 async function printStatus(root: string): Promise<void> {
   const state = await loadWorkspace(root);
-  console.log("Working folder: " + resolve(root, ".legacy-modernization"));
-  console.log("Current stage: " + state.context.currentStage);
-  console.log("Status: " + state.context.status);
+  console.log("工作区：" + resolve(root, ".legacy-modernization"));
+  console.log("当前阶段：" + state.context.currentStage);
+  console.log("状态：" + state.context.status);
   for (const task of state.tasks.tasks) {
     const marker = task.status === "done" ? "[x]" : task.status === "in_progress" ? "[~]" : task.status === "blocked" ? "[-]" : "[ ]";
     console.log(marker + " " + task.id + " — " + task.title);
     for (const check of task.checks) console.log("    " + (check.status === "done" ? "[x] " : "[ ] ") +
-      check.id + (check.evidence.length ? " — " + check.evidence.join(", ") : ""));
+      check.id + (check.evidence.length ? " — " + check.evidence.join("、") : ""));
   }
 }
 async function main(): Promise<void> {
@@ -445,10 +488,10 @@ async function main(): Promise<void> {
   if (command === "help" || command === "--help" || command === "-h" || parsed.positionals.includes("--help")) {
     printHelp(); return;
   }
-  if (!["init", "discover", "shard", "semantic", "assess", "approve", "plan", "status"].includes(command)) throw new Error("Unknown command: " + command);
+  if (!["init", "discover", "shard", "semantic", "assess", "approve", "plan", "status"].includes(command)) throw new Error("未知命令：" + command);
   if (command === "approve") {
     const target = parsed.positionals[0], root = resolve(parsed.positionals[1] ?? process.cwd());
-    if (!target) throw new Error("Usage: legacy-to-new approve preflight|assessment|plan [repository-path]");
+    if (!target) throw new Error("用法：npm run dev -- approve preflight|assessment|plan <仓库路径>");
     await recordApproval(root, target); return;
   }
   const root = resolve(parsed.positionals[0] ?? process.cwd());
@@ -464,10 +507,10 @@ async function main(): Promise<void> {
         workflowVersion: workflow.version, taskCount: state.tasks.tasks.length,
       });
       await logger.emit("run.completed", { logPath: ".legacy-modernization/" + logger.path });
-      console.log("Working folder initialized: " + resolve(root, ".legacy-modernization"));
-      console.log("Control Skill: " + workflow.name + "; bootstrap capability: " + bootstrapSkill.name);
-      console.log("Task states: " + state.tasks.tasks.length);
-      console.log("Run log: " + resolve(root, ".legacy-modernization", logger.path));
+      console.log("工作区已初始化：" + resolve(root, ".legacy-modernization"));
+      console.log("工作流：" + workflow.name + "；初始化能力：" + bootstrapSkill.name);
+      console.log("任务数：" + state.tasks.tasks.length);
+      console.log("运行日志：" + resolve(root, ".legacy-modernization", logger.path));
     } catch (error) {
       await logger.emit("run.failed", { error: describeError(error) }, "error").catch(() => undefined);
       throw error;
