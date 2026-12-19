@@ -43,7 +43,7 @@ bool tree_sitter_cobol_external_scanner_scan(
   int32_t indicator = lexer->lookahead;
   if (valid_symbols[FIXED_COMMENT_LINE] && (indicator == '*' || indicator == '/')) {
     lexer->advance(lexer, false);
-    while (lexer->lookahead != 0 && lexer->lookahead != '\\n') {
+    while (lexer->lookahead != 0 && lexer->lookahead != '\n') {
       lexer->advance(lexer, false);
     }
     lexer->mark_end(lexer);
