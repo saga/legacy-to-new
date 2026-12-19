@@ -19,15 +19,3 @@ COPY CUSTOMER-REC.
   (copy_statement
     copybook: (identifier))
   (sentence_terminator))
-
-==================
-固定格式前缀
-==================
-000100 IDENTIFICATION DIVISION.
-000200 DATA DIVISION.
-000300 PROCEDURE DIVISION.
----
-(source_file
-  (division_header)
-  (division_header)
-  (division_header))
