@@ -47,8 +47,8 @@ test("assessment and planning consume AST/graph evidence and Skill instructions 
     assert.ok(provider.requests[0]!.prompt.includes("package.json"));
     assert.ok(provider.requests[0]!.prompt.includes("Workflow skill instructions"));
     const assessmentPayloads = provider.requests.slice(0, 5)
-      .map((request) => request.prompt + "\\n" + request.systemPrompt).join("\\n");
-    assert.match(assessmentPayloads, /\\[REDACTED\\]/);
+      .map((request) => request.prompt + "\n" + request.systemPrompt).join("\n");
+    assert.ok(assessmentPayloads.includes("[REDACTED]"));
     assert.doesNotMatch(assessmentPayloads,
       /do-not-send-intent-secret|do-not-send-preflight-token|never-send-this-value/);
     assert.equal(provider.requests[0]!.model, "unit-test-model");
