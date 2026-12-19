@@ -54,7 +54,7 @@ export class RunLogger {
   private sequence = 0;
   private pending: Promise<void> = Promise.resolve();
   private readonly command: string;
-  private readonly workflowVersion?: number;
+  private readonly workflowVersion: number | undefined;
 
   constructor(private readonly rootPath: string, options: RunLoggerOptions) {
     this.runId = options.runId ?? randomUUID();

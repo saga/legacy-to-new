@@ -105,10 +105,10 @@ export function validateAgentRouting(value: unknown): AgentRoutingConfig {
   }
   const maxParallelAgents = value.maxParallelAgents ?? 3;
   const maxSummaryChars = value.maxSummaryChars ?? 6_000;
-  if (!Number.isInteger(maxParallelAgents) || maxParallelAgents < 1 || maxParallelAgents > 8) {
+  if (typeof maxParallelAgents !== "number" || !Number.isInteger(maxParallelAgents) || maxParallelAgents < 1 || maxParallelAgents > 8) {
     throw new Error("maxParallelAgents must be an integer from 1 to 8");
   }
-  if (!Number.isInteger(maxSummaryChars) || maxSummaryChars < 1_000 || maxSummaryChars > 20_000) {
+  if (typeof maxSummaryChars !== "number" || !Number.isInteger(maxSummaryChars) || maxSummaryChars < 1_000 || maxSummaryChars > 20_000) {
     throw new Error("maxSummaryChars must be an integer from 1000 to 20000");
   }
   return { schemaVersion: 1, defaultProfile, profiles, skills, agents,
@@ -139,7 +139,9 @@ export function resolveAgentSelection(
   if (!profile) throw new Error("Model profile is missing: " + profileName);
   const provider = profile.provider ?? base.provider;
   const providerDefaultModel = provider === base.provider ? base.model
-    : provider === "copilot" ? "auto" : "deepseek-v4.1-flash";
+    : provider === "copilot"
+      ? process.env.COPILOT_MODEL?.trim() || "auto"
+      : process.env.TENCENT_MODEL?.trim() || "deepseek-v4.1-flash";
   return {
     profile: profileName,
     provider,

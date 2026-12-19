@@ -28,6 +28,20 @@ interface SpecialistResult {
   summary: string;
   truncated: boolean;
 }
+interface CompactAstEvidence {
+  declarations: Record<string, unknown>[];
+  imports: Record<string, unknown>[];
+  calls: Record<string, unknown>[];
+  diagnostics: Record<string, unknown>[];
+  languageCounts: Record<string, number>;
+  unsupportedExtensions: string[];
+  coverage: Record<string, unknown>;
+}
+interface CompactEntityEvidence {
+  stats: EntityGraph["stats"];
+  relations: EntityGraph["relations"];
+  coverage: Record<string, unknown>;
+}
 interface AgentCallContext {
   stage: string;
   cwd: string;
@@ -80,7 +94,7 @@ function compactRecords(
   }
   return { items, total };
 }
-function compactAst(ast: AstSnapshot): Record<string, unknown> {
+function compactAst(ast: AstSnapshot): CompactAstEvidence {
   const declarations = compactRecords(ast.files, "symbols", 1_500);
   const imports = compactRecords(ast.files, "imports", 2_000);
   const calls = compactRecords(ast.files, "calls", 2_000);
@@ -107,7 +121,7 @@ function compactAst(ast: AstSnapshot): Record<string, unknown> {
     declarations: declarations.items, imports: imports.items, calls: calls.items,
   };
 }
-function compactEntities(graph: EntityGraph): Record<string, unknown> {
+function compactEntities(graph: EntityGraph): CompactEntityEvidence {
   const entities = sample(graph.entities, 1_500), relations = sample(graph.relations, 2_000);
   return {
     generator: graph.generator, stats: graph.stats, entities, relations,

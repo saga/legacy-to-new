@@ -25,9 +25,16 @@ test("model routing resolves agent overrides before skill and default profiles",
     schemaVersion: 1, defaultProfile: "balanced",
     profiles: { balanced: { provider: "tencent" } }, skills: {}, agents: {},
   });
-  assert.deepEqual(resolveAgentSelection(base, switchedProvider, "unknown", "unknown"), {
-    profile: "balanced", provider: "tencent", model: "deepseek-v4.1-flash", timeoutMs: 20_000,
-  });
+  const oldTencentModel = process.env.TENCENT_MODEL;
+  try {
+    process.env.TENCENT_MODEL = "configured-tencent-default";
+    assert.deepEqual(resolveAgentSelection(base, switchedProvider, "unknown", "unknown"), {
+      profile: "balanced", provider: "tencent", model: "configured-tencent-default", timeoutMs: 20_000,
+    });
+  } finally {
+    if (oldTencentModel === undefined) delete process.env.TENCENT_MODEL;
+    else process.env.TENCENT_MODEL = oldTencentModel;
+  }
 });
 
 test("model routing rejects invalid providers, missing profiles and unsafe limits", () => {
