@@ -99,7 +99,7 @@ module.exports = grammar({
       $.picture_string,
     ),
 
-    picture_string: ($) => token(/[AX9SVPZB0,.$+\-*/CRDBax9svpz]+/),
+    picture_string: ($) => token(/[AX9SVPZB0,.$+\-*\/()CRDBax9svpz]+/),
 
     usage_clause: ($) => seq(
       optional(kw("USAGE")),
