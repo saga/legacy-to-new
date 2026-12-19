@@ -218,11 +218,11 @@ module.exports = grammar({
       optional(kw("END-IF")),
     )),
 
-    evaluate_statement: ($) => seq(
+    evaluate_statement: ($) => prec.right(seq(
       kw("EVALUATE"), choice(kw("TRUE"), kw("FALSE"), $.expression),
       repeat($.when_clause),
       optional(kw("END-EVALUATE")),
-    ),
+    )),
 
     when_clause: ($) => seq(
       kw("WHEN"),
