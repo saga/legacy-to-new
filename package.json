@@ -11,11 +11,11 @@
     "legacy-to-new": "./dist/cli.js"
   },
   "scripts": {
-    "dev": "node --env-file-if-exists=.env --import tsx src/cli.ts",
-    "build": "tsc -p tsconfig.json",
-    "test": "node --import tsx --test test/*.test.ts",
+    "dev": "node scripts/prepare-cobol-parser.mjs && node --env-file-if-exists=.env --import tsx src/cli.ts",
+    "build": "node scripts/prepare-cobol-parser.mjs && tsc -p tsconfig.json",
+    "test": "node scripts/prepare-cobol-parser.mjs && node --import tsx --test test/*.test.ts",
     "verify": "npm run build && npm test",
-    "start": "node --env-file-if-exists=.env dist/cli.js"
+    "start": "node scripts/prepare-cobol-parser.mjs && node --env-file-if-exists=.env dist/cli.js"
   },
   "dependencies": {
     "@microsoft/copilot-sdk": "2.0.15",

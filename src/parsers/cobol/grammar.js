@@ -17,6 +17,9 @@ module.exports = grammar({
 
     _source_item: ($) => choice(
       $.division_header,
+      $.program_id_clause,
+      $.select_clause,
+      $.file_description_entry,
       $.section_header,
       $.paragraph,
       $.data_description_entry,
@@ -38,6 +41,24 @@ module.exports = grammar({
       ),
       optional(seq(kw("USING"), commaSep1($.identifier))),
       optional(seq(kw("RETURNING"), $.identifier)),
+      ".",
+    ),
+
+    // PROGRAM-ID 是程序标识，不是普通段落名。
+    program_id_clause: ($) => seq(
+      kw("PROGRAM-ID"), ".", field("name", $.identifier), ".",
+    ),
+
+    // FILE-CONTROL 中的 SELECT 声明允许 ASSIGN / ORGANIZATION 等子句跨行。
+    select_clause: ($) => seq(
+      kw("SELECT"), field("name", $.identifier),
+      repeat(choice($.identifier, $.literal, $.integer, $.operator, $.punctuation)),
+      ".",
+    ),
+
+    file_description_entry: ($) => seq(
+      choice(kw("FD"), kw("SD")), field("name", $.identifier),
+      repeat(choice($.identifier, $.literal, $.integer, $.punctuation)),
       ".",
     ),
 

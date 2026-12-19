@@ -35,7 +35,7 @@ npm run dev -- semantic /path/to/repository
 
 语义分析是可选步骤。外部证据必须先按文档整理为规范 JSON；工具不会自动启动编译器、LSP 或采集运行轨迹。
 
-主机仓库（COBOL / JCL / BMS / CSD / DDL / DCL / PSB / DBD / 汇编 / 调度器等）的文本文件会进入清点与语义候选提取，但当前 Tree-sitter 语法包不含这些语言。`shard` 会在输出与 `shards/portfolio.json` 的 `coverage.unparsedSourceFiles` 中列出未纳入 AST 分片的主机源码；此时应执行 `semantic`，且不得把静态候选当作编译器或运行时证据。
+COBOL / Copybook 已接入项目自有 Tree-sitter WASM 语法；`dev`、`build`、`test` 和 `start` 会自动生成并验证 WASM，无需手工安装全局 Tree-sitter CLI。JCL、BMS、CSD、DDL、DCL、PSB、DBD、汇编和调度器仍通过语义证据层分析，不会被误报为已完成 AST 解析。`shard` 会在 `shards/portfolio.json` 中记录未解析源码；静态候选不得当作编译器或运行时证据。
 
 ## 命令
 

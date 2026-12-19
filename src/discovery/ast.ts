@@ -464,7 +464,7 @@ function parseFile(filePath: string, grammar: string, source: string, bundle: Pa
 /** 使用预编译 Tree-sitter WASM 语法包在本地解析受支持的源码文件。 */
 export async function analyzeRepositoryAst(rootPath: string, snapshot: DiscoverySnapshot): Promise<AstSnapshot> {
   const root = resolve(rootPath);
-  const sourceFiles = snapshot.files.filter((file) => SOURCE_EXTENSIONS.has(file.extension));
+  const sourceFiles = snapshot.files.filter(isAstSourceFile);
   const unparsedSummary = summarizeUnparsedSourceFiles(snapshot);
   const grammarByFile = new Map<string, string>();
   const unsupportedExtensions = new Set<string>(Object.keys(unparsedSummary.byExtension));
@@ -492,7 +492,9 @@ export async function analyzeRepositoryAst(rootPath: string, snapshot: Discovery
       }
       const source = await readFile(absolutePath, "utf8");
       const bundle = await getParserBundle(grammar);
-      results.push(parseFile(file.path, grammar, source, bundle));
+      // 固定格式 COBOL 必须在正式分析入口预处理；行数和列位置保持不变。
+      const parserSource = grammar === "cobol" ? prepareCobolSource(source) : source;
+      results.push(parseFile(file.path, grammar, parserSource, bundle));
     } catch (error) {
       results.push(parserError(file, grammar, error));
     }
@@ -511,7 +513,8 @@ export async function analyzeRepositoryAst(rootPath: string, snapshot: Discovery
   }
   const unsupportedFiles = Object.values(unsupportedByExtension).reduce((sum, count) => sum + count, 0);
   const truncatedFiles = Math.max(0, candidates.length - limited.length);
-  const discoveredSourceFiles = sourceFiles.length + unparsedSummary.files;
+  const discoveredSourceFiles = snapshot.files.filter((file) =>
+    SOURCE_EXTENSIONS.has(file.extension) || UNPARSED_SOURCE_EXTENSIONS.has(file.extension)).length;
   const coverage: AstCoverage = {
     status: unsupportedFiles === 0 && syntaxErrorFiles === 0 && parserErrorFiles === 0 && truncatedFiles === 0
       ? "complete" : "partial",

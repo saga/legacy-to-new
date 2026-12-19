@@ -35,6 +35,19 @@ function stableId(kind: string, value: string): string {
 function packageName(specifier: string): string {
   return specifier.startsWith("@") ? specifier.split("/").slice(0, 2).join("/") : (specifier.split("/")[0] ?? specifier);
 }
+function resolveCopybook(fromPath: string, specifier: string, paths: Set<string>): string | undefined {
+  const name = specifier.replace(/\.(?:cpy|cbl|cob|cobol)$/i, "").replace(/^["']|["']$/g, "").toUpperCase();
+  const candidates = [...paths].filter((path) => {
+    const extension = path.slice(path.lastIndexOf(".")).toLowerCase();
+    if (extension !== ".cpy") return false;
+    const base = path.slice(path.lastIndexOf("/") + 1, path.lastIndexOf(".")).toUpperCase();
+    return base === name;
+  });
+  const sibling = candidates.find((path) => dirname(path) === dirname(fromPath));
+  if (sibling) return sibling;
+  return candidates.length === 1 ? candidates[0] : undefined;
+}
+
 function resolveRelativeImport(fromPath: string, specifier: string, paths: Set<string>): string | undefined {
   if (!specifier.startsWith(".")) return undefined;
   const candidate = posix.normalize(posix.join(dirname(fromPath), specifier));
@@ -86,7 +99,9 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot):
         type: "contains", evidence: { path: parsed.path, line: symbol.startLine }, confidence: "high" });
     }
     for (const item of parsed.imports) {
-      const resolvedPath = resolveRelativeImport(parsed.path, item.specifier, paths);
+      const resolvedPath = parsed.language === "cobol"
+        ? resolveCopybook(parsed.path, item.specifier, paths)
+        : resolveRelativeImport(parsed.path, item.specifier, paths);
       if (resolvedPath) {
         const targetId = fileIds.get(resolvedPath);
         if (targetId) addRelation({ id: stableId("rel", sourceId + ":imports:" + targetId + ":" + item.line),
@@ -94,22 +109,24 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot):
           evidence: { path: parsed.path, line: item.line }, confidence: "high" });
       } else {
         const unresolvedRelative = item.specifier.startsWith(".");
-        const type = unresolvedRelative ? "external_reference" : "package";
+        const unresolvedCopybook = parsed.language === "cobol";
+        const type = unresolvedRelative || unresolvedCopybook ? "external_reference" : "package";
         const targetId = stableId(type, item.specifier);
         if (!entities.has(targetId)) addEntity({ id: targetId, type, name: item.specifier,
           aliases: packageName(item.specifier) === item.specifier ? [] : [packageName(item.specifier)],
-          description: unresolvedRelative ? "Unresolved relative import; requires resolution."
-            : "External dependency referenced by source import.",
+          description: unresolvedCopybook ? "COBOL COPY target is not present in the scanned Copybook inventory."
+            : unresolvedRelative ? "Unresolved relative import; requires resolution."
+              : "External dependency referenced by source import.",
           provenance: { method: "import-resolution", confidence: unresolvedRelative ? "medium" : "high" } });
         addRelation({ id: stableId("rel", sourceId + ":depends_on:" + targetId + ":" + item.line),
           source: sourceId, target: targetId, type: "depends_on",
-          evidence: { path: parsed.path, line: item.line }, confidence: unresolvedRelative ? "medium" : "high" });
+          evidence: { path: parsed.path, line: item.line }, confidence: unresolvedRelative || unresolvedCopybook ? "medium" : "high" });
       }
     }
     for (const call of parsed.calls) {
       const sourceKey = call.owner ? parsed.path + "#" + call.owner : undefined;
       const fromId = (sourceKey ? symbolIds.get(sourceKey) : undefined) ?? sourceId;
-      const targetId = stableId("external_reference", parsed.path + "#" + call.callee);
+      const targetId = stableId("external_reference", call.callee.trim().toUpperCase());
       if (!entities.has(targetId)) addEntity({ id: targetId, type: "external_reference", name: call.callee, aliases: [],
         description: "Syntactic call target; semantic resolution has not been performed.",
         provenance: { method: "ast", confidence: "medium" } });

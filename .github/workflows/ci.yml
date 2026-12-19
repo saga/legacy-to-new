@@ -1,7 +1,5 @@
 name: CI
 
-# 在执行项目测试前生成并验证自有 COBOL WASM 语法。
-
 on:
   push:
     branches: [main, "modernization/**"]
@@ -15,7 +13,7 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - name: 检出代码
+      - name: 检出工具仓库
         uses: actions/checkout@v4
       - name: 配置 Node.js 26
         uses: actions/setup-node@v4
@@ -24,13 +22,13 @@ jobs:
           cache: npm
       - name: 安装依赖
         run: npm ci
-      - name: 安装 Tree-sitter CLI
-        run: npm install --global tree-sitter-cli
-      - name: 生成并验证 COBOL WASM 语法
-        working-directory: src/parsers/cobol
-        run: |
-          tree-sitter generate
-          tree-sitter test
-          tree-sitter build --wasm
+      - name: 检出固定版本的 CardDemo 回归语料
+        uses: actions/checkout@v4
+        with:
+          repository: aws-samples/aws-mainframe-modernization-carddemo
+          ref: 59cc6c2fd7ebd7ef7925cad552a01a4b8b6e4d5e
+          path: .tmp/carddemo
       - name: 构建并测试
         run: npm run verify
+        env:
+          CARDDEMO_REPOSITORY: .tmp/carddemo
