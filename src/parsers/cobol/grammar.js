@@ -173,8 +173,9 @@ module.exports = grammar({
     ),
 
     _exec_token: ($) => choice(
-      $.identifier, $.literal, $.integer, $.operator, $.punctuation,
+      $.exec_identifier, $.literal, $.integer, $.operator, $.punctuation,
     ),
+    exec_identifier: ($) => token(prec(-1, /[A-Za-z][A-Za-z0-9-]*/)),
 
     compiler_directive: ($) => choice(
       kw("CBL"), kw("PROCESS"), kw(">>SOURCE"), kw(">>DEFINE"), kw(">>IF"), kw(">>END-IF"),
