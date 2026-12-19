@@ -28,8 +28,8 @@ test("assessment and planning consume AST/graph evidence and Skill instructions 
     await writeFile(join(root, "README.md"), "# Legacy system\nA small application.\n");
     await writeFile(join(root, "package.json"), JSON.stringify({ name: "legacy-example", apiKey: "never-send-this-value" }, null, 2));
     await writeFile(join(root, "src", "main.ts"), "export const start = () => true;\n");
-    await writeFile(join(root, "INTENT.md"), "Desired outcome: improve reliability\\nclientSecret: do-not-send-intent-secret\\n");
-    await writeFile(join(root, "PREFLIGHT.md"), "Approved boundary: whole application\\nAuthorization: Bearer do-not-send-preflight-token\\n");
+    await writeFile(join(root, "INTENT.md"), "Desired outcome: improve reliability\nclientSecret: do-not-send-intent-secret\n");
+    await writeFile(join(root, "PREFLIGHT.md"), "Approved boundary: whole application\nAuthorization: Bearer do-not-send-preflight-token\n");
     const snapshot = await scanRepository(root);
     const ast = await analyzeRepositoryAst(root, snapshot);
     const graph = buildEntityGraph(snapshot, ast);
@@ -71,8 +71,8 @@ test("assessment and planning consume AST/graph evidence and Skill instructions 
 test("assessment labels truncated inventory and AST evidence as preliminary coverage", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-modernization-partial-"));
   try {
-    await writeFile(join(root, "README.md"), "# Partial system\\n");
-    await writeFile(join(root, "entry.ts"), "export function start() { return true; }\\n");
+    await writeFile(join(root, "README.md"), "# Partial system\n");
+    await writeFile(join(root, "entry.ts"), "export function start() { return true; }\n");
     const snapshot = await scanRepository(root);
     const ast = await analyzeRepositoryAst(root, snapshot);
     const graph = buildEntityGraph(snapshot, ast);
