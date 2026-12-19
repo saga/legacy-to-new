@@ -2,7 +2,8 @@ import type { AgentProvider, TextGenerationRequest } from "../agents/types.js";
 import type { AppConfig } from "../config.js";
 import type { AstSnapshot } from "../discovery/ast.js";
 import type { EntityGraph } from "../discovery/entity-graph.js";
-import { collectContextFiles, type DiscoverySnapshot } from "../discovery/scanner.js";
+import { collectContextFiles, redactSensitiveValues, type DiscoverySnapshot } from "../discovery/scanner.js";
+import { readArtifact } from "../storage/artifacts.js";
 
 function compactDiscovery(snapshot: DiscoverySnapshot): Record<string, unknown> {
   return {
@@ -59,11 +60,17 @@ export async function createAssessment(
   workflowInstructions: string, assessmentSkill: string, provider: AgentProvider, config: AppConfig,
 ): Promise<string> {
   const contextFiles = await collectContextFiles(rootPath, snapshot);
+  const [intent, preflight] = await Promise.all([
+    readArtifact(rootPath, "INTENT.md"),
+    readArtifact(rootPath, "PREFLIGHT.md"),
+  ]);
   const prompt = [
     "Assess this legacy application using the precomputed static evidence. AST and entity graph were generated locally before this model call.",
     "## Deterministic repository inventory", JSON.stringify(compactDiscovery(snapshot), null, 2),
     "## Local AST analysis (no LLM)", JSON.stringify(compactAst(ast), null, 2),
     "## Deterministic entity graph", JSON.stringify(compactEntities(entities), null, 2),
+    "## Human engagement intent (sensitive values redacted)", redactSensitiveValues(intent ?? "INTENT.md is unavailable."),
+    "## Human-approved preflight boundary (sensitive values redacted)", redactSensitiveValues(preflight ?? "PREFLIGHT.md is unavailable."),
     "## Bounded file excerpts",
     ...contextFiles.map((file) => "### " + file.path + (file.truncated ? " (excerpt truncated)" : "") + "\n" + file.content),
     "## Workflow instructions", workflowInstructions,
@@ -79,11 +86,17 @@ export async function createMigrationPlan(
   assessment: string, workflowInstructions: string, planningSkill: string,
   provider: AgentProvider, config: AppConfig,
 ): Promise<string> {
+  const [intent, preflight] = await Promise.all([
+    readArtifact(rootPath, "INTENT.md"),
+    readArtifact(rootPath, "PREFLIGHT.md"),
+  ]);
   const prompt = [
     "Create a reviewable migration plan from the approved assessment and deterministic repository evidence.",
     "## Repository inventory", JSON.stringify(compactDiscovery(snapshot), null, 2),
     "## AST analysis", JSON.stringify(compactAst(ast), null, 2),
     "## Entity graph", JSON.stringify(compactEntities(entities), null, 2),
+    "## Approved human intent (sensitive values redacted)", redactSensitiveValues(intent ?? "INTENT.md is unavailable."),
+    "## Approved preflight boundary (sensitive values redacted)", redactSensitiveValues(preflight ?? "PREFLIGHT.md is unavailable."),
     "## Approved assessment", assessment,
     "## Workflow instructions", workflowInstructions,
     "## Stage-specific skill instructions", planningSkill,

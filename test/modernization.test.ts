@@ -28,6 +28,8 @@ test("assessment and planning consume AST/graph evidence and Skill instructions 
     await writeFile(join(root, "README.md"), "# Legacy system\nA small application.\n");
     await writeFile(join(root, "package.json"), JSON.stringify({ name: "legacy-example", apiKey: "never-send-this-value" }, null, 2));
     await writeFile(join(root, "src", "main.ts"), "export const start = () => true;\n");
+    await writeFile(join(root, "INTENT.md"), "Desired outcome: improve reliability\\nclientSecret: do-not-send-intent-secret\\n");
+    await writeFile(join(root, "PREFLIGHT.md"), "Approved boundary: whole application\\nAuthorization: Bearer do-not-send-preflight-token\\n");
     const snapshot = await scanRepository(root);
     const ast = await analyzeRepositoryAst(root, snapshot);
     const graph = buildEntityGraph(snapshot, ast);
@@ -39,6 +41,9 @@ test("assessment and planning consume AST/graph evidence and Skill instructions 
     assert.match(provider.requests[0]!.prompt, /package\.json/);
     assert.match(provider.requests[0]!.prompt, /deterministic entity graph/i);
     assert.match(provider.requests[0]!.prompt, /AST analysis/i);
+    assert.match(provider.requests[0]!.prompt, /Human engagement intent/);
+    assert.match(provider.requests[0]!.prompt, /Human-approved preflight boundary/);
+    assert.doesNotMatch(provider.requests[0]!.prompt, /do-not-send-intent-secret|do-not-send-preflight-token/);
     assert.match(provider.requests[0]!.prompt, /Workflow skill instructions/);
     assert.match(provider.requests[0]!.prompt, /\[REDACTED\]/);
     assert.doesNotMatch(provider.requests[0]!.prompt, /never-send-this-value/);
@@ -51,5 +56,8 @@ test("assessment and planning consume AST/graph evidence and Skill instructions 
     assert.equal(provider.requests.length, 2);
     assert.match(provider.requests[1]!.prompt, /Planning skill instructions/);
     assert.match(provider.requests[1]!.prompt, /codemod/i);
+    assert.match(provider.requests[1]!.prompt, /Approved human intent/);
+    assert.match(provider.requests[1]!.prompt, /Approved preflight boundary/);
+    assert.doesNotMatch(provider.requests[1]!.prompt, /do-not-send-intent-secret|do-not-send-preflight-token/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
