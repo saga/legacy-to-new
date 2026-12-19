@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { isAstSourceFile, analyzeRepositoryAst, summarizeUnparsedSourceFiles, type AstSnapshot } from "./ast.js";
+import { isAstSourceFile, analyzeRepositoryAst, summarizeUnparsedSourceFiles, type AstCoverage, type AstSnapshot } from "./ast.js";
 import { buildEntityGraph, type EntityGraph } from "./entity-graph.js";
 import type { DiscoverySnapshot, ScannedFile } from "./scanner.js";
 import { readWorkspaceFile, writeWorkspaceFile } from "../storage/artifacts.js";
@@ -195,7 +195,7 @@ async function runWithConcurrency<T>(
   await Promise.all(workers);
 }
 
-function mergeAstSnapshots(shards: readonly AstSnapshot[], sourceFileCount: number): AstSnapshot {
+function mergeAstSnapshots(shards: readonly AstSnapshot[], sourceFileCount: number, snapshot: DiscoverySnapshot): AstSnapshot {
   const files = shards.flatMap((item) => item.files).sort((a, b) => a.path.localeCompare(b.path));
   const parserCounts: Record<string, number> = {};
   const unsupported = new Set<string>();
@@ -205,12 +205,31 @@ function mergeAstSnapshots(shards: readonly AstSnapshot[], sourceFileCount: numb
     }
     for (const extension of shard.unsupportedExtensions) unsupported.add(extension);
   }
+  const unparsed = summarizeUnparsedSourceFiles(snapshot);
+  const unsupportedByExtension: Record<string, number> = { ...unparsed.byExtension };
+  for (const item of shards) {
+    for (const [extension, count] of Object.entries(item.coverage?.unsupportedByExtension ?? {})) {
+      if (!(extension in unsupportedByExtension)) unsupportedByExtension[extension] = count;
+    }
+  }
+  const syntaxErrorFiles = files.filter((file) => file.status === "syntax_error").length;
+  const parserErrorFiles = files.filter((file) => file.status === "parser_error").length;
+  const unsupportedFiles = Object.values(unsupportedByExtension).reduce((sum, count) => sum + count, 0);
+  const discoveredSourceFiles = sourceFileCount + unparsed.files;
+  const coverage: AstCoverage = {
+    status: unsupportedFiles === 0 && syntaxErrorFiles === 0 && parserErrorFiles === 0
+      ? "complete" : "partial",
+    discoveredSourceFiles, supportedSourceFiles: sourceFileCount,
+    analyzedFiles: files.length, parsedFiles: files.filter((file) => file.status === "parsed").length,
+    unsupportedFiles, unsupportedByExtension, syntaxErrorFiles, parserErrorFiles, truncatedFiles: 0,
+  };
   return {
     schemaVersion: 1, generatedAt: new Date().toISOString(), generator: "tree-sitter-wasm",
     candidateFiles: sourceFileCount, analyzedFiles: files.length,
     parsedFiles: files.filter((file) => file.status === "parsed").length,
     truncated: shards.some((item) => item.truncated),
-    parserCounts, unsupportedExtensions: [...unsupported].sort(), files,
+    parserCounts, unsupportedExtensions: [...new Set([...unsupported, ...Object.keys(unparsed.byExtension)])].sort(),
+    coverage, files,
   };
 }
 
@@ -310,7 +329,7 @@ export async function runShardedAnalysis(
     });
   });
 
-  const mergedAst = mergeAstSnapshots([...shardAst.values()], shards.reduce((sum, item) => sum + item.files.length, 0));
+  const mergedAst = mergeAstSnapshots([...shardAst.values()], shards.reduce((sum, item) => sum + item.files.length, 0), snapshot);
   const entities = buildEntityGraph(snapshot, mergedAst);
   const manifestBase = {
     schemaVersion: 1 as const,
