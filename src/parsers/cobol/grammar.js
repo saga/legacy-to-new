@@ -158,7 +158,7 @@ module.exports = grammar({
       choice($.pseudo_text, $.identifier, $.literal),
     ),
 
-    pseudo_text: ($) => seq("==", repeat(choice($.identifier, $.literal, $.integer, $.operator, $.punctuation)), "=="),
+    pseudo_text: ($) => seq("==", repeat(choice($.identifier, $.literal, $.integer, $.operator, $.punctuation, "(", ")")), "=="),
 
     replace_statement: ($) => seq(
       kw("REPLACE"),
@@ -173,7 +173,7 @@ module.exports = grammar({
     ),
 
     _exec_token: ($) => choice(
-      $.exec_identifier, $.literal, $.integer, $.operator, $.punctuation,
+      $.exec_identifier, $.literal, $.integer, $.operator, $.punctuation, "(", ")",
     ),
     exec_identifier: ($) => token(prec(-1, /[A-Za-z][A-Za-z0-9-]*/)),
 
@@ -315,7 +315,7 @@ module.exports = grammar({
       "+", "-", "*", "/", "**", "=", "<", ">", "<=", ">=", "<>",
       kw("AND"), kw("OR"), kw("NOT"), kw("IS"), kw("EQUAL"), kw("GREATER"), kw("LESS"),
     ),
-    punctuation: ($) => choice(",", ":", ";", "(", ")"),
+    punctuation: ($) => choice(",", ":", ";"),
     sentence_terminator: ($) => ".",
     inline_comment: ($) => token(seq("*>", /.*/)),
   },
