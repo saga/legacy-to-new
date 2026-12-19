@@ -97,7 +97,7 @@ export class TencentProvider implements AgentProvider {
       if (abortRequested) return;
       abortRequested = true;
       abortController.abort();
-      void stream.interrupt().catch(() => undefined);
+      void Promise.resolve(stream.interrupt()).catch(() => undefined);
       rejectAbort?.(reason);
     };
     const onAbort = (): void => interrupt(new Error("Tencent request was aborted"));

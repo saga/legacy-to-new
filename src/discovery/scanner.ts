@@ -206,7 +206,7 @@ export async function scanRepository(
 function redactSensitiveValues(content: string): string {
   return content
     .replace(
-      /((?:password|passwd|secret|client.?secret|api.?key|access.?token|refresh.?token|authorization|private.?key)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,
+      /((?:"|')?(?:password|passwd|secret|client.?secret|api.?key|access.?token|refresh.?token|authorization|private.?key)(?:"|')?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,
       "$1[REDACTED]",
     )
     .replace(/(Bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, "$1[REDACTED]")
