@@ -1,5 +1,7 @@
 name: CI
 
+# COBOL grammar 在项目测试前先生成并验证 WASM。
+
 on:
   push:
     branches: [main, "modernization/**", "feat/**"]
