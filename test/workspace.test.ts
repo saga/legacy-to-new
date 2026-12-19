@@ -70,7 +70,7 @@ test("human approval is a separate required task and disabled execution stays bl
     await startTask(state, "assessment");
     await markCheckDone(state, "assessment", "assessment-written", [".legacy-modernization/ASSESSMENT.md"]);
     await completeTask(state, "assessment");
-    await assert.rejects(startTask(state, "migration-planning"), /blocked by: assessment-review/);
+    await assert.rejects(startTask(state, "migration-planning"), /尚未满足依赖：assessment-review/);
     await approveTask(state, "assessment-review", "ASSESSMENT.md manually reviewed");
     await startTask(state, "migration-planning");
     const execution = state.tasks.tasks.find((task) => task.id === "controlled-execution");
