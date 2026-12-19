@@ -1,5 +1,5 @@
 import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
-import { basename, extname, join, relative, resolve, sep } from "node:path";
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const DEFAULT_MAX_FILES = 3_000;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
