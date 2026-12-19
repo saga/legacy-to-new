@@ -1,26 +1,32 @@
-# Angular specific
-/dist/
-/out-tsc/
-/tmp/
-/coverage/
-/e2e/test-output/
-/.angular/
-.angular/
-
-# Node modules and dependency files
+# Node / TypeScript
 /node_modules/
-
-# Environment files
-/.env
-
-# Angular CLI and build artefacts
-/.angular-cli.json
-/.ng/
-
-# TypeScript cache
+/dist/
+/coverage/
 *.tsbuildinfo
-
-# Logs
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+
+# Local modernization artifacts and runtime traces
+/.legacy-modernization/
+/.output/
+
+# Environment / credentials
+.env
+.env.*
+!.env.example
+.npmrc
+*.pem
+*.p12
+*.key
+id_rsa*
+id_ed25519*
+
+# Angular build artifacts (kept for legacy project compatibility)
+/out-tsc/
+/tmp/
+/e2e/test-output/
+/.angular/
+/.ng/
+/.angular-cli.json
+.angular

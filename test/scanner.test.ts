@@ -1,0 +1,55 @@
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { collectContextFiles, scanRepository } from "../src/discovery/scanner.js";
+
+test("scanner discovers project structure while excluding generated and secret files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-to-new-"));
+  try {
+    await mkdir(join(root, "src"), { recursive: true });
+    await mkdir(join(root, "node_modules", "dependency"), { recursive: true });
+    await mkdir(join(root, ".git"), { recursive: true });
+    await mkdir(join(root, ".legacy-modernization"), { recursive: true });
+    await writeFile(join(root, "README.md"), "# Legacy application\nBuild and run the service.\n");
+    await writeFile(join(root, "package.json"), JSON.stringify({ name: "old-service" }));
+    await writeFile(join(root, "src", "main.ts"), "export function main() { return true; }\n");
+    await writeFile(join(root, ".env"), "SECRET_TOKEN=not-for-ai\n");
+    await writeFile(join(root, "service-private-key.pem"), "do not read\n");
+    await writeFile(join(root, "node_modules", "dependency", "index.js"), "ignored\n");
+    await writeFile(join(root, ".git", "config"), "ignored\n");
+    await writeFile(join(root, ".legacy-modernization", "assessment.md"), "generated\n");
+
+    const snapshot = await scanRepository(root);
+    assert.equal(snapshot.totalFiles, 3);
+    assert.deepEqual(snapshot.buildSystems, ["Node.js"]);
+    assert.deepEqual(snapshot.manifests, ["package.json"]);
+    assert.deepEqual(snapshot.entryPoints, ["src/main.ts"]);
+    assert.equal(snapshot.languageCounts.TypeScript, 1);
+    assert.ok(!snapshot.files.some((file) => file.path.includes(".env")));
+    assert.ok(!snapshot.files.some((file) => file.path.includes("private-key")));
+
+    const context = await collectContextFiles(root, snapshot);
+    assert.ok(context.some((file) => file.path === "README.md"));
+    assert.ok(context.some((file) => file.path === "package.json"));
+    assert.ok(!context.some((file) => file.path.includes("private")));
+    assert.ok(!context.some((file) => file.content.includes("not-for-ai")));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("scanner respects its file limit and reports truncation", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-to-new-limit-"));
+  try {
+    await writeFile(join(root, "a.ts"), "export const a = 1;\n");
+    await writeFile(join(root, "b.ts"), "export const b = 2;\n");
+    await writeFile(join(root, "c.ts"), "export const c = 3;\n");
+    const snapshot = await scanRepository(root, 2);
+    assert.equal(snapshot.totalFiles, 2);
+    assert.equal(snapshot.truncated, true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
