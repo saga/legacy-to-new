@@ -84,3 +84,35 @@ test("shard analysis checkpoints each module and incrementally rebuilds only cha
     assert.ok(changed.entities.relations.some((relation) => relation.type === "imports"));
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+
+test("损坏的分片缓存会重建，移除源码后的孤立分片目录会清理", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-shards-integrity-"));
+  try {
+    await mkdir(join(root, "src"), { recursive: true });
+    await mkdir(join(root, "lib"), { recursive: true });
+    await writeFile(join(root, "src", "main.ts"), 'import { work } from "../lib/work";\\nexport const run = () => work();\\n');
+    await writeFile(join(root, "lib", "work.ts"), "export function work() { return 1; }\\n");
+    const snapshot = await scanRepository(root, 1_000, 24);
+    const first = await runShardedAnalysis(root, snapshot, { maxFilesPerShard: 1, concurrency: 1 });
+    assert.equal(first.manifest.shardCount, 2);
+
+    const cachedShard = first.manifest.shards[0]!;
+    const cachePath = join(root, ".legacy-modernization", "shards", cachedShard.id, "ast.json");
+    await writeFile(cachePath, "{}\\n");
+    const rebuilt = await runShardedAnalysis(root, snapshot, { maxFilesPerShard: 1, concurrency: 1 });
+    assert.equal(rebuilt.cacheHits, 1);
+    assert.equal(rebuilt.rebuiltShards, 1);
+
+    const removedShardId = first.manifest.shards.find((shard) => shard.moduleRoot === "lib")?.id;
+    assert.ok(removedShardId);
+    await rm(join(root, "lib", "work.ts"));
+    const changedSnapshot = await scanRepository(root, 1_000, 24);
+    const changed = await runShardedAnalysis(root, changedSnapshot, { maxFilesPerShard: 1, concurrency: 1 });
+    assert.equal(changed.manifest.shardCount, 1);
+    assert.equal(existsSync(join(root, ".legacy-modernization", "shards", removedShardId)), false);
+    assert.deepEqual(changed.portfolio.removedOrphanedShardIds, [removedShardId]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

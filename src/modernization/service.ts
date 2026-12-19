@@ -4,7 +4,7 @@ import type { AppConfig } from "../config.js";
 import { summarizeUnparsedSourceFiles, type AstFileResult, type AstSnapshot } from "../discovery/ast.js";
 import type { EntityGraph } from "../discovery/entity-graph.js";
 import type { SemanticGraph } from "../semantic/graph.js";
-import { collectContextFiles, redactSensitiveValues, type DiscoverySnapshot } from "../discovery/scanner.js";
+import { collectContextFiles, DISCOVERY_CONTEXT_LIMITS, redactSensitiveValues, type DiscoverySnapshot } from "../discovery/scanner.js";
 import { readArtifact, readWorkspaceFile } from "../storage/artifacts.js";
 import { describeError, type RunLogger } from "../observability/run-logger.js";
 
@@ -73,6 +73,43 @@ function sample<T>(items: readonly T[], limit: number): T[] {
   if (limit === 1) return [items[0]!];
   return Array.from({ length: limit }, (_, index) =>
     items[Math.floor(index * (items.length - 1) / (limit - 1))]!);
+}
+function sampleByGroup<T>(
+  items: readonly T[],
+  limit: number,
+  keyOf: (item: T) => string,
+): { items: T[]; includedByGroup: Record<string, number>; omittedByGroup: Record<string, number> } {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const key = keyOf(item) || "unknown";
+    const group = groups.get(key) ?? [];
+    group.push(item);
+    groups.set(key, group);
+  }
+  const keys = [...groups.keys()].sort((left, right) => left.localeCompare(right));
+  const offsets = new Map<string, number>();
+  const selected: T[] = [];
+  while (selected.length < Math.max(0, limit)) {
+    let added = false;
+    for (const key of keys) {
+      const values = groups.get(key)!;
+      const offset = offsets.get(key) ?? 0;
+      if (offset >= values.length) continue;
+      selected.push(values[offset]!);
+      offsets.set(key, offset + 1);
+      added = true;
+      if (selected.length >= limit) break;
+    }
+    if (!added) break;
+  }
+  const includedByGroup: Record<string, number> = {};
+  const omittedByGroup: Record<string, number> = {};
+  for (const key of keys) {
+    const included = offsets.get(key) ?? 0;
+    includedByGroup[key] = included;
+    omittedByGroup[key] = (groups.get(key)?.length ?? 0) - included;
+  }
+  return { items: selected, includedByGroup, omittedByGroup };
 }
 function evidenceSection(title: string, value: unknown, maxChars: number): EvidenceSection {
   return { title, value, maxChars };
@@ -171,18 +208,27 @@ function compactEntities(graph: EntityGraph): CompactEntityEvidence {
 function compactSemanticEvidence(
   graph: SemanticGraph, limits: SemanticSampleLimits = {},
 ): Record<string, unknown> {
-  const nodes = sample(graph.nodes, limits.nodes ?? 40);
-  const edges = sample(graph.edges, limits.edges ?? 60);
-  const cobolFindings = sample(graph.cobolFindings, limits.cobolFindings ?? 40);
-  const unresolved = sample(graph.unresolved, limits.unresolved ?? 20);
+  const nodes = sampleByGroup(graph.nodes, limits.nodes ?? 40, (item) => item.kind);
+  const edges = sampleByGroup(graph.edges, limits.edges ?? 60, (item) => item.evidence.kind);
+  const cobolFindings = sampleByGroup(graph.cobolFindings, limits.cobolFindings ?? 40, (item) => item.kind);
+  const unresolved = sampleByGroup(graph.unresolved, limits.unresolved ?? 20, (item) => item.category);
   return {
-    stats: graph.stats, coverage: graph.coverage, nodes, edges, cobolFindings, unresolved,
-    included: { nodes: nodes.length, edges: edges.length, cobolFindings: cobolFindings.length, unresolved: unresolved.length },
+    stats: graph.stats, coverage: graph.coverage,
+    nodes: nodes.items, edges: edges.items,
+    cobolFindings: cobolFindings.items, unresolved: unresolved.items,
+    included: {
+      nodes: nodes.items.length, edges: edges.items.length,
+      cobolFindings: cobolFindings.items.length, unresolved: unresolved.items.length,
+      nodesByKind: nodes.includedByGroup, edgesByEvidence: edges.includedByGroup,
+      cobolFindingsByKind: cobolFindings.includedByGroup, unresolvedByCategory: unresolved.includedByGroup,
+    },
     omitted: {
-      nodes: Math.max(0, graph.nodes.length - nodes.length),
-      edges: Math.max(0, graph.edges.length - edges.length),
-      cobolFindings: Math.max(0, graph.cobolFindings.length - cobolFindings.length),
-      unresolved: Math.max(0, graph.unresolved.length - unresolved.length),
+      nodes: Math.max(0, graph.nodes.length - nodes.items.length),
+      edges: Math.max(0, graph.edges.length - edges.items.length),
+      cobolFindings: Math.max(0, graph.cobolFindings.length - cobolFindings.items.length),
+      unresolved: Math.max(0, graph.unresolved.length - unresolved.items.length),
+      nodesByKind: nodes.omittedByGroup, edgesByEvidence: edges.omittedByGroup,
+      cobolFindingsByKind: cobolFindings.omittedByGroup, unresolvedByCategory: unresolved.omittedByGroup,
     },
     note: "Semantic evidence is provenance-labelled. Static patterns and COBOL findings are candidates, not compiler proof or owner-approved business rules.",
   };
@@ -218,7 +264,7 @@ function suppliedArtifacts(
           runtimeSpans: semanticGraph.coverage.runtimeSpans }
       : { supplied: false, note: "semantic-graph.json was not generated for this workspace." },
     sourceExcerpts: { supplied: excerptCount > 0, selectedFiles: excerptCount,
-      maxFiles: 24, maxCharacters: 36_000 },
+      maxFiles: DISCOVERY_CONTEXT_LIMITS.files, maxCharacters: DISCOVERY_CONTEXT_LIMITS.characters },
     intent: { supplied: intent !== undefined, characters: intent?.length ?? 0 },
     preflight: { supplied: preflight !== undefined, characters: preflight?.length ?? 0 },
   };
@@ -236,7 +282,7 @@ function coverageFacts(
     unparsedSourceFiles: summarizeUnparsedSourceFiles(snapshot),
     syntaxOrParserFailures: ast.files.filter((file) => file.status !== "parsed").length,
     entityGraph: graphPack.coverage,
-    boundedSourceExcerpts: { selectedFiles: excerptCount, maxFiles: 24, maxCharacters: 36_000,
+    boundedSourceExcerpts: { selectedFiles: excerptCount, maxFiles: DISCOVERY_CONTEXT_LIMITS.files, maxCharacters: DISCOVERY_CONTEXT_LIMITS.characters,
       note: "Ranked and size-capped excerpts; not a complete source-code read." },
   };
 }

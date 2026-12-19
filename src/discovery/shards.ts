@@ -4,10 +4,10 @@ import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { isAstSourceFile, analyzeRepositoryAst, summarizeUnparsedSourceFiles, type AstCoverage, type AstSnapshot } from "./ast.js";
 import { buildEntityGraph, type EntityGraph } from "./entity-graph.js";
 import type { DiscoverySnapshot, ScannedFile } from "./scanner.js";
-import { readWorkspaceFile, writeWorkspaceFile } from "../storage/artifacts.js";
+import { readWorkspaceFile, removeWorkspaceDirectory, writeWorkspaceFile } from "../storage/artifacts.js";
 import type { RunLogger } from "../observability/run-logger.js";
 
-const PARSER_FINGERPRINT = "tree-sitter-wasm@2.0.5+web-tree-sitter@0.27.3:shard-pipeline-v1";
+const PARSER_FINGERPRINT = "tree-sitter-wasm@2.0.5+web-tree-sitter@0.27.3+cobol-grammar-v2:shard-pipeline-v2";
 
 export interface AnalysisShard {
   id: string;
@@ -166,11 +166,21 @@ async function loadCachedShard(
     const ast = JSON.parse(astText) as AstSnapshot;
     const graph = JSON.parse(graphText) as EntityGraph;
     const allowedPaths = new Set(shard.files.map((file) => file.path));
-    if (ast.generator !== "tree-sitter-wasm" || !Array.isArray(ast.files) ||
+    const astPaths = Array.isArray(ast.files) ? ast.files.map((file) => file.path) : [];
+    const uniqueAstPaths = new Set(astPaths);
+    const expectedAstFiles = ast.coverage
+      ? Math.max(0, ast.coverage.supportedSourceFiles - ast.coverage.truncatedFiles)
+      : -1;
+    const entityIds = new Set(Array.isArray(graph.entities) ? graph.entities.map((entity) => entity.id) : []);
+    const relationsValid = Array.isArray(graph.relations) && graph.relations.every((relation) =>
+      entityIds.has(relation.source) && entityIds.has(relation.target));
+    if (ast.generator !== "tree-sitter-wasm" || !Array.isArray(ast.files) || !ast.coverage ||
         ast.files.some((file) => !allowedPaths.has(file.path)) ||
-        ast.analyzedFiles !== ast.files.length ||
+        uniqueAstPaths.size !== ast.files.length ||
+        ast.analyzedFiles !== ast.files.length || ast.files.length !== expectedAstFiles ||
+        ast.coverage.analyzedFiles !== ast.files.length ||
         checkpoint.stats.analyzedFiles !== ast.analyzedFiles ||
-        !Array.isArray(graph.entities) || !Array.isArray(graph.relations) ||
+        !Array.isArray(graph.entities) || !Array.isArray(graph.relations) || !relationsValid ||
         !graph.stats || typeof graph.stats.entities !== "number" ||
         graph.stats.entities !== graph.entities.length || graph.stats.relations !== graph.relations.length) {
       return undefined;
@@ -329,6 +339,14 @@ export async function runShardedAnalysis(
     });
   });
 
+  // 清理本轮分片计划中已不存在的旧目录，防止工作区持续积累陈旧缓存。
+  const activeShardIds = new Set(shards.map((shard) => shard.id));
+  const orphanedShardIds = [...new Set(previousShardIds)]
+    .filter((id) => !activeShardIds.has(id) && /^[a-z0-9-]+$/i.test(id));
+  for (const id of orphanedShardIds) {
+    await removeWorkspaceDirectory(root, "shards/" + id);
+  }
+
   const mergedAst = mergeAstSnapshots([...shardAst.values()], shards.reduce((sum, item) => sum + item.files.length, 0), snapshot);
   const entities = buildEntityGraph(snapshot, mergedAst);
   const manifestBase = {
@@ -384,7 +402,7 @@ export async function runShardedAnalysis(
     execution: { cacheHits, rebuiltShards, totalShards: shards.length },
     graph: entities.stats,
     crossShardDependencies: dependencies,
-    orphanedShardIds: previousShardIds.filter((id) => !shardForPath.size || !shards.some((shard) => shard.id === id)),
+    orphanedShardIds: [], removedOrphanedShardIds: orphanedShardIds,
   };
   await writeWorkspaceFile(root, "shards/manifest.json", JSON.stringify(manifest, null, 2) + "\n");
   await writeWorkspaceFile(root, "shards/portfolio.json", JSON.stringify(portfolio, null, 2) + "\n");

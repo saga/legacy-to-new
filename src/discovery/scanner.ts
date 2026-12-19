@@ -3,9 +3,16 @@ import { basename, extname, isAbsolute, join, relative, resolve, sep } from "nod
 
 const DEFAULT_MAX_FILES = 3_000;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
-const MAX_CONTEXT_FILES = 24;
-const MAX_CONTEXT_CHARS = 36_000;
-const MAX_CONTEXT_FILE_CHARS = 5_000;
+export const DISCOVERY_CONTEXT_LIMITS = {
+  files: 24,
+  characters: 36_000,
+  fileCharacters: 5_000,
+  filesPerModule: 4,
+} as const;
+
+const MAX_CONTEXT_FILES = DISCOVERY_CONTEXT_LIMITS.files;
+const MAX_CONTEXT_CHARS = DISCOVERY_CONTEXT_LIMITS.characters;
+const MAX_CONTEXT_FILE_CHARS = DISCOVERY_CONTEXT_LIMITS.fileCharacters;
 
 const IGNORED_DIRS = new Set([
   ".git", ".hg", ".svn", "node_modules", "bower_components", "vendor",
@@ -355,7 +362,7 @@ export function redactSensitiveValues(content: string): string {
     );
 }
 
-const MAX_CONTEXT_FILES_PER_MODULE = 4;
+const MAX_CONTEXT_FILES_PER_MODULE = DISCOVERY_CONTEXT_LIMITS.filesPerModule;
 
 function contextModule(path: string): string {
   const segments = path.split("/");

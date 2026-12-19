@@ -6,7 +6,8 @@ import type { DiscoverySnapshot, ScannedFile } from "../discovery/scanner.js";
 
 export type SemanticNodeKind =
   | "repository" | "file" | "symbol" | "service" | "package" | "table" | "database"
-  | "file_resource" | "queue" | "job" | "program" | "copybook" | "external";
+  | "file_resource" | "queue" | "job" | "program" | "copybook" | "external"
+  | "screen" | "transaction" | "pcb" | "ims_segment";
 
 export type SemanticRelationType =
   | "contains" | "calls" | "references" | "inherits" | "implements" | "depends_on"
@@ -112,6 +113,7 @@ interface RuntimeSpan {
 const NODE_KINDS = new Set<SemanticNodeKind>([
   "repository", "file", "symbol", "service", "package", "table", "database",
   "file_resource", "queue", "job", "program", "copybook", "external",
+  "screen", "transaction", "pcb", "ims_segment",
 ]);
 
 const RELATION_ALIASES: Record<string, SemanticRelationType> = {
@@ -216,9 +218,11 @@ function isJcl(file: ScannedFile): boolean {
 
 const LOGICAL_NODE_KINDS = new Set<SemanticNodeKind>([
   "service", "package", "table", "file_resource", "queue", "job", "program", "copybook", "external",
+  "screen", "transaction", "pcb", "ims_segment",
 ]);
 const UPPERCASE_IDENTITY_KINDS = new Set<SemanticNodeKind>([
   "table", "file_resource", "queue", "job", "program", "copybook",
+  "screen", "transaction", "pcb", "ims_segment",
 ]);
 const SQL_RESERVED_WORDS = new Set([
   "SELECT", "VALUES", "SET", "WHERE", "ON", "AS", "TABLE", "INDEX", "VIEW",
@@ -246,7 +250,7 @@ function sqlReferences(
   kind: SemanticEvidenceKind,
   baseLine = 1,
 ): void {
-  const pattern = /\b(CREATE\s+TABLE|ALTER\s+TABLE|FROM|JOIN|INTO|UPDATE|REFERENCES)\s+([A-Za-z0-9_$."-]+(?:\.[A-Za-z0-9_$."-]+)*)/gi;
+  const pattern = /\b(CREATE\s+TABLE|ALTER\s+TABLE|DECLARE|FROM|JOIN|INTO|UPDATE|REFERENCES)\s+([A-Za-z0-9_$."-]+(?:\.[A-Za-z0-9_$."-]+)*)/gi;
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(content)) !== null) {
     const rawKeyword = (match[1] ?? "").toUpperCase();
@@ -258,7 +262,7 @@ function sqlReferences(
     // COBOL 主机变量与字段名通常含连字符；未加引号的 SQL 表名不会这样书写。
     if (tableName.includes("-") && !tableName.includes(".")) continue;
     const line = baseLine + lineAt(content, match.index) - 1;
-    if (keyword === "CREATE" || keyword === "ALTER") {
+    if (keyword === "CREATE" || keyword === "ALTER" || keyword === "DECLARE") {
       addNamedNode("table", tableName, { path, line }, { inferredFrom: "sql" }, true);
       continue;
     }
@@ -285,6 +289,77 @@ function stripCobolLine(line: string): string | undefined {
   }
   if (/^\s*(\*>|\/\*|\*)/.test(line)) return undefined;
   return line;
+}
+
+
+interface JclRecord {
+  name: string;
+  operation: string;
+  operand: string;
+  line: number;
+}
+
+function parseJclRecords(content: string): JclRecord[] {
+  const records: JclRecord[] = [];
+  let active: JclRecord | undefined;
+  const flush = (): void => { if (active) records.push(active); active = undefined; };
+  for (const [index, raw] of content.split(/\r?\n/).entries()) {
+    if (/^\/\//.test(raw) && /^\s*\/\//.test(raw) && /^\/\//.test(raw.slice(0, 2)) &&
+        /^\s*\/\//.test(raw) && /^\/\/\*/.test(raw)) continue;
+    const named = /^\/\/([A-Z0-9#$@-]{1,8})\s+(JOB|EXEC|DD|PROC|SET|PEND)\b(.*)$/i.exec(raw);
+    if (named?.[1] && named[2]) {
+      flush();
+      active = { name: named[1], operation: named[2].toUpperCase(), operand: named[3] ?? "", line: index + 1 };
+      continue;
+    }
+    const continuation = /^\/\/\s+(.*)$/.exec(raw);
+    if (continuation && active) active.operand += " " + (continuation[1] ?? "").trim();
+  }
+  flush();
+  return records;
+}
+
+function expandJclSymbols(value: string, symbols: Map<string, string>): string {
+  return value.replace(/&([A-Z0-9#$@]+)\.?/gi, (whole, name: string) =>
+    symbols.get(name.toUpperCase()) ?? whole);
+}
+
+function parseCobolSelects(content: string): Array<{ name: string; target: string; line: number }> {
+  const results: Array<{ name: string; target: string; line: number }> = [];
+  let active: { text: string; line: number } | undefined;
+  const flush = (): void => {
+    if (!active) return;
+    const name = /\bSELECT\s+([A-Z0-9-]+)/i.exec(active.text)?.[1];
+    const target = /\bASSIGN\s+TO\s+['"]?([A-Z0-9_.$#@/-]+)/i.exec(active.text)?.[1];
+    if (name && target) results.push({ name, target, line: active.line });
+    active = undefined;
+  };
+  for (const [index, raw] of content.split(/\r?\n/).entries()) {
+    const statement = stripCobolLine(raw);
+    if (!statement) continue;
+    if (/^\s*SELECT\b/i.test(statement)) {
+      flush();
+      active = { text: statement, line: index + 1 };
+    } else if (active) active.text += " " + statement.trim();
+    if (active && /\.\s*$/.test(statement)) flush();
+  }
+  flush();
+  return results;
+}
+
+function parseCsdDefinitions(content: string): Array<{ type: string; name: string; body: string; line: number }> {
+  const definitions: Array<{ type: string; name: string; body: string; line: number }> = [];
+  let active: { type: string; name: string; body: string; line: number } | undefined;
+  const flush = (): void => { if (active) definitions.push(active); active = undefined; };
+  for (const [index, line] of content.split(/\r?\n/).entries()) {
+    const define = /^\s*DEFINE\s+(MAPSET|PROGRAM|TRANSACTION|FILE|DB2ENTRY|DB2TRAN)\s*\(\s*([^)]+)\)/i.exec(line);
+    if (define?.[1] && define[2]) {
+      flush();
+      active = { type: define[1].toUpperCase(), name: cleanName(define[2]), body: line, line: index + 1 };
+    } else if (active && !/^\s*(?:\*|\/\/)/.test(line)) active.body += " " + line.trim();
+  }
+  flush();
+  return definitions;
 }
 
 function allRuntimeSpans(payload: unknown): RuntimeSpan[] {
@@ -425,7 +500,8 @@ export async function buildSemanticGraph(
     const extension = file.extension.toLowerCase();
     const fileName = basename(file.path).toLowerCase();
     const semanticCandidate = [".c", ".h", ".cc", ".cpp", ".hpp", ".sql", ".ddl", ".yaml", ".yml", ".json",
-      ".xml", ".sh", ".bash", ".cbl", ".cob", ".cpy", ".cobol", ".jcl", ".proc", ".prc", ".ini", ".cfg",
+      ".xml", ".sh", ".bash", ".cbl", ".cob", ".cpy", ".cobol", ".jcl", ".proc", ".prc",
+      ".bms", ".csd", ".psb", ".dbd", ".dcl", ".ctl", ".ini", ".cfg",
       ".conf", ".properties", ".toml"].includes(extension) || fileName === ".gitmodules" ||
       ["C++", "C", "SQL"].includes(file.language);
     if (!semanticCandidate) continue;
@@ -442,7 +518,7 @@ export async function buildSemanticGraph(
 
     // 仅对 SQL / DDL 文件做整文件 SQL 模式提取；COBOL 只在 EXEC SQL 块内提取，
     // 避免把 DISPLAY 文本、MOVE 语句和自然语言注释误判为表引用。
-    if (extension === ".sql" || extension === ".ddl") {
+    if (extension === ".sql" || extension === ".ddl" || extension === ".dcl") {
       sqlReferences(content, file.path, fileId, addNamedNode, addEdge, "static-pattern");
     }
 
@@ -542,12 +618,41 @@ export async function buildSemanticGraph(
             });
           }
         }
+        const mqCall = /\bCALL\s+(['"])(MQOPEN|MQPUT|MQGET|MQCLOSE|MQCONN|MQDISC|MQPUT1)\1/i.exec(statement);
+        if (mqCall?.[2]) {
+          const operation = mqCall[2].toUpperCase();
+          const mqService = addNamedNode("service", "IBM MQ", { path: file.path, line: lineNumber },
+            { serviceType: "message-queue" });
+          addEdge(programId, mqService, "invokes",
+            { kind: "cobol", path: file.path, line: lineNumber, detail: "IBM MQ API " + operation }, "medium");
+          unresolved.push({ category: "mq-queue-binding", source: programName,
+            detail: operation + " uses an MQ object handle; queue name requires data-flow or runtime evidence.",
+            path: file.path, line: lineNumber });
+        }
+        const imsCall = /\bCALL\s+(['"])CBLTDLI\1/i.test(statement);
+        if (imsCall) {
+          const database = addNamedNode("database", "IMS", { path: file.path, line: lineNumber },
+            { databaseType: "IMS" });
+          const functionCode = /['"](GU|GN|GNP|ISRT|REPL|DLET)['"]/i.exec(statement)?.[1]?.toUpperCase();
+          if (functionCode) {
+            const writes = ["ISRT", "REPL", "DLET"].includes(functionCode);
+            addEdge(programId, database, writes ? "writes_data" : "reads_data",
+              { kind: "cobol", path: file.path, line: lineNumber,
+                detail: "IMS DL/I " + functionCode }, "medium");
+          } else {
+            addEdge(programId, database, "invokes",
+              { kind: "cobol", path: file.path, line: lineNumber, detail: "IMS DL/I CBLTDLI" }, "medium");
+            unresolved.push({ category: "dynamic-ims-operation", source: programName,
+              detail: "CBLTDLI function code is data-driven and requires data-flow or runtime evidence.",
+              path: file.path, line: lineNumber });
+          }
+        }
         const call = /\bCALL\s+(['"])([^'"]+)\1/i.exec(statement);
-        if (call?.[2]) {
+        if (call?.[2] && !/^(?:MQOPEN|MQPUT|MQGET|MQCLOSE|MQCONN|MQDISC|MQPUT1|CBLTDLI)$/i.test(call[2])) {
           const target = addNamedNode("program", call[2], { path: file.path, line: lineNumber });
           addEdge(programId, target, "invokes",
             { kind: "cobol", path: file.path, line: lineNumber, detail: "COBOL CALL literal" }, "high");
-        } else if (/\bCALL\s+[A-Z0-9-]+/i.test(statement)) {
+        } else if (!call && /\bCALL\s+[A-Z0-9-]+/i.test(statement)) {
           unresolved.push({ category: "dynamic-cobol-call", source: programName,
             detail: "CALL target is data-driven and requires runtime or data-flow resolution.", path: file.path, line: lineNumber });
         }
@@ -564,12 +669,11 @@ export async function buildSemanticGraph(
           addEdge(programId, target, "copies",
             { kind: "cobol", path: file.path, line: lineNumber, detail: "COBOL COPY statement" }, "high");
         }
-        const select = /\bSELECT\s+([A-Z0-9-]+)[\s\S]{0,100}?\bASSIGN\s+TO\s+['"]?([A-Z0-9_.:/-]+)/i.exec(statement);
-        if (select?.[1] && select?.[2]) {
-          const target = addNamedNode("file_resource", select[2], { path: file.path, line: lineNumber },
-            { cobolFileSymbol: select[1] });
-          addEdge(programId, target, "depends_on",
-            { kind: "cobol", path: file.path, line: lineNumber, detail: "SELECT/ASSIGN TO file mapping" }, "high");
+        const cicsStart = /\bSTART\s+TRANSID\s*\(\s*['"]([^'"]+)['"]\s*\)/i.exec(statement);
+        if (cicsStart?.[1]) {
+          const target = addNamedNode("transaction", cicsStart[1], { path: file.path, line: lineNumber });
+          addEdge(programId, target, "triggers",
+            { kind: "cobol", path: file.path, line: lineNumber, detail: "CICS START TRANSID" }, "high");
         }
         const cicsCall = /\b(?:LINK|XCTL)\s+PROGRAM\s*\(\s*['"]([^'"]+)['"]\s*\)/i.exec(statement);
         if (cicsCall?.[1]) {
@@ -577,42 +681,199 @@ export async function buildSemanticGraph(
           addEdge(programId, target, "invokes",
             { kind: "cobol", path: file.path, line: lineNumber, detail: "CICS program transfer" }, "high");
         }
-        const cicsQueue = /\b(WRITEQ|READQ)\s+TS\s+QUEUE\s*\(\s*['"]([^'"]+)['"]\s*\)/i.exec(statement);
-        if (cicsQueue?.[2]) {
-          const target = addNamedNode("queue", cicsQueue[2], { path: file.path, line: lineNumber });
+        const cicsQueue = /\b(WRITEQ|READQ)\s+(TS|TD)\s+QUEUE\s*\(\s*['"]([^'"]+)['"]\s*\)/i.exec(statement);
+        if (cicsQueue?.[3]) {
+          const target = addNamedNode("queue", cicsQueue[3], { path: file.path, line: lineNumber },
+            { queueType: cicsQueue[2]!.toUpperCase() === "TS" ? "temporary-storage" : "transient-data" });
           addEdge(programId, target, cicsQueue[1]!.toUpperCase() === "WRITEQ" ? "publishes" : "subscribes",
-            { kind: "cobol", path: file.path, line: lineNumber, detail: "CICS temporary-storage queue" }, "high");
+            { kind: "cobol", path: file.path, line: lineNumber, detail: "CICS " + cicsQueue[2]!.toUpperCase() + " queue" }, "high");
         }
+      }
+      for (const selection of parseCobolSelects(content)) {
+        const target = addNamedNode("file_resource", selection.target, { path: file.path, line: selection.line },
+          { cobolFileSymbol: selection.name });
+        addEdge(programId, target, "depends_on",
+          { kind: "cobol", path: file.path, line: selection.line,
+            detail: "SELECT " + selection.name + " ASSIGN TO " + selection.target }, "high");
       }
       if (inExecSql) unresolved.push({ category: "incomplete-cobol-sql", source: programName,
         detail: "EXEC SQL block has no END-EXEC in the captured source.", path: file.path, line: execSqlLine });
     }
 
     if (isJcl(file)) {
-      const lines = content.split(/\r?\n/);
-      let activeJob = basename(file.path).replace(/\.[^.]+$/, "");
-      const jobMatch = /^\/\/([A-Z0-9#$@-]+)\s+(?:JOB|PROC)\b/im.exec(content);
-      if (jobMatch?.[1]) activeJob = jobMatch[1];
+      const records = parseJclRecords(content);
+      const jobRecord = records.find((record) => record.operation === "JOB" || record.operation === "PROC");
+      const activeJob = jobRecord?.name ?? basename(file.path).replace(/\.[^.]+$/, "");
       const jobId = addNamedNode("job", activeJob, { path: file.path,
-        ...(jobMatch ? { line: lineAt(content, jobMatch.index) } : {}) }, undefined, true);
-      for (let index = 0; index < lines.length; index += 1) {
-        const lineText = lines[index] ?? "";
-        const lineNumber = index + 1;
-        const exec = /^\/\/([A-Z0-9#$@-]+)\s+EXEC\s+(?:PGM|PROC)=([A-Z0-9#$@.-]+)/i.exec(lineText);
-        if (exec?.[2]) {
-          const target = addNamedNode(/PROC=/i.test(lineText) ? "job" : "program", exec[2],
-            { path: file.path, line: lineNumber }, { ...(exec[1] ? { jclStep: exec[1] } : {}) });
-          addEdge(jobId, target, "invokes",
-            { kind: "jcl", path: file.path, line: lineNumber, detail: "JCL EXEC " + exec[1] }, "high");
+        ...(jobRecord ? { line: jobRecord.line } : {}) }, undefined, true);
+      const symbols = new Map<string, string>();
+      for (const record of records) {
+        if (record.operation !== "SET" && record.operation !== "PROC") continue;
+        for (const item of record.operand.matchAll(/\b([A-Z0-9#$@]+)\s*=\s*([^,\s]+)/gi)) {
+          if (item[1] && item[2]) symbols.set(item[1].toUpperCase(), item[2]);
         }
-        const dd = /^\/\/([A-Z0-9#$@-]+)\s+DD\b.*?\bDSN\s*=\s*([A-Z0-9.$#@-]+)/i.exec(lineText);
-        if (dd?.[2]) {
-          const target = addNamedNode("file_resource", dd[2], { path: file.path, line: lineNumber },
-            { ...(dd[1] ? { jclDdName: dd[1] } : {}) });
-          const disp = /\bDISP\s*=\s*[\[(]?([A-Z]+)/i.exec(lineText)?.[1]?.toUpperCase();
-          const relation = disp === "NEW" || disp === "MOD" ? "writes_file" : "reads_file";
-          addEdge(jobId, target, relation,
-            { kind: "jcl", path: file.path, line: lineNumber, detail: "JCL DD DSN, DISP=" + (disp ?? "default") }, "high");
+      }
+      for (const record of records) {
+        const operand = expandJclSymbols(record.operand, symbols);
+        if (record.operation === "EXEC") {
+          const program = /\bPGM\s*=\s*([A-Z0-9#$@.-]+)/i.exec(operand)?.[1]?.replace(/\.$/, "");
+          const proc = /\bPROC\s*=\s*([A-Z0-9#$@.-]+)/i.exec(operand)?.[1]?.replace(/\.$/, "");
+          const targetName = program ?? proc;
+          if (targetName) {
+            const target = addNamedNode(proc ? "job" : "program", targetName,
+              { path: file.path, line: record.line }, { jclStep: record.name });
+            addEdge(jobId, target, "invokes",
+              { kind: "jcl", path: file.path, line: record.line,
+                detail: "JCL EXEC " + record.name + (proc ? " PROC=" : " PGM=") + targetName }, "high");
+          }
+          if (/&[A-Z0-9#$@]+/i.test(operand)) unresolved.push({
+            category: "jcl-symbolic-parameter", source: activeJob,
+            detail: "EXEC " + record.name + " contains an unresolved symbolic parameter: " + operand,
+            path: file.path, line: record.line,
+          });
+        }
+        if (record.operation === "DD") {
+          const dsn = /\bDSN\s*=\s*[('""]?([A-Z0-9.$#@&-]+)/i.exec(operand)?.[1];
+          if (dsn) {
+            const target = addNamedNode("file_resource", dsn, { path: file.path, line: record.line },
+              { jclDdName: record.name });
+            const disp = /\bDISP\s*=\s*[\[(]?([A-Z]+)/i.exec(operand)?.[1]?.toUpperCase();
+            const relation = disp === "NEW" || disp === "MOD" ? "writes_file" : "reads_file";
+            addEdge(jobId, target, relation,
+              { kind: "jcl", path: file.path, line: record.line,
+                detail: "JCL DD DSN, DISP=" + (disp ?? "default") }, "high");
+          }
+          if (/&[A-Z0-9#$@]+/i.test(operand)) unresolved.push({
+            category: "jcl-symbolic-parameter", source: activeJob,
+            detail: "DD " + record.name + " contains an unresolved symbolic parameter: " + operand,
+            path: file.path, line: record.line,
+          });
+        }
+      }
+    }
+
+    if (extension === ".bms") {
+      const mapset = /^\s*([A-Z0-9#$@-]+)\s+DFHMSD\b/im.exec(content);
+      let mapsetId: string | undefined;
+      if (mapset?.[1]) {
+        mapsetId = addNamedNode("screen", mapset[1], { path: file.path,
+          line: lineAt(content, mapset.index) }, { screenKind: "mapset" }, true);
+      }
+      let activeMap = mapsetId;
+      let mapCount = 0;
+      for (const [index, line] of content.split(/\r?\n/).entries()) {
+        const map = /^\s*([A-Z0-9#$@-]+)\s+DFHMDI\b/i.exec(line);
+        if (map?.[1]) {
+          mapCount += 1;
+          const mapId = addNamedNode("screen", map[1], { path: file.path, line: index + 1 },
+            { screenKind: "map", mapset: mapset?.[1] ?? "" }, true);
+          if (mapsetId) addEdge(mapsetId, mapId, "contains",
+            { kind: "static-pattern", path: file.path, line: index + 1, detail: "BMS mapset contains map" }, "medium");
+          activeMap = mapId;
+        }
+        const field = /^\s*([A-Z0-9#$@-]+)\s+DFHMDF\b/i.exec(line);
+        if (field?.[1] && activeMap) {
+          const fieldId = addNamedNode("symbol", field[1], { path: file.path, line: index + 1 },
+            { language: "BMS", symbolKind: "map-field", map: mapset?.[1] ?? "" }, true);
+          addEdge(activeMap, fieldId, "contains",
+            { kind: "static-pattern", path: file.path, line: index + 1, detail: "BMS map field" }, "medium");
+        }
+      }
+      if (!mapCount && mapsetId) unresolved.push({ category: "bms-map-definition", source: mapset?.[1],
+        detail: "BMS mapset has no named DFHMDI map in the captured source.", path: file.path });
+    }
+
+    if (extension === ".csd") {
+      for (const definition of parseCsdDefinitions(content)) {
+        const attributes = parseMacroOperands(definition.body);
+        const kind: SemanticNodeKind = definition.type === "MAPSET" ? "screen"
+          : definition.type === "PROGRAM" ? "program"
+            : definition.type === "TRANSACTION" ? "transaction"
+              : definition.type === "FILE" ? "file_resource" : "service";
+        const target = addNamedNode(kind, definition.name, { path: file.path, line: definition.line },
+          { csdDefinition: definition.type }, true);
+        const programName = attributes.PROGRAM?.replace(/[()'"]/g, "");
+        if (definition.type === "TRANSACTION" && programName) {
+          const program = addNamedNode("program", programName, { path: file.path, line: definition.line });
+          addEdge(target, program, "invokes",
+            { kind: "static-pattern", path: file.path, line: definition.line, detail: "CICS CSD transaction to program" }, "medium");
+        }
+        const mapsetName = attributes.MAPSET?.replace(/[()'"]/g, "");
+        if (definition.type === "PROGRAM" && mapsetName) {
+          const mapsetNode = addNamedNode("screen", mapsetName, { path: file.path, line: definition.line });
+          addEdge(target, mapsetNode, "depends_on",
+            { kind: "static-pattern", path: file.path, line: definition.line, detail: "CICS CSD program mapset reference" }, "medium");
+        }
+      }
+    }
+
+    if (extension === ".psb") {
+      let activePcb: string | undefined;
+      for (const [index, line] of content.split(/\r?\n/).entries()) {
+        const pcb = /^\s*([A-Z0-9#$@-]+)\s+PCB\b(.*)$/i.exec(line);
+        if (pcb?.[1]) {
+          const attributes = parseMacroOperands(pcb[2] ?? "");
+          activePcb = addNamedNode("pcb", pcb[1], { path: file.path, line: index + 1 },
+            { psbFile: basename(file.path), pcbType: attributes.TYPE ?? "unknown" }, true);
+          const dbdName = attributes.DBDNAME?.replace(/[()'"]/g, "");
+          if (dbdName) {
+            const database = addNamedNode("database", dbdName, { path: file.path, line: index + 1 },
+              { databaseType: "IMS" });
+            addEdge(activePcb, database, "depends_on",
+              { kind: "static-pattern", path: file.path, line: index + 1, detail: "IMS PCB DBDNAME" }, "medium");
+          }
+        }
+        const segment = /^\s*SENSEG\s+NAME\s*=\s*([A-Z0-9#$@-]+)\s*,?\s*(.*)$/i.exec(line);
+        if (segment?.[1]) {
+          const attributes = parseMacroOperands(segment[2] ?? "");
+          const segmentId = addNamedNode("ims_segment", segment[1], { path: file.path, line: index + 1 },
+            { psbFile: basename(file.path) }, true);
+          if (activePcb) addEdge(activePcb, segmentId, "contains",
+            { kind: "static-pattern", path: file.path, line: index + 1, detail: "IMS PSB SENSEG" }, "medium");
+          const parentName = attributes.PARENT?.replace(/[()'"]/g, "");
+          if (parentName && parentName !== "0") {
+            const parent = addNamedNode("ims_segment", parentName, { path: file.path, line: index + 1 });
+            addEdge(parent, segmentId, "contains",
+              { kind: "static-pattern", path: file.path, line: index + 1, detail: "IMS segment parent hierarchy" }, "medium");
+          }
+        }
+      }
+    }
+
+    if (extension === ".dbd") {
+      let databaseId: string | undefined;
+      let parentSegment: string | undefined;
+      for (const [index, line] of content.split(/\r?\n/).entries()) {
+        const dbd = /^\s*DBD\s+NAME\s*=\s*([A-Z0-9#$@-]+)/i.exec(line);
+        if (dbd?.[1]) databaseId = addNamedNode("database", dbd[1], { path: file.path, line: index + 1 },
+          { databaseType: "IMS" }, true);
+        const segment = /^\s*SEGM\s+NAME\s*=\s*([A-Z0-9#$@-]+)\s*,?\s*(.*)$/i.exec(line);
+        if (segment?.[1]) {
+          const attributes = parseMacroOperands(segment[2] ?? "");
+          parentSegment = addNamedNode("ims_segment", segment[1], { path: file.path, line: index + 1 },
+            { dbdFile: basename(file.path) }, true);
+          if (databaseId) addEdge(databaseId, parentSegment, "contains",
+            { kind: "static-pattern", path: file.path, line: index + 1, detail: "IMS DBD segment" }, "medium");
+          const parentName = attributes.PARENT?.replace(/[()'"]/g, "");
+          if (parentName && parentName !== "0") {
+            const parent = addNamedNode("ims_segment", parentName, { path: file.path, line: index + 1 });
+            addEdge(parent, parentSegment, "contains",
+              { kind: "static-pattern", path: file.path, line: index + 1, detail: "IMS DBD segment parent" }, "medium");
+          }
+        }
+        const field = /^\s*FIELD\s+NAME=\(\s*([A-Z0-9#$@-]+)/i.exec(line);
+        if (field?.[1] && parentSegment) {
+          const fieldId = addNamedNode("symbol", parentSegment + "." + field[1],
+            { path: file.path, line: index + 1 }, { symbolKind: "ims-field", language: "IMS" }, true);
+          addEdge(parentSegment, fieldId, "contains",
+            { kind: "static-pattern", path: file.path, line: index + 1, detail: "IMS DBD field" }, "medium");
+        }
+        const child = /^\s*LCHILD\s+NAME=\(\s*([A-Z0-9#$@-]+)\s*,\s*([A-Z0-9#$@-]+)/i.exec(line);
+        if (child?.[2] && databaseId) {
+          const targetDatabase = addNamedNode("database", child[2], { path: file.path, line: index + 1 },
+            { databaseType: "IMS" });
+          addEdge(databaseId, targetDatabase, "depends_on",
+            { kind: "static-pattern", path: file.path, line: index + 1, detail: "IMS DBD logical child database" }, "medium");
         }
       }
     }

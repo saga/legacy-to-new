@@ -57,6 +57,14 @@ test("CardDemo 固定版本的 COBOL 与 Copybook 语料可进入正式 AST 流�
   const ast = await analyzeRepositoryAst(root, snapshot);
   const parsed = ast.files.filter((file) => file.language === "cobol");
   const successfullyParsed = parsed.filter((file) => file.status === "parsed");
+  const syntaxErrors = parsed.filter((file) => file.status === "syntax_error");
+  process.stdout.write(
+    "CardDemo 解析诊断：文件 " + cobolFiles.length +
+    "，已处理 " + parsed.length + "，成功 " + successfullyParsed.length +
+    "，语法错误 " + syntaxErrors.length + "\n" +
+    syntaxErrors.slice(0, 16).map((file) =>
+      file.path + ": " + file.diagnostics.slice(0, 5).join(" | ")).join("\n") + "\n",
+  );
   assert.ok(parsed.length >= 80, "AST 应实际处理大部分 COBOL / Copybook 文件");
   assert.ok(successfullyParsed.length >= Math.floor(cobolFiles.length * 0.5),
     "至少一半的 COBOL / Copybook 文件应通过语法解析");

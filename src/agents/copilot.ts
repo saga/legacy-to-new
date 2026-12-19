@@ -29,7 +29,7 @@ export class CopilotProvider implements AgentProvider {
   readonly id = "copilot" as const;
 
   async generateText(request: TextGenerationRequest): Promise<TextGenerationResult> {
-    if (request.signal?.aborted) throw new Error("Copilot request was aborted before startup");
+    if (request.signal?.aborted) throw new Error("Copilot 请求在启动前已取消");
 
     const startedAt = Date.now();
     const timeoutMs = request.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -49,18 +49,18 @@ export class CopilotProvider implements AgentProvider {
       if (session) void session.abort().catch(() => undefined);
       rejectAbort?.(reason);
     };
-    const onAbort = (): void => abortRequest(new Error("Copilot request was aborted"));
+    const onAbort = (): void => abortRequest(new Error("Copilot 请求已取消"));
 
     try {
       request.signal?.addEventListener("abort", onAbort, { once: true });
       timeout = setTimeout(
-        () => abortRequest(new Error("Copilot request timed out after " + timeoutMs + "ms")),
+        () => abortRequest(new Error("Copilot 请求超时，超过时间限制：" + timeoutMs + "ms")),
         timeoutMs,
       );
 
       operation = (async (): Promise<CopilotMessage> => {
         await client.start();
-        if (abortRequested) throw new Error("Copilot request was aborted during startup");
+        if (abortRequested) throw new Error("Copilot 请求在启动过程中已取消");
 
         session = await client.createSession({
           model: request.model ?? "auto",
@@ -68,7 +68,7 @@ export class CopilotProvider implements AgentProvider {
         });
         if (abortRequested) {
           await session.abort().catch(() => undefined);
-          throw new Error("Copilot request was aborted during session creation");
+          throw new Error("Copilot 请求已取消 during session creation");
         }
 
         return await session.sendAndWait(
@@ -80,7 +80,7 @@ export class CopilotProvider implements AgentProvider {
       const response = await Promise.race([operation, abortPromise]);
       const content = (response as unknown as { data?: { content?: unknown } } | undefined)?.data?.content;
       if (typeof content !== "string" || !content.trim()) {
-        throw new Error("Copilot completed without an assistant text response");
+        throw new Error("Copilot 未返回可用的助手文本响应");
       }
 
       return {

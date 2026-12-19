@@ -17,6 +17,7 @@ module.exports = grammar({
 
     _source_item: ($) => choice(
       $.division_header,
+      $.identification_clause,
       $.program_id_clause,
       $.select_clause,
       $.file_description_entry,
@@ -41,6 +42,17 @@ module.exports = grammar({
       ),
       optional(seq(kw("USING"), commaSep1($.identifier))),
       optional(seq(kw("RETURNING"), $.identifier)),
+      ".",
+    ),
+
+    identification_clause: ($) => seq(
+      choice(
+        kw("AUTHOR"), kw("DATE-WRITTEN"), kw("DATE-COMPILED"),
+        kw("INSTALLATION"), kw("REMARKS"), kw("SECURITY"),
+        kw("SOURCE-COMPUTER"), kw("OBJECT-COMPUTER"),
+      ),
+      ".",
+      repeat(choice($.identifier, $.literal, $.integer, $.punctuation)),
       ".",
     ),
 
@@ -80,7 +92,7 @@ module.exports = grammar({
       ".",
     ),
 
-    level_number: ($) => token(prec(3, /(?:0[1-9]|[1-4][0-9]|66|77|88)/)),
+    level_number: ($) => token(prec(3, /(?:0[1-9]|[1-4][0-9]|66|77|78|88)/)),
     filler: ($) => kw("FILLER"),
 
     _data_clause: ($) => choice(
@@ -95,6 +107,7 @@ module.exports = grammar({
       $.external_clause,
       $.global_clause,
       $.based_clause,
+      $.renames_clause,
       $.blank_when_zero_clause,
     ),
 
@@ -124,7 +137,10 @@ module.exports = grammar({
       choice(kw("VALUE"), kw("VALUES")),
       optional(kw("IS")),
       $.expression,
-      repeat(seq(kw("THRU"), $.expression)),
+      repeat(choice(
+        seq(kw("THRU"), $.expression),
+        $.expression,
+      )),
     ),
 
     redefines_clause: ($) => seq(kw("REDEFINES"), $.identifier),
@@ -149,6 +165,7 @@ module.exports = grammar({
     global_clause: ($) => kw("GLOBAL"),
     based_clause: ($) => kw("BASED"),
     blank_when_zero_clause: ($) => seq(kw("BLANK"), kw("WHEN"), kw("ZERO")),
+    renames_clause: ($) => seq(kw("RENAMES"), $.identifier, optional(seq(kw("THRU"), $.identifier))),
 
     copy_statement: ($) => seq(
       kw("COPY"),

@@ -348,6 +348,26 @@ export async function completeTask(
   await persist(state);
 }
 
+/**
+ * 只从与指定工件路径完全匹配的审批证据中读取摘要，防止其他审批文件的哈希被误用。
+ */
+export function findApprovedArtifactDigest(
+  evidence: readonly string[],
+  artifactName: string,
+): string | undefined {
+  const relativePath = artifactName.replace(/^\.legacy-modernization\//, "");
+  const marker = ".legacy-modernization/" + relativePath;
+  for (const item of evidence) {
+    const index = item.indexOf(marker);
+    if (index < 0 || (index > 0 && !/\s/.test(item[index - 1] ?? ""))) continue;
+    const suffix = item.slice(index + marker.length);
+    if (!/^\s+/.test(suffix)) continue;
+    const digest = /^\s+sha256:([a-f0-9]{64})(?:\s|[；;]|$)/i.exec(suffix)?.[1];
+    if (digest) return digest.toLowerCase();
+  }
+  return undefined;
+}
+
 export async function approveTask(state: WorkspaceState, taskId: string, evidence: string): Promise<void> {
   const task = findTask(state, taskId);
   if (task.mode !== "human") throw new Error("只有人工审阅任务才能由人工批准：" + taskId);

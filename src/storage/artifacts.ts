@@ -1,4 +1,4 @@
-import { mkdir, lstat, readFile, rename, writeFile, appendFile, unlink, stat } from "node:fs/promises";
+import { mkdir, lstat, readFile, rename, writeFile, appendFile, unlink, stat, rm } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -196,6 +196,14 @@ export async function removeWorkspaceFile(rootPath: string, relativePath: string
   await unlink(path).catch((error: unknown) => {
     if (!error || typeof error !== "object" || !("code" in error) || error.code !== "ENOENT") throw error;
   });
+}
+
+/** 安全删除工作区内的目录；逐级拒绝符号链接，避免删除路径逃逸。 */
+export async function removeWorkspaceDirectory(rootPath: string, relativePath: string): Promise<void> {
+  workspaceFilePath(rootPath, relativePath + "/.workspace-delete-check");
+  const directory = await ensureSafeDirectory(rootPath, ARTIFACT_DIRECTORY + "/" + relativePath, false);
+  if (!directory) return;
+  await rm(directory, { recursive: true, force: true });
 }
 
 export async function appendWorkspaceFile(rootPath: string, relativePath: string, content: string): Promise<string> {

@@ -15,7 +15,7 @@ import { loadCapabilitySkill, loadWorkflowSkill } from "./skills/loader.js";
 import { readArtifact } from "./storage/artifacts.js";
 import { describeError, RunLogger } from "./observability/run-logger.js";
 import {
-  approveTask, completeTask, initializeWorkspace, loadWorkspace, markCheckDone,
+  approveTask, completeTask, findApprovedArtifactDigest, initializeWorkspace, loadWorkspace, markCheckDone,
   startTask, writeWorkspaceArtifact, invalidateTasksFrom, resetInProgressTasks,
 } from "./workspace/store.js";
 import type { WorkflowStepDefinition } from "./workspace/types.js";
@@ -106,9 +106,10 @@ async function assertApprovalFresh(
   const root = state.context.target.root;
   const task = state.tasks.tasks.find((item) => item.id === taskId);
   const artifact = await readArtifact(root, artifactName);
-  const expected = task?.checks.flatMap((check) => check.evidence)
-    .map((evidence) => /sha256:([a-f0-9]{64})/i.exec(evidence)?.[1])
-    .find(Boolean);
+  const approvalEvidence = task?.checks
+    .filter((check) => check.required && check.status === "done")
+    .flatMap((check) => check.evidence) ?? [];
+  const expected = findApprovedArtifactDigest(approvalEvidence, artifactName);
   if (!artifact || !expected) {
     const stage = taskId === "preflight-review" ? "preflight" : taskId === "assessment-review" ? "assessment" : "plan";
     throw new Error("缺少与当前文件绑定的审批记录。请重新执行 npm run dev -- approve " + stage + " " + root + "。");
