@@ -76,7 +76,7 @@ test("human approval is a separate required task and disabled execution stays bl
     const execution = state.tasks.tasks.find((task) => task.id === "controlled-execution");
     assert.equal(execution?.enabled, false);
     assert.equal(execution?.status, "blocked");
-    await assert.rejects(startTask(state, "controlled-execution"), /disabled/);
+    await assert.rejects(startTask(state, "controlled-execution"), /该任务尚未启用/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
