@@ -17,7 +17,8 @@ COPY CUSTOMER-REC.
 ---
 (source_file
   (copy_statement
-    (identifier)))
+    copybook: (identifier))
+  (sentence_terminator))
 
 ==================
 固定格式前缀
