@@ -232,7 +232,7 @@ async function generateForPurpose(
 async function runSpecialists(
   specs: SpecialistSpec[], workflowInstructions: string, skillInstructions: string,
   provider: AgentProvider, config: AppConfig, options: AgentRunOptions | undefined,
-  stage: string, rootPath: string,
+  stage: string, rootPath: string, parentSpanId?: string,
 ): Promise<SpecialistResult[]> {
   const maxParallel = Math.max(1, Math.min(options?.maxParallelAgents ?? 3, specs.length));
   const maxSummaryChars = options?.maxSummaryChars ?? 6_000;
@@ -251,7 +251,7 @@ async function runSpecialists(
       ].join("\n\n");
       const generated = await generateForPurpose(
         spec.purpose, prompt, skillInstructions, provider, config, options,
-        { stage, cwd: rootPath, inputRefs: [rootPath], maxSummaryChars },
+        { stage, cwd: rootPath, inputRefs: [rootPath], parentSpanId, maxSummaryChars },
       );
       results[index] = {
         purpose: spec.purpose, title: spec.title,
@@ -328,7 +328,7 @@ export async function createAssessment(
     contextPolicy: "role-scoped-evidence-no-shared-history",
   });
   const results = await runSpecialists(specialists, workflowInstructions, assessmentSkill,
-    provider, config, options, "modernization-assessment", rootPath);
+    provider, config, options, "modernization-assessment", rootPath, parentSpanId);
   await options?.logger?.emit("stage.subagents.completed", {
     stage: "modernization-assessment", spanId: parentSpanId,
     specialists: results.map((item) => ({ purpose: item.purpose, provider: item.provider,
@@ -397,7 +397,7 @@ export async function createMigrationPlan(
     contextPolicy: "role-scoped-evidence-no-shared-history",
   });
   const results = await runSpecialists(specialists, workflowInstructions, planningSkill,
-    provider, config, options, "migration-planning", rootPath);
+    provider, config, options, "migration-planning", rootPath, parentSpanId);
   await options?.logger?.emit("stage.subagents.completed", {
     stage: "migration-planning", spanId: parentSpanId,
     specialists: results.map((item) => ({ purpose: item.purpose, provider: item.provider,
