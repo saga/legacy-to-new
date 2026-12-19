@@ -10,8 +10,8 @@ export function prepareCobolSource(source: string): string {
         return " ".repeat(line.length);
       }
       // 第 73 至 80 列是识别区，不进入编译源码；续行内容保留。
-      const sourceArea = body.slice(0, 66);
-      const identificationArea = body.slice(66);
+      const sourceArea = body.slice(0, 65);
+      const identificationArea = body.slice(65);
       return "       " + sourceArea + " ".repeat(identificationArea.length);
     });
 }

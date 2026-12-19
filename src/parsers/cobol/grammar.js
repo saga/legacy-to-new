@@ -201,9 +201,10 @@ module.exports = grammar({
     ),
 
     _exec_token: ($) => choice(
-      $.exec_identifier, $.literal, $.integer, $.operator, $.punctuation, "(", ")",
+      $.exec_identifier, $.literal, $.integer, $.operator, $.punctuation, "(", ")", $.exec_other,
     ),
-    exec_identifier: ($) => token(prec(-1, /[A-Za-z_][A-Za-z0-9_]*/)),
+    exec_identifier: ($) => token(prec(1, /[A-Za-z_][A-Za-z0-9_-]*/)),
+    exec_other: ($) => token(prec(-2, /[^\s'"]+/)),
 
     compiler_directive: ($) => choice(
       kw("CBL"), kw("PROCESS"), kw(">>SOURCE"), kw(">>DEFINE"), kw(">>IF"), kw(">>END-IF"),
@@ -338,7 +339,7 @@ module.exports = grammar({
       kw("HIGH-VALUE"), kw("HIGH-VALUES"), kw("LOW-VALUE"), kw("LOW-VALUES"),
       kw("QUOTE"), kw("QUOTES"), kw("NULL"), kw("NULLS"),
     ),
-    identifier: ($) => /[A-Za-z][A-Za-z0-9-]*/,
+    identifier: ($) => token(prec(-1, /[A-Za-z0-9_][A-Za-z0-9_-]*/)),
     operator: ($) => choice(
       "+", "-", "*", "/", "**", "=", "<", ">", "<=", ">=", "<>",
       kw("AND"), kw("OR"), kw("NOT"), kw("IS"), kw("EQUAL"), kw("GREATER"), kw("LESS"),

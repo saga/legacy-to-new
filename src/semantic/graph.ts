@@ -355,6 +355,14 @@ function parseMacroOperands(line: string): Record<string, string> {
   return result;
 }
 
+function parseCsdAttributes(content: string): Record<string, string> {
+  const attributes: Record<string, string> = {};
+  for (const match of content.matchAll(/([A-Z0-9#$@-]+)\s*\(\s*([^)]*)\s*\)/gi)) {
+    if (match[1] && match[2]) attributes[match[1].toUpperCase()] = cleanName(match[2]);
+  }
+  return attributes;
+}
+
 function parseCsdDefinitions(content: string): Array<{ type: string; name: string; body: string; line: number }> {
   const definitions: Array<{ type: string; name: string; body: string; line: number }> = [];
   let active: { type: string; name: string; body: string; line: number } | undefined;
@@ -794,7 +802,7 @@ export async function buildSemanticGraph(
 
     if (extension === ".csd") {
       for (const definition of parseCsdDefinitions(content)) {
-        const attributes = parseMacroOperands(definition.body);
+        const attributes = parseCsdAttributes(definition.body);
         const kind: SemanticNodeKind = definition.type === "MAPSET" ? "screen"
           : definition.type === "PROGRAM" ? "program"
             : definition.type === "TRANSACTION" ? "transaction"

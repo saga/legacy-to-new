@@ -200,7 +200,7 @@ export async function removeWorkspaceFile(rootPath: string, relativePath: string
 
 /** 安全删除工作区内的目录；逐级拒绝符号链接，避免删除路径逃逸。 */
 export async function removeWorkspaceDirectory(rootPath: string, relativePath: string): Promise<void> {
-  workspaceFilePath(rootPath, relativePath + "/.workspace-delete-check");
+  checkedSegments(relativePath);
   const directory = await ensureSafeDirectory(rootPath, ARTIFACT_DIRECTORY + "/" + relativePath, false);
   if (!directory) return;
   await rm(directory, { recursive: true, force: true });

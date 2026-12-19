@@ -62,10 +62,10 @@ test("自有 COBOL WASM 可由当前 web-tree-sitter 加载并解析样例", {
 });
 
 test("固定格式预处理保留位置并清空第 73 至 80 列识别区", () => {
-  const sourceLine = "000100 " + "DISPLAY 'X'.".padEnd(66, " ") + "SEQ00001";
-  const prepared = prepareCobolSource(sourceLine + "\\n");
+  const sourceLine = "000100 " + "DISPLAY 'X'.".padEnd(65, " ") + "SEQ00001";
+  const prepared = prepareCobolSource(sourceLine + "\n");
   assert.equal(prepared.length, sourceLine.length + 1);
   assert.equal(prepared.slice(0, 7), "       ");
   assert.equal(prepared.slice(72, 80), "        ");
-  assert.equal(prepared.split("\\n").length, 2);
+  assert.equal(prepared.split("\n").length, 2);
 });
