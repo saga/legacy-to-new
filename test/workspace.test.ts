@@ -29,7 +29,7 @@ test("working folder has context, dependency-aware tasks, and an entity graph", 
     assert.deepEqual(emptyGraph.relations, []);
     assert.ok(await readArtifact(root, "context.json"));
 
-    await assert.rejects(startTask(state, "static-ast-analysis"), /blocked by: repository-discovery/);
+    await assert.rejects(startTask(state, "static-ast-analysis"), /尚未满足依赖：repository-discovery/);
     await startTask(state, "repository-discovery");
     await markCheckDone(state, "repository-discovery", "discovery-written", [".legacy-modernization/discovery.json"]);
     await completeTask(state, "repository-discovery");
@@ -64,7 +64,7 @@ test("human approval is a separate required task and disabled execution stays bl
     await startTask(state, "entity-graph");
     await markCheckDone(state, "entity-graph", "entities-written", ["entities.json"]);
     await completeTask(state, "entity-graph");
-    await assert.rejects(startTask(state, "assessment"), /blocked by: preflight-review/);
+    await assert.rejects(startTask(state, "assessment"), /尚未满足依赖：preflight-review/);
     await approveTask(state, "preflight-review", "PREFLIGHT.md manually completed and approved");
     assert.equal((await loadWorkspace(root)).context.preflight.status, "approved");
     await startTask(state, "assessment");
