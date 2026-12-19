@@ -6,7 +6,7 @@
 
 `semantic-graph.json` is an independent evidence overlay. Each edge has a type, evidence channel, revision/location and confidence. Compiler/LSP edges are imported from an external normalized index; runtime edges are imported from an approved OpenTelemetry capture; static-pattern and COBOL/JCL extractors are deliberately marked as candidates. The overlay does not rewrite the original AST graph.
 
-Run it after discovery or shard analysis:
+Run it after discovery or shard analysis. The `semantic` command reads the existing `.legacy-modernization/discovery.json` and `ast.json`; it does not silently launch a new repository scan or rebuild shards. For a large source tree, run `shard` first so the discovery and AST artefacts represent the sharded analysis:
 
 ```bash
 npm run shard -- /path/to/repository
