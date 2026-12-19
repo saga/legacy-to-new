@@ -210,8 +210,7 @@ module.exports = grammar({
     ),
 
     move_statement: ($) => seq(
-      kw("MOVE"), $.expression, kw("TO"), commaSep1($.expression),
-      optional(kw("CORRESPONDING")),
+      kw("MOVE"), optional(kw("CORRESPONDING")), $.expression, kw("TO"), commaSep1($.expression),
     ),
 
     if_statement: ($) => seq(
