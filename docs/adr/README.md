@@ -12,3 +12,4 @@
 | [ADR-0006](0006-chinese-first-party-documentation.md) | 自有文档和注释统一使用简体中文 | 已接受 |
 
 新增决策时，复制相邻编号并记录背景、决策、替代方案、后果和状态。不要覆盖已接受 ADR 的历史结论；后续变化应新增 ADR 并注明取代关系。
+- [ADR-0007：覆盖率门禁与部分完成状态](0007-parser-coverage-and-partial-tasks.md)
