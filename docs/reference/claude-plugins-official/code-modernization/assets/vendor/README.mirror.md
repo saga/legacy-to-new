@@ -13,4 +13,4 @@ Run from this directory to recreate the original file:
 cat mermaid.min.js.parts/part-* > mermaid.min.js
 ```
 
-The split only avoids a single-file content limit in the repository transport. Do not edit individual fragments. The upstream license is in `../LICENSE-mermaid.txt`; the plugin-wide Apache-2.0 license is at the mirrored plugin root.
+The split only avoids a single-file content limit in the repository transport. Do not edit individual fragments. The upstream license is in `LICENSE-mermaid.txt`; the plugin-wide Apache-2.0 license is at the mirrored plugin root.
