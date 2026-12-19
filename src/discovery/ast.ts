@@ -283,7 +283,7 @@ function extractImportSpecifiers(text: string, grammar: string, nodeType: string
   if (!source) return [];
 
   if (grammar === "cobol") {
-    const copy = source.match(/^\\s*COPY\\s+([A-Za-z0-9-]+)/i);
+    const copy = source.match(/^\s*COPY\s+([A-Za-z0-9-]+)/i);
     return copy?.[1] ? [copy[1]] : [];
   }
   if (grammar === "python") {
