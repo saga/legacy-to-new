@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "modernization/**"]
+    branches: [main, "modernization/**", "feat/**"]
   pull_request:
     branches: [main, "fix/**"]
 
