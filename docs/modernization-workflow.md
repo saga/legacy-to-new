@@ -9,7 +9,7 @@ The authoritative process lives under skills/:
 - The CLI validates the Skill graph, initializes tasks.json, enforces dependency and approval gates, invokes deterministic analyzers, and records evidence.
 - Provider SDKs are text-generation runtimes only. They do not own workflow state, approvals, or artifacts.
 
-Do not encode product policy only in TypeScript branches or prompts. Change the relevant Skill and its tests when changing workflow behaviour. Keep deterministic orchestration in TypeScript/JavaScript and use Python where its standard library provides a useful parser or analysis tool.
+Do not encode product policy only in TypeScript branches or prompts. Change the relevant Skill and its tests when changing workflow behaviour. Keep deterministic orchestration in TypeScript/JavaScript and prefer maintained parser/grammar packages over hand-written language parsers. Python may still be used for specialized offline analysis, but it is not a required runtime for source parsing.
 
 ## 2. Current runnable lifecycle
 
@@ -17,7 +17,7 @@ The CLI currently supports the following path:
 
 1. **Workspace initialization** — create schema-v2 control files, decision records, evidence directories, and an empty entity graph.
 2. **Repository inventory** — bounded, read-only file/configuration inventory.
-3. **Static AST analysis** — no LLM, no network, no target script execution, and no builds. TypeScript/JavaScript/JSX/TSX use the TypeScript Compiler API; Python uses stdlib ast. Unsupported extensions and parse failures remain explicit.
+3. **Static AST analysis** — no LLM, target script execution, or builds. Supported languages use the official `web-tree-sitter` WASM binding and prebuilt grammar/query bundle from `tree-sitter-wasm`; unsupported extensions and parse failures remain explicit.
 4. **Entity graph** — deterministic files/symbols/packages/references with typed relations, aliases, and source provenance.
 5. **Preflight human approval** — before any model-assisted assessment, a human completes PREFLIGHT.md and approves the scope, toolchain, environment, source revision, history, owners, and prohibited actions.
 6. **Assessment** — the LLM interprets compact parser/graph evidence and bounded, redacted excerpts. It separates facts, hypotheses, unknowns, risks, and possible tracks.
@@ -28,7 +28,7 @@ The CLI currently supports the following path:
 Command sequence:
 
 ~~~bash
-npm install
+npm ci
 npm run init -- /path/to/legacy-repository
 npm run discover -- /path/to/legacy-repository
 
@@ -92,10 +92,11 @@ A task is done only when every required check is done, every required check has 
 
 1. **Repository inventory** — TypeScript file walking and manifest rules identify source/configuration files, exclude generated/dependency/secret files, and record truncation.
 2. **Static AST parsing** — no LLM, network, package scripts, compiler builds, or execution of target source code.
-   - TypeScript / JavaScript / TSX / JSX: TypeScript Compiler API from the typescript runtime dependency (npm alias to @typescript/typescript6).
-   - Python: Python standard-library ast through a bounded local subprocess.
-   - Other extensions are recorded unsupported until an explicit tested AST or Tree-sitter grammar/parser adapter is installed. Never imply the file was parsed.
-   - TypeScript 7's native tsc is retained via the @typescript/native alias; the TypeScript 6 compatibility API is imported only for AST traversal.
+   - Supported languages: `web-tree-sitter` WASM runtime plus prebuilt grammars and `tags.scm` queries from `tree-sitter-wasm`.
+   - Symbol extraction uses maintained grammar tags queries where available; TypeScript / TSX have an additional standard Tree-sitter query for declarations and calls.
+   - Import nodes are identified from the syntax tree, with language-specific module literal extraction.
+   - Unsupported extensions and missing grammar assets are recorded in `ast.json`. A grammar without a tags query may provide syntax parsing without complete symbol/call extraction.
+   - TypeScript is a development dependency for build/typecheck only; there is no compiler-API parser alias or required Python AST subprocess.
 3. **Entity graph** — deterministic construction from file inventory and AST facts. Relations include contains, imports, depends_on, and calls.
 4. **Human preflight** — a read-only source scan can precede preflight, but no model assessment or command execution may proceed until the owner confirms the boundary and permitted actions.
 5. **Semantic assessment** — only then may a configured provider receive compact AST/graph summaries and bounded, redacted source excerpts.
@@ -142,9 +143,8 @@ Quarantine secret-bearing paths/values before scan, logs, reports, or prompts. U
 | Work | Preferred implementation |
 |---|---|
 | File walking, exclusions, manifests, language/build detection | TypeScript |
-| Syntax parsing for JS/TS | TypeScript Compiler API |
-| Syntax parsing for Python | Python ast |
-| Other languages | Tested dedicated AST or Tree-sitter grammar adapter |
+| Syntax parsing for supported languages | Tree-sitter WASM + maintained grammar/tag queries |
+| Languages without bundled grammar/query coverage | Explicitly unsupported or syntax-only; never claim semantic resolution |
 | Stable IDs, aliases, import resolution, relation graph | TypeScript |
 | Task dependencies, progress, required checks, approval gates | TypeScript |
 | Path validation, redaction, JSON validation, artifact writes, hashes | TypeScript |

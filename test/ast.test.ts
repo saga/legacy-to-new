@@ -7,7 +7,7 @@ import { analyzeRepositoryAst } from "../src/discovery/ast.js";
 import { buildEntityGraph } from "../src/discovery/entity-graph.js";
 import { scanRepository } from "../src/discovery/scanner.js";
 
-test("AST analysis runs locally before LLM and builds a provenance-backed entity graph", async () => {
+test("Tree-sitter parses multiple languages and builds a provenance-backed entity graph", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-ast-"));
   try {
     await mkdir(join(root, "src"), { recursive: true });
@@ -24,20 +24,39 @@ test("AST analysis runs locally before LLM and builds a provenance-backed entity
       "    return str(value)",
       "",
     ].join("\n"));
+    await writeFile(join(root, "Worker.java"), [
+      "import java.util.List;",
+      "public class Worker {",
+      "  public void run() {}",
+      "}",
+      "",
+    ].join("\n"));
 
     const snapshot = await scanRepository(root);
     const ast = await analyzeRepositoryAst(root, snapshot);
-    assert.equal(ast.candidateFiles, 3);
-    assert.equal(ast.analyzedFiles, 3);
-    assert.equal(ast.files.find((file) => file.path === "src/main.ts")?.status, "parsed");
-    assert.ok(ast.files.find((file) => file.path === "src/main.ts")?.symbols.some((symbol) => symbol.name === "Application"));
-    assert.ok(ast.files.find((file) => file.path === "src/main.ts")?.imports.some((item) => item.specifier === "./util"));
+    assert.equal(ast.candidateFiles, 4);
+    assert.equal(ast.analyzedFiles, 4);
+    assert.equal(ast.parsedFiles, 4);
+    assert.equal(ast.generator, "tree-sitter-wasm");
+
+    const typescript = ast.files.find((file) => file.path === "src/main.ts");
+    assert.equal(typescript?.parser, "tree-sitter");
+    assert.equal(typescript?.status, "parsed");
+    assert.ok(typescript?.symbols.some((symbol) => symbol.name === "Application" && symbol.kind === "class"));
+    assert.ok(typescript?.imports.some((item) => item.specifier === "./util"));
+
     const python = ast.files.find((file) => file.path === "worker.py");
-    assert.ok(python);
-    assert.ok(python.status === "parsed" || python.status === "parser_error");
+    assert.equal(python?.status, "parsed");
+    assert.ok(python?.symbols.some((symbol) => symbol.name === "run_job"));
+
+    const java = ast.files.find((file) => file.path === "Worker.java");
+    assert.equal(java?.status, "parsed");
+    assert.ok(java?.symbols.some((symbol) => symbol.name === "Worker" && symbol.kind === "class"));
+    assert.ok(java?.imports.some((item) => item.specifier === "java.util.List"));
 
     const graph = buildEntityGraph(snapshot, ast);
     assert.ok(graph.entities.some((entity) => entity.type === "symbol" && entity.name === "Application"));
+    assert.ok(graph.entities.some((entity) => entity.type === "symbol" && entity.name === "Worker"));
     assert.ok(graph.relations.some((relation) => relation.type === "contains"));
     assert.ok(graph.relations.some((relation) => relation.type === "imports"));
     const appEntity = graph.entities.find((entity) => entity.name === "Application");
@@ -48,7 +67,7 @@ test("AST analysis runs locally before LLM and builds a provenance-backed entity
   }
 });
 
-test("AST parser records syntax errors instead of silently treating them as valid", async () => {
+test("Tree-sitter records syntax errors instead of silently treating them as valid", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-ast-invalid-"));
   try {
     await writeFile(join(root, "broken.ts"), "export function {\n");
