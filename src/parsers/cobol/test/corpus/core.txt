@@ -1,0 +1,32 @@
+==================
+Division 标题
+==================
+IDENTIFICATION DIVISION.
+DATA DIVISION.
+PROCEDURE DIVISION.
+---
+(source_file
+  (division_header)
+  (division_header)
+  (division_header))
+
+==================
+COPY 引用
+==================
+COPY CUSTOMER-REC.
+---
+(source_file
+  (copy_statement
+    (identifier)))
+
+==================
+固定格式前缀
+==================
+000100 IDENTIFICATION DIVISION.
+000200 DATA DIVISION.
+000300 PROCEDURE DIVISION.
+---
+(source_file
+  (division_header)
+  (division_header)
+  (division_header))
