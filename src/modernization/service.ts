@@ -3,6 +3,7 @@ import type { AgentExecution, AgentProvider, AgentResolver, AgentSelection, Text
 import type { AppConfig } from "../config.js";
 import type { AstFileResult, AstSnapshot } from "../discovery/ast.js";
 import type { EntityGraph } from "../discovery/entity-graph.js";
+import type { SemanticGraph } from "../semantic/graph.js";
 import { collectContextFiles, redactSensitiveValues, type DiscoverySnapshot } from "../discovery/scanner.js";
 import { readArtifact, readWorkspaceFile } from "../storage/artifacts.js";
 import { describeError, type RunLogger } from "../observability/run-logger.js";
@@ -12,6 +13,7 @@ export interface AgentRunOptions {
   logger?: RunLogger;
   maxParallelAgents?: number;
   maxSummaryChars?: number;
+  semanticGraph?: SemanticGraph;
 }
 interface SpecialistSpec {
   purpose: string;
@@ -132,6 +134,23 @@ function compactEntities(graph: EntityGraph): CompactEntityEvidence {
         omitted: Math.max(0, graph.relations.length - relations.length) },
     },
     truncated: entities.length < graph.entities.length || relations.length < graph.relations.length,
+  };
+}
+function compactSemanticEvidence(graph: SemanticGraph): Record<string, unknown> {
+  const nodes = sample(graph.nodes, 500);
+  const edges = sample(graph.edges, 900);
+  const cobolFindings = sample(graph.cobolFindings, 300);
+  const unresolved = sample(graph.unresolved, 200);
+  return {
+    stats: graph.stats, coverage: graph.coverage, nodes, edges, cobolFindings, unresolved,
+    included: { nodes: nodes.length, edges: edges.length, cobolFindings: cobolFindings.length, unresolved: unresolved.length },
+    omitted: {
+      nodes: Math.max(0, graph.nodes.length - nodes.length),
+      edges: Math.max(0, graph.edges.length - edges.length),
+      cobolFindings: Math.max(0, graph.cobolFindings.length - cobolFindings.length),
+      unresolved: Math.max(0, graph.unresolved.length - unresolved.length),
+    },
+    note: "Semantic evidence is provenance-labelled. Static patterns and COBOL findings are candidates, not compiler proof or owner-approved business rules.",
   };
 }
 function coverageFacts(
@@ -285,8 +304,10 @@ export async function createAssessment(
     readArtifact(rootPath, "INTENT.md"), readArtifact(rootPath, "PREFLIGHT.md"),
   ]);
   const inventory = compactDiscovery(snapshot), astPack = compactAst(ast), graphPack = compactEntities(entities);
+  const semanticPack = options?.semanticGraph ? compactSemanticEvidence(options.semanticGraph) : "Not generated; run semantic analysis to add semantic evidence.";
   const shared = {
     inventory, coverage: coverageFacts(snapshot, ast, entities, contextFiles.length),
+    semanticEvidence: semanticPack,
     scope: {
       intent: redactSensitiveValues(intent ?? "INTENT.md is unavailable."),
       preflight: redactSensitiveValues(preflight ?? "PREFLIGHT.md is unavailable."),
@@ -306,18 +327,23 @@ export async function createAssessment(
       purpose: "assessment.dependencies", title: "Dependency and data-flow analyst",
       instructions: "Assess imports/calls, dependency clusters, unresolved references, cross-module risks, and missing compiler/runtime evidence. Separate syntax from semantic resolution.",
       evidence: { ...shared, imports: astPack.imports, calls: astPack.calls,
-        graph: { stats: graphPack.stats, relations: graphPack.relations } },
+        graph: { stats: graphPack.stats, relations: graphPack.relations }, semanticGraph: semanticPack },
     },
     {
       purpose: "assessment.business-rules", title: "Business and data-boundary analyst",
       instructions: "Identify candidate business journeys, data objects, invariants, shared-data risks, transaction/job behaviour, and questions requiring owner input. Treat these as hypotheses.",
-      evidence: { ...shared, excerpts: excerpts.filter((item) =>
-        /sql|schema|dao|repository|service|controller|job|batch|main|readme/i.test(item.path)).slice(0, 8) },
+      evidence: { ...shared,
+        cobolFindings: options?.semanticGraph ? compactSemanticEvidence(options.semanticGraph).cobolFindings : [],
+        dataAndRuntimeEdges: options?.semanticGraph ? compactSemanticEvidence(options.semanticGraph).edges : [],
+        excerpts: excerpts.filter((item) =>
+          /sql|schema|dao|repository|service|controller|job|batch|main|readme/i.test(item.path)).slice(0, 8) },
     },
     {
       purpose: "assessment.risks", title: "Legacy modernization risk challenger",
       instructions: "Independently challenge likely architecture and migration assumptions. Focus on unsupported languages, missing tests, implicit coupling, data compatibility, security, operations, and unknowns.",
-      evidence: { ...shared, diagnostics: astPack.diagnostics,
+      evidence: { ...shared,
+        semanticUnknowns: options?.semanticGraph ? compactSemanticEvidence(options.semanticGraph).unresolved : [],
+        diagnostics: astPack.diagnostics,
         unsupportedExtensions: astPack.unsupportedExtensions, sourceExcerpts: excerpts.slice(0, 6) },
     },
   ];
@@ -348,7 +374,8 @@ export async function createAssessment(
     provider, config, options, {
       stage: "modernization-assessment", cwd: rootPath,
       inputRefs: [".legacy-modernization/discovery.json", ".legacy-modernization/ast.json",
-        ".legacy-modernization/entities.json", ...contextFiles.map((item) => item.path)],
+        ".legacy-modernization/entities.json", ...(options?.semanticGraph ? [".legacy-modernization/semantic-graph.json"] : []),
+        ...contextFiles.map((item) => item.path)],
       parentSpanId,
     });
   return final.text.trim() + "\n";
@@ -364,10 +391,12 @@ export async function createMigrationPlan(
     readWorkspaceFile(rootPath, "shards/portfolio.json"),
   ]);
   const astPack = compactAst(ast), graphPack = compactEntities(entities);
+  const semanticPack = options?.semanticGraph ? compactSemanticEvidence(options.semanticGraph) : "Not generated; semantic dependency inputs remain incomplete.";
   const shared = {
     inventory: compactDiscovery(snapshot),
     coverage: coverageFacts(snapshot, ast, entities, 0),
     graphStats: graphPack.stats,
+    semanticEvidence: semanticPack,
     shardPortfolio: portfolio ? JSON.parse(portfolio) as unknown : "Not available; shard runner has not been executed.",
     intent: redactSensitiveValues(intent ?? "INTENT.md is unavailable."),
     preflight: redactSensitiveValues(preflight ?? "PREFLIGHT.md is unavailable."),
@@ -376,7 +405,7 @@ export async function createMigrationPlan(
     {
       purpose: "planning.sequence", title: "Migration sequencing and work-package planner",
       instructions: "Propose bounded work packages and dependency-aware waves. Separate discovery-only packages from migration-ready packages. Do not prioritize by LOC alone.",
-      evidence: { shared, assessment, imports: astPack.imports, dependencies: graphPack.relations.slice(0, 1_000) },
+      evidence: { shared, assessment, imports: astPack.imports, dependencies: graphPack.relations.slice(0, 1_000), semanticEdges: semanticPack },
     },
     {
       purpose: "planning.verification", title: "Equivalence and verification designer",
@@ -386,8 +415,8 @@ export async function createMigrationPlan(
     {
       purpose: "planning.operations", title: "Data, security and operations reviewer",
       instructions: "Challenge plans against data ownership, batch windows, integrations, security boundaries, deployment, observability, coexistence and rollback requirements.",
-      evidence: { shared, assessment, diagnostics: astPack.diagnostics,
-        unsupportedExtensions: astPack.unsupportedExtensions },
+      evidence: { shared, assessment, semanticDependencies: semanticPack,
+        diagnostics: astPack.diagnostics, unsupportedExtensions: astPack.unsupportedExtensions },
     },
   ];
   const parentSpanId = randomUUID();

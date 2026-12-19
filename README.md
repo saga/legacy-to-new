@@ -17,7 +17,7 @@
 | INTENT.md | 人工表达业务问题、目标结果、约束、非目标和期望迁移路径 |
 | PREFLIGHT.md | 人工确认全量或切片范围、toolchain、测试环境、历史尝试、owner 和禁止事项 |
 | BASELINE.md | 旧系统基线状态；初始化不会执行 build/test |
-| discovery.json / ast.json / entities.json | LLM 之前生成的静态源码证据 |
+| discovery.json / ast.json / entities.json / semantic-graph.json | LLM 之前生成的静态与语义依赖证据（按证据类型和覆盖度分层） |
 | ASSESSMENT.md | 证据驱动的现代化评估，preflight 批准之后才允许生成 |
 | MODERNIZATION_BRIEF.md | 人工批准评估之后生成的、按迁移路径划分的执行计划 |
 
@@ -43,7 +43,7 @@ discover 不调用模型，顺序固定：
 4. 确定性逻辑生成 files / symbols / packages / unresolved references 节点，以及 contains / imports / depends_on / calls 关系；语法错误、query 不支持和未安装 grammar 都明确记录。
 5. 只有静态证据阶段完成且人工批准 PREFLIGHT.md 后，才允许 LLM 进行业务语义解释和迁移方案分析。
 
-当前 grammar 覆盖 JS / TS / JSX / TSX、Python、Java、Kotlin、Groovy、Scala、Go、Rust、C / C++、C#、PHP、Ruby、R、Objective-C、Swift、Dart、SQL、Protobuf、GraphQL 和 HCL / Terraform。个别 grammar 若没有上游 `tags.scm`，仍可提供语法树，但不会虚报已提取完整 symbol / call 信息。Tree-sitter 提供语法结构而非编译器级类型分析；跨文件类型绑定、反射、动态 dispatch 和完整 semantic call graph 仍需对应语言的 compiler / language-server indexer 补充。机械转换优先使用经过测试的 AST codemod/程序实现。
+当前 grammar 覆盖 JS / TS / JSX / TSX、Python、Java、Kotlin、Groovy、Scala、Go、Rust、C / C++、C#、PHP、Ruby、R、Objective-C、Swift、Dart、SQL、Protobuf、GraphQL 和 HCL / Terraform。个别 grammar 若没有上游 `tags.scm`，仍可提供语法树，但不会虚报已提取完整 symbol / call 信息。Tree-sitter 提供语法结构而非编译器级类型分析；跨文件类型绑定、反射、动态 dispatch 和完整 semantic call graph 仍需对应语言的 compiler / language-server indexer 补充。现在可单独运行 `npm run semantic -- /path/to/repo` 构建语义证据 overlay：导入规范化 compiler/LSP 和 OpenTelemetry 数据，并提取 SQL、C/C++ 文件/队列、CMake/vcpkg/submodule、COBOL/JCL 候选关系；启发式边均保留其证据渠道和低/中置信度，不等同于完整语义解析。详见 [语义证据与 POC](docs/semantic-evidence-and-outcomes.md)。机械转换优先使用经过测试的 AST codemod/程序实现。
 
 ### 4. 迁移路径不是单一 upgrade
 
@@ -102,6 +102,9 @@ npm run shard -- /path/to/legacy-repository --max-files 100000 --max-depth 24 --
 # 强制重建分片（忽略缓存）
 npm run shard -- /path/to/legacy-repository --force
 
+# 建立语义证据 overlay（可选 compiler.json / lsp.json / runtime.json / repositories.json）
+npm run semantic -- /path/to/legacy-repository
+
 # 人工完成 INTENT.md 和 PREFLIGHT.md，再批准 preflight
 npm run approve -- preflight /path/to/legacy-repository
 
@@ -121,7 +124,7 @@ npm run status -- /path/to/legacy-repository
 
 也支持 --provider copilot|tencent、--model name、--timeout-ms value。模型按 Skill / sub-agent 配置于 `.legacy-modernization/agent-routing.json`；role 路由优先于 Skill 路由，再回落到默认 profile。profile 填写 provider 支持的确切 model ID；strong / balanced / economy 是策略标签，不是跨 provider 通用模型别名。
 
-**重要：** 当前 CLI 启用的是 workspace → discovery → AST → entity graph → preflight approval → assessment → assessment approval → plan → plan approval。拓扑、业务规则抽取、baseline 执行、delta catalog、transform/reimagine 执行、security hardening、controlled execution 和独立 verification 已定义 Skill / task 合约，但在 runner 与安全控制实现前保持 disabled，不可当作已执行功能。
+**重要：** 当前 CLI 启用的是 workspace → discovery → AST → entity graph → 可选 semantic evidence → preflight approval → assessment → assessment approval → plan → plan approval。拓扑、业务规则抽取、baseline 执行、delta catalog、transform/reimagine 执行、security hardening、controlled execution 和独立 verification 已定义 Skill / task 合约，但在 runner 与安全控制实现前保持 disabled，不可当作已执行功能。
 
 ## Verification
 
@@ -131,4 +134,4 @@ npm run verify
 
 运行 build、typecheck 和 tests。测试覆盖 AST 解析、分片稳定性/缓存命中/单片重算、跨片 import 合并、sub-agent 隔离调用、模型路由、JSONL 日志脱敏、working-folder schema、任务依赖与审批门禁。
 
-详细设计见 [docs/modernization-workflow.md](docs/modernization-workflow.md)。
+详细设计见 [docs/modernization-workflow.md](docs/modernization-workflow.md) 和 [docs/semantic-evidence-and-outcomes.md](docs/semantic-evidence-and-outcomes.md)。

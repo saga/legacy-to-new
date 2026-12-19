@@ -8,6 +8,7 @@ import { createAgentResolver, loadAgentRouting } from "./agents/routing.js";
 import { analyzeRepositoryAst, type AstSnapshot } from "./discovery/ast.js";
 import { buildEntityGraph, type EntityGraph } from "./discovery/entity-graph.js";
 import { runShardedAnalysis } from "./discovery/shards.js";
+import { buildSemanticGraph, type SemanticGraph } from "./semantic/graph.js";
 import { scanRepository, type DiscoverySnapshot } from "./discovery/scanner.js";
 import { createAssessment, createMigrationPlan } from "./modernization/service.js";
 import { loadCapabilitySkill, loadWorkflowSkill } from "./skills/loader.js";
@@ -71,6 +72,7 @@ function printHelp(): void {
     "  legacy-to-new init [repository-path]",
     "  legacy-to-new discover [repository-path]",
     "  legacy-to-new shard [repository-path] [--max-files 100000] [--max-depth 24] [--shard-size 500] [--concurrency 4] [--force]",
+    "  legacy-to-new semantic [repository-path]  # import compiler/LSP/OTel evidence and extract data/job/COBOL candidates",
     "  legacy-to-new assess [repository-path] [--provider copilot|tencent] [--model name]",
     "  legacy-to-new approve preflight|assessment|plan [repository-path]",
     "  legacy-to-new plan [repository-path] [--provider copilot|tencent] [--model name]",
@@ -245,6 +247,45 @@ async function runShardedDiscovery(root: string, parsed: ParsedArgs): Promise<vo
     throw error;
   } finally { await logger.flush(); }
 }
+async function runSemantic(root: string): Promise<void> {
+  const workflow = await loadWorkflowSkill(APP_ROOT);
+  const state = await loadWorkspace(root);
+  const snapshot = await readJsonArtifact<DiscoverySnapshot>(root, "discovery.json");
+  const ast = await readJsonArtifact<AstSnapshot>(root, "ast.json");
+  const logger = new RunLogger(root, { command: "semantic", workflowVersion: workflow.version });
+  try {
+    await logger.emit("run.started", {
+      command: "semantic", workflowVersion: workflow.version,
+      inventoryFiles: snapshot.totalFiles, inventoryTruncated: snapshot.truncated,
+      astFiles: ast.analyzedFiles,
+    });
+    await logger.emit("stage.started", { stage: "semantic-evidence" });
+    const graph = await buildSemanticGraph(root, snapshot, ast);
+    const output = JSON.stringify(graph, null, 2) + "\n";
+    const artifact = ".legacy-modernization/semantic-graph.json";
+    await writeWorkspaceArtifact(state, "semantic-graph.json", output);
+    await logger.emit("artifact.written", {
+      artifact, nodes: graph.stats.nodes, edges: graph.stats.edges,
+      cobolFindings: graph.cobolFindings.length,
+      unresolved: graph.unresolved.length,
+      evidence: graph.coverage.evidenceCounts,
+    });
+    await logger.emit("stage.completed", { stage: "semantic-evidence", artifact });
+    await logger.emit("run.completed", { artifact, logPath: ".legacy-modernization/" + logger.path });
+    console.log("Semantic graph: " + graph.stats.nodes + " nodes / " + graph.stats.edges + " edges");
+    console.log("Compiler/LSP edges: " + graph.coverage.compilerLspEdges);
+    console.log("Runtime spans: " + graph.coverage.runtimeSpans);
+    console.log("COBOL business-rule candidates: " + graph.cobolFindings.length);
+    console.log("Unresolved evidence items: " + graph.unresolved.length);
+    console.log("Artifact: " + resolve(root, ".legacy-modernization/semantic-graph.json"));
+    console.log("Run log: " + resolve(root, ".legacy-modernization", logger.path));
+  } catch (error) {
+    await logger.emit("run.failed", { error: describeError(error) }, "error").catch(() => undefined);
+    throw error;
+  } finally {
+    await logger.flush();
+  }
+}
 async function runAssessment(root: string, providerName?: string, model?: string, timeoutMs?: number): Promise<void> {
   const workflow = await loadWorkflowSkill(APP_ROOT);
   const step = findStep(workflow, "modernization-assessment");
@@ -253,6 +294,8 @@ async function runAssessment(root: string, providerName?: string, model?: string
   const snapshot = await readJsonArtifact<DiscoverySnapshot>(root, "discovery.json");
   const ast = await readJsonArtifact<AstSnapshot>(root, "ast.json");
   const entities = await readJsonArtifact<EntityGraph>(root, "entities.json");
+  const semanticText = await readArtifact(root, "semantic-graph.json");
+  const semanticGraph = semanticText ? JSON.parse(semanticText) as SemanticGraph : undefined;
   const assessmentSkill = await loadCapabilitySkill(APP_ROOT, step.skill);
   const config = loadConfig({
     ...(providerName ? { provider: providerName } : {}), ...(model ? { model } : {}),
@@ -277,6 +320,7 @@ async function runAssessment(root: string, providerName?: string, model?: string
       synthesis.provider, stageConfig, {
         resolveAgent, logger, maxParallelAgents: routing.maxParallelAgents,
         maxSummaryChars: routing.maxSummaryChars,
+        ...(semanticGraph ? { semanticGraph } : {}),
       });
     const artifact = ".legacy-modernization/ASSESSMENT.md";
     await writeWorkspaceArtifact(state, "ASSESSMENT.md", result);
@@ -338,6 +382,8 @@ async function runPlan(root: string, providerName?: string, model?: string, time
   const snapshot = await readJsonArtifact<DiscoverySnapshot>(root, "discovery.json");
   const ast = await readJsonArtifact<AstSnapshot>(root, "ast.json");
   const entities = await readJsonArtifact<EntityGraph>(root, "entities.json");
+  const semanticText = await readArtifact(root, "semantic-graph.json");
+  const semanticGraph = semanticText ? JSON.parse(semanticText) as SemanticGraph : undefined;
   const assessment = await readArtifact(root, "ASSESSMENT.md");
   if (!assessment) throw new Error("Assessment artifact is missing.");
   const planningSkill = await loadCapabilitySkill(APP_ROOT, step.skill);
@@ -364,6 +410,7 @@ async function runPlan(root: string, providerName?: string, model?: string, time
       workflow.body, planningSkill.body, synthesis.provider, stageConfig, {
         resolveAgent, logger, maxParallelAgents: routing.maxParallelAgents,
         maxSummaryChars: routing.maxSummaryChars,
+        ...(semanticGraph ? { semanticGraph } : {}),
       });
     const artifact = ".legacy-modernization/MODERNIZATION_BRIEF.md";
     await writeWorkspaceArtifact(state, "MODERNIZATION_BRIEF.md", result);
@@ -398,7 +445,7 @@ async function main(): Promise<void> {
   if (command === "help" || command === "--help" || command === "-h" || parsed.positionals.includes("--help")) {
     printHelp(); return;
   }
-  if (!["init", "discover", "shard", "assess", "approve", "plan", "status"].includes(command)) throw new Error("Unknown command: " + command);
+  if (!["init", "discover", "shard", "semantic", "assess", "approve", "plan", "status"].includes(command)) throw new Error("Unknown command: " + command);
   if (command === "approve") {
     const target = parsed.positionals[0], root = resolve(parsed.positionals[1] ?? process.cwd());
     if (!target) throw new Error("Usage: legacy-to-new approve preflight|assessment|plan [repository-path]");
@@ -427,6 +474,7 @@ async function main(): Promise<void> {
     } finally { await logger.flush(); }
   } else if (command === "discover") await runDiscovery(root);
   else if (command === "shard") await runShardedDiscovery(root, parsed);
+  else if (command === "semantic") await runSemantic(root);
   else if (command === "assess") await runAssessment(root, parsed.provider, parsed.model, parsed.timeoutMs);
   else if (command === "plan") await runPlan(root, parsed.provider, parsed.model, parsed.timeoutMs);
   else await printStatus(root);
