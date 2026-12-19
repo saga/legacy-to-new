@@ -280,14 +280,22 @@ function findTask(state: WorkspaceState, taskId: string): WorkspaceTask {
 
 function assertDependenciesDone(state: WorkspaceState, task: WorkspaceTask): void {
   if (!task.enabled || task.status === "blocked") throw new Error("该任务尚未启用：" + task.id);
-  const incomplete = task.dependsOn.filter((dependency) =>
-    state.tasks.tasks.find((item) => item.id === dependency)?.status !== "done");
+  const incomplete = task.dependsOn.filter((dependency) => {
+    const status = state.tasks.tasks.find((item) => item.id === dependency)?.status;
+    return status !== "done" && status !== "partial";
+  });
   if (incomplete.length) throw new Error("任务 " + task.id + " 尚未满足依赖：" + incomplete.join(", "));
 }
 
 export async function startTask(state: WorkspaceState, taskId: string): Promise<void> {
   const task = findTask(state, taskId);
   assertDependenciesDone(state, task);
+  const partialDependencies = task.dependsOn.filter((dependency) =>
+    state.tasks.tasks.find((item) => item.id === dependency)?.status === "partial");
+  if (partialDependencies.length) {
+    const note = "上游任务存在未覆盖内容：" + partialDependencies.join("、") + "；下游结论必须保留覆盖限制。";
+    if (!task.notes.includes(note)) task.notes.push(note);
+  }
   if (task.status === "done") return;
   task.status = "in_progress";
   task.startedAt ??= now();
@@ -322,14 +330,18 @@ function refreshOverallStatus(state: WorkspaceState): void {
     ? "active" : "complete";
 }
 
-export async function completeTask(state: WorkspaceState, taskId: string): Promise<void> {
+export async function completeTask(
+  state: WorkspaceState, taskId: string,
+  outcome: { status?: "done" | "partial"; note?: string } = {},
+): Promise<void> {
   const task = findTask(state, taskId);
   assertDependenciesDone(state, task);
   const missing = task.checks.filter((check) => check.required && check.status !== "done");
   if (missing.length) {
     throw new Error("无法完成任务 " + taskId + "；以下必需检查尚未完成：" + missing.map((check) => check.id).join(", "));
   }
-  task.status = "done";
+  task.status = outcome.status ?? "done";
+  if (outcome.note && !task.notes.includes(outcome.note)) task.notes.push(outcome.note);
   task.completedAt = now();
   task.updatedAt = now();
   refreshOverallStatus(state);
