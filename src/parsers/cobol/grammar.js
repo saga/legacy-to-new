@@ -272,10 +272,10 @@ module.exports = grammar({
     rewrite_statement: ($) => seq(kw("REWRITE"), $.identifier, optional(seq(kw("FROM"), $.expression))),
     stop_statement: ($) => seq(kw("STOP"), choice(kw("RUN"), kw("THREAD")), optional($.integer)),
 
-    generic_statement: ($) => seq(
+    generic_statement: ($) => prec.right(seq(
       field("verb", $.identifier),
       repeat(choice($.expression, $.operator, $.punctuation)),
-    ),
+    )),
 
     condition: ($) => choice(
       seq($.expression, choice(kw("IS"), "=", "<", ">", "<=", ">=", "<>", kw("EQUAL"), kw("GREATER"), kw("LESS")), optional(kw("THAN")), $.expression),
