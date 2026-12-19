@@ -165,12 +165,15 @@ async function runDeterministicStep(
     const evidence = checkEvidence.get(check.id);
     if (evidence) await markCheckDone(state, step.id, check.id, evidence);
   }
-  const astCoverage = step.skill === "ast-analysis"
+  const astCoverage = step.skill === "ast-analysis" || step.skill === "entity-graph"
     ? (await readJsonArtifact<AstSnapshot>(root, "ast.json")).coverage : undefined;
   if (astCoverage?.status === "partial") {
-    await completeTask(state, step.id, { status: "partial", note: "AST 覆盖不完整：" +
-      astCoverage.parsedFiles + "/" + astCoverage.discoveredSourceFiles + " 个源码文件已成功解析；未解析扩展名：" +
-      Object.entries(astCoverage.unsupportedByExtension).map(([ext, count]) => ext + " " + count).join("、") });
+    const note = step.skill === "entity-graph"
+      ? "实体图继承 AST 覆盖限制；未解析源码不得被解释为不存在依赖。"
+      : "AST 覆盖不完整：" + astCoverage.parsedFiles + "/" + astCoverage.discoveredSourceFiles +
+        " 个源码文件已成功解析；未解析扩展名：" +
+        Object.entries(astCoverage.unsupportedByExtension).map(([ext, count]) => ext + " " + count).join("、");
+    await completeTask(state, step.id, { status: "partial", note });
   } else {
     await completeTask(state, step.id);
   }
