@@ -9,14 +9,7 @@ module.exports = grammar({
 
   extras: ($) => [
     /[ \t\r\n]+/,
-    $.fixed_format_prefix,
-    $.fixed_comment_line,
     $.inline_comment,
-  ],
-
-  externals: ($) => [
-    $.fixed_format_prefix,
-    $.fixed_comment_line,
   ],
 
   rules: {
