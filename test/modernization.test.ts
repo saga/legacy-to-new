@@ -13,10 +13,10 @@ import { createAssessment, createMigrationPlan } from "../src/modernization/serv
 class RecordingProvider implements AgentProvider {
   readonly id = "copilot" as const;
   requests: TextGenerationRequest[] = [];
+  constructor(private readonly text = "## Reviewable proposal\n\nEvidence: package.json") {}
   async generateText(request: TextGenerationRequest): Promise<TextGenerationResult> {
     this.requests.push(request);
-    return { text: "## Reviewable proposal\n\nEvidence: package.json", provider: this.id,
-      model: request.model, durationMs: 1 };
+    return { text: this.text, provider: this.id, model: request.model, durationMs: 1 };
   }
 }
 const config: AppConfig = { provider: "copilot", model: "unit-test-model", timeoutMs: 10_000 };
@@ -84,9 +84,64 @@ test("assessment labels truncated inventory and AST evidence as preliminary cove
       "Workflow skill instructions", "Assessment skill instructions", provider, config);
     assert.equal(provider.requests.length, 5);
     const prompt = provider.requests[4]!.prompt;
-    assert.match(prompt, /"truncated": true/);
-    assert.match(prompt, /"omitted": 600/);
+    assert.match(prompt, /"truncated":\s*true/);
+    assert.match(prompt, /"omitted":\s*600/);
     assert.match(prompt, /preliminary/);
     assert.match(prompt, /unknown, not evidence of absence/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("assessment keeps scope and supplied-artifact facts visible when inventory is large", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-modernization-large-"));
+  try {
+    await writeFile(join(root, "README.md"), "# Large system\n");
+    await writeFile(join(root, "entry.ts"), "export function start() { return true; }\n");
+    await mkdir(join(root, ".legacy-modernization"), { recursive: true });
+    await writeFile(join(root, ".legacy-modernization", "INTENT.md"), "Desired outcome: keep scope visible\n");
+    await writeFile(join(root, ".legacy-modernization", "PREFLIGHT.md"), "Approved boundary: whole application\n");
+    const snapshot = await scanRepository(root);
+    const ast = await analyzeRepositoryAst(root, snapshot);
+    const graph = buildEntityGraph(snapshot, ast);
+    const manyFiles = Array.from({ length: 1_200 }, (_, index) => ({
+      path: "src/generated/module-" + String(index).padStart(4, "0") + ".ts",
+      extension: ".ts", language: "TypeScript", sizeBytes: 1_000, modifiedAtMs: 1,
+    }));
+    const largeSnapshot = {
+      ...snapshot,
+      totalFiles: manyFiles.length + snapshot.files.length,
+      files: [...snapshot.files, ...manyFiles],
+    };
+    const provider = new RecordingProvider();
+    await createAssessment(root, largeSnapshot, ast, graph,
+      "Workflow skill instructions", "Assessment skill instructions", provider, config);
+    const architecturePrompt = provider.requests[0]!.prompt;
+    assert.match(architecturePrompt, /### suppliedArtifacts/);
+    assert.match(architecturePrompt, /### scope \(INTENT\.md and PREFLIGHT\.md, redacted\)/);
+    assert.match(architecturePrompt, /Approved boundary: whole application/);
+    assert.match(architecturePrompt, /Desired outcome: keep scope visible/);
+    assert.match(architecturePrompt, /"supplied":true/);
+    const synthesisPrompt = provider.requests[4]!.prompt;
+    assert.match(synthesisPrompt, /Approved boundary: whole application/);
+    assert.match(synthesisPrompt, /### semantic evidence summary/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("synthesis output is not truncated by the specialist summary budget", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-modernization-synthesis-"));
+  try {
+    await writeFile(join(root, "README.md"), "# System\n");
+    await writeFile(join(root, "entry.ts"), "export function start() { return true; }\n");
+    const snapshot = await scanRepository(root);
+    const ast = await analyzeRepositoryAst(root, snapshot);
+    const graph = buildEntityGraph(snapshot, ast);
+    const longText = "## Section\n\n" + "evidence ".repeat(1_500);
+    const provider = new RecordingProvider(longText);
+    const assessment = await createAssessment(root, snapshot, ast, graph,
+      "Workflow skill instructions", "Assessment skill instructions", provider, config,
+      { maxSummaryChars: 1_000 });
+    assert.equal(provider.requests.length, 5);
+    assert.match(provider.requests[4]!.prompt, /Specialist output truncated at configured summary budget/);
+    assert.equal(assessment, longText.trim() + "\n");
+    assert.doesNotMatch(assessment, /Specialist output truncated/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

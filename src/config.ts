@@ -32,7 +32,7 @@ export function loadConfig(overrides: ConfigOverrides = {}): AppConfig {
   const providerModel = provider === "copilot"
     ? process.env.COPILOT_MODEL?.trim()
     : process.env.TENCENT_MODEL?.trim();
-  const defaultModel = provider === "copilot" ? "auto" : "deepseek-v4.1-flash";
+  const defaultModel = provider === "copilot" ? "auto" : "hy4flash";
   return {
     provider,
     model: sharedModel || providerModel || defaultModel,

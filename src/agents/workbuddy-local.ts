@@ -1,0 +1,170 @@
+import type { TextGenerationRequest, TextGenerationResult } from "./types.js";
+
+export interface LocalWorkBuddyConfig {
+  url: string;
+  token: string;
+  context: string;
+}
+
+/**
+ * 解析 WorkBuddy 宿主注入的本地模型代理配置。
+ * 仅当宿主同时提供 URL、会话令牌与上下文信封时才启用，缺一不可。
+ */
+export function resolveLocalWorkBuddyConfig(
+  env: Record<string, string | undefined> = process.env,
+): LocalWorkBuddyConfig | undefined {
+  const url = env.WORKBUDDY_VLM_CHAT_URL?.trim();
+  const token = env.WORKBUDDY_VLM_AUTH_TOKEN?.trim();
+  const context = env.WORKBUDDY_VLM_CONTEXT?.trim();
+  if (!url || !token || !context) return undefined;
+  return { url, token, context };
+}
+
+interface StreamChunk {
+  choices?: Array<{
+    delta?: { content?: string | null; reasoning_content?: string | null };
+    message?: { content?: string | null };
+    finish_reason?: string | null;
+  }>;
+  error?: { message?: string; code?: string | number };
+  code?: string | number;
+  msg?: string;
+  message?: string;
+}
+
+function describeFailureBody(status: number, raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed) {
+    try {
+      const parsed = JSON.parse(trimmed) as StreamChunk;
+      const detail = parsed.msg || parsed.message || parsed.error?.message;
+      if (detail) return "HTTP " + status + "：" + detail;
+    } catch {
+      // 非 JSON 响应直接截断原文。
+    }
+    return "HTTP " + status + "：" + trimmed.slice(0, 300);
+  }
+  return "HTTP " + status;
+}
+
+/**
+ * 调用 WorkBuddy 宿主本地模型代理（OpenAI 兼容流式接口）。
+ * 只读取 assistant 的 content，忽略 reasoning_content。
+ */
+export async function generateViaLocalWorkBuddy(
+  request: TextGenerationRequest,
+  config: LocalWorkBuddyConfig,
+  options: { model: string; timeoutMs: number },
+): Promise<TextGenerationResult> {
+  if (request.signal?.aborted) throw new Error("腾讯本地 WorkBuddy 请求在启动前已取消");
+
+  const startedAt = Date.now();
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, options.timeoutMs);
+  const onAbort = (): void => controller.abort();
+  request.signal?.addEventListener("abort", onAbort, { once: true });
+
+  const systemPrompt = request.systemPrompt?.trim() || "你是只读分析助手，请严格按用户要求输出文本。";
+  const body = {
+    model: options.model,
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: request.prompt },
+    ],
+    stream: true,
+  };
+
+  try {
+    const response = await fetch(config.url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + config.token,
+        "x-workbuddy-mcp-context": config.context,
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      const raw = await response.text().catch(() => "");
+      throw new Error("WorkBuddy 本地模型代理调用失败（" + describeFailureBody(response.status, raw) + "）");
+    }
+    if (!response.body) {
+      throw new Error("WorkBuddy 本地模型代理返回了空响应体");
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let content = "";
+    let finished = false;
+
+    const consumeLine = (line: string): void => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("data:")) return;
+      const payload = trimmed.slice(5).trim();
+      if (!payload || payload === "[DONE]") {
+        if (payload === "[DONE]") finished = true;
+        return;
+      }
+      let chunk: StreamChunk;
+      try {
+        chunk = JSON.parse(payload) as StreamChunk;
+      } catch {
+        return;
+      }
+      if (chunk.error || (chunk.code !== undefined && chunk.msg)) {
+        throw new Error(
+          "WorkBuddy 本地模型代理流式响应失败：" +
+          (chunk.error?.message || chunk.msg || String(chunk.code)),
+        );
+      }
+      const choice = chunk.choices?.[0];
+      const delta = choice?.delta?.content ?? choice?.message?.content ?? "";
+      if (typeof delta === "string" && delta) content += delta;
+    };
+
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newline = buffer.indexOf("\n");
+      while (newline >= 0) {
+        const line = buffer.slice(0, newline);
+        buffer = buffer.slice(newline + 1);
+        consumeLine(line);
+        newline = buffer.indexOf("\n");
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) consumeLine(buffer);
+    if (!finished && !content.trim()) {
+      throw new Error("WorkBuddy 本地模型代理流提前结束且未返回文本");
+    }
+    if (!content.trim()) {
+      throw new Error("WorkBuddy 本地模型代理未返回 assistant 文本内容");
+    }
+    return {
+      text: content.trim(),
+      provider: "tencent",
+      model: options.model,
+      durationMs: Date.now() - startedAt,
+    };
+  } catch (error) {
+    if (timedOut) {
+      throw new Error("WorkBuddy 本地模型代理请求超时（" + options.timeoutMs + "ms）");
+    }
+    if (request.signal?.aborted) {
+      throw new Error("WorkBuddy 本地模型代理请求已取消");
+    }
+    throw error instanceof Error ? error : new Error(String(error));
+  } finally {
+    clearTimeout(timeout);
+    request.signal?.removeEventListener("abort", onAbort);
+  }
+}

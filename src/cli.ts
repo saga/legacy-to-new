@@ -542,4 +542,6 @@ async function main(): Promise<void> {
 main().catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
+  // 第三方模型 SDK 在失败路径可能残留子进程句柄，显式退出避免命令挂起。
+  process.exit(1);
 });

@@ -141,7 +141,7 @@ export function resolveAgentSelection(
   const providerDefaultModel = provider === base.provider ? base.model
     : provider === "copilot"
       ? process.env.COPILOT_MODEL?.trim() || "auto"
-      : process.env.TENCENT_MODEL?.trim() || "deepseek-v4.1-flash";
+      : process.env.TENCENT_MODEL?.trim() || "hy4flash";
   return {
     profile: profileName,
     provider,

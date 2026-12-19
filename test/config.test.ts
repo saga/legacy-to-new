@@ -30,6 +30,10 @@ test("provider-specific defaults and shared model override are resolved", () => 
     });
   });
 
+  withEnv({ AI_PROVIDER: "tencent", TENCENT_MODEL: undefined, AI_MODEL: undefined }, () => {
+    assert.equal(loadConfig().model, "hy4flash");
+  });
+
   withEnv({ AI_PROVIDER: "copilot", COPILOT_MODEL: "gpt-test", AI_MODEL: "shared-model" }, () => {
     assert.equal(loadConfig().model, "shared-model");
   });

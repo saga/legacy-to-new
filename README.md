@@ -14,6 +14,8 @@ npm run dev -- shard /path/to/repository
 
 **先记住这一条命令即可。** 它会自动创建工作区，完成文件清点、分片 AST 分析和依赖图构建；不需要再执行 init、discover 或手动设置分片参数。
 
+在 WorkBuddy 宿主会话内运行 `assess` / `plan` 时，会自动使用宿主注入的本地模型代理（默认 `tencent` 提供方与 `hy4flash` 模型），无需额外配置；在外部终端运行则需要本机 CodeBuddy/WorkBuddy CLI 已登录。
+
 结果保存在目标仓库的 `.legacy-modernization/` 目录中。该目录已加入 Git 忽略规则。
 
 ## 后续流程

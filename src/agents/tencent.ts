@@ -1,7 +1,12 @@
 import { query } from "@tencent-ai/agent-sdk";
 import type { AgentProvider, TextGenerationRequest, TextGenerationResult } from "./types.js";
+import {
+  generateViaLocalWorkBuddy,
+  resolveLocalWorkBuddyConfig,
+} from "./workbuddy-local.js";
 
 const DEFAULT_TIMEOUT_MS = 180_000;
+const DEFAULT_MODEL = "hy4flash";
 
 type QueryStream = ReturnType<typeof query>;
 
@@ -51,7 +56,8 @@ function managedSessionEnvironment(): Record<string, string | undefined> | undef
 
 /**
  * 遵循 common-agent-lib 的 query() 边界的腾讯文本适配器：
- * 不加载设置、Skill 或 MCP；不开放工具；只执行一轮；不持久化会话。
+ * - 在 WorkBuddy 宿主内运行时，优先走宿主注入的本地模型代理（复用宿主登录态，无需 CLI 登录）；
+ * - 否则启动隔离的 SDK CLI：不加载设置、Skill 或 MCP；不开放内置工具；最多两轮；不持久化会话。
  */
 export class TencentProvider implements AgentProvider {
   readonly id = "tencent" as const;
@@ -59,22 +65,30 @@ export class TencentProvider implements AgentProvider {
   async generateText(request: TextGenerationRequest): Promise<TextGenerationResult> {
     if (request.signal?.aborted) throw new Error("Tencent request was aborted before startup");
 
-    const startedAt = Date.now();
+    const model = request.model ?? DEFAULT_MODEL;
     const timeoutMs = request.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const localConfig = resolveLocalWorkBuddyConfig();
+    if (localConfig) {
+      return generateViaLocalWorkBuddy(request, localConfig, { model, timeoutMs });
+    }
+
+    const startedAt = Date.now();
     const abortController = new AbortController();
     const sessionEnv = managedSessionEnvironment();
     const stream: QueryStream = query({
       prompt: request.prompt,
       options: {
-        model: request.model ?? "deepseek-v4.1-flash",
+        model,
         cwd: request.cwd,
         systemPrompt: request.systemPrompt,
         permissionMode: "plan",
         settingSources: [],
         persistSession: false,
-        maxTurns: 1,
+        maxTurns: 2,
         thinking: { type: "disabled" },
         effort: "low",
+        // 仅 allowedTools 为空不会隐藏工具；必须显式传 tools: [] 才能关闭全部内置工具。
+        tools: [],
         allowedTools: [],
         abortController,
         ...(sessionEnv ? { env: sessionEnv } : {}),
@@ -122,13 +136,17 @@ export class TencentProvider implements AgentProvider {
       return {
         text: text.trim(),
         provider: this.id,
-        model: request.model ?? "deepseek-v4.1-flash",
+        model,
         durationMs: Date.now() - startedAt,
       };
     } catch (error) {
       if (abortRequested) throw error;
-      interrupt(error instanceof Error ? error : new Error(String(error)));
-      throw error;
+      const message = error instanceof Error ? error.message : String(error);
+      const failure = /Authentication required|401 Unauthorized|status code 401/i.test(message)
+        ? new Error("腾讯 Agent SDK 认证失败：本机 CodeBuddy/WorkBuddy CLI 登录已失效，请重新登录后重试。原始错误：" + message)
+        : error instanceof Error ? error : new Error(message);
+      interrupt(failure);
+      throw failure;
     } finally {
       if (timeout) clearTimeout(timeout);
       request.signal?.removeEventListener("abort", onAbort);

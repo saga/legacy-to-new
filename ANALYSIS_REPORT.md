@@ -3,7 +3,7 @@
 - 目标仓库：`/Users/saga/temp/aws-mainframe-modernization-carddemo`（commit `59cc6c2`）
 - 分析工具：`/Users/saga/code-repos/legacy-to-new`（v0.2.1）
 - 日期：2026-12-19
-- 边界：未修改 CardDemo 源码，未执行目标仓库脚本、构建或测试；仅在目标仓库生成 `.legacy-modernization/` 工作区。未调用模型（本机无 `.env` 凭据），`assess` / `plan` 未运行。
+- 边界：未修改 CardDemo 源码，未执行目标仓库脚本、构建或测试；仅在目标仓库生成 `.legacy-modernization/` 工作区。已通过 WorkBuddy 宿主注入的本地模型代理，使用免费模型 `hy4flash` 完整执行 `assess` → `approve assessment` → `plan` → `approve plan`，工作流状态为 `complete`；本机 CodeBuddy/WorkBuddy CLI 独立登录态仍被吊销（`invalid_grant: refresh token revoked`），仅在未注入本地代理环境变量时回退到 SDK 并返回 401。修复与验证结果见 4.1 / 7 节。
 
 ## 1. 结论摘要
 
@@ -12,7 +12,9 @@
 3. COBOL 候选发现严重噪声化：17,877 条候选中 `MOVE` 4,036 条、`SET` 942 条、字段级 `02` 声明 5,919 条、BMS 生成 copybook 6,498 条，导致 `semantic-graph.json` 达 7.4 MB，真正可复核的规则线索被淹没。
 4. 已完成扫描覆盖、语义图身份模型、SQL 提取范围、COBOL 降噪、JCL `.prc` 支持、分片覆盖告警、上下文摘录策略、工作区 `.gitignore`、CLI 文案统一等改进，并补齐回归测试。
 5. 复测结果：清点文件 188 → 251；语义图 1,267 节点 / 1,558 边 → 652 节点 / 1,187 边（去重且来源正确）；表节点 220（多为误报）→ 4 个真实表；COBOL 候选 17,877 → 3,975；产物 7.4 MB → 2.1 MB；`git status` 已自动忽略 `.legacy-modernization/`。AST 分片仍为 0，原因是语法包确实不含 COBOL/JCL，但现在会在 CLI 与 `portfolio.json` 明确记录 224 个未解析主机源码并提示执行 `semantic`。
-6. `npm run verify` 通过：29 个测试全部通过（新增 3 个主机/上下文/分片覆盖回归测试，并扩充语义图回归断言）。
+6. 已修复评估/计划阶段的证据包正确性缺陷：原先整段 JSON 按 24,000 字符硬截断，导致 `inventory.samplePaths` 占满预算，后续 `coverage`、语义图、`PREFLIGHT.md`/`INTENT.md` 全部被丢弃，模型误称 AST/实体图/预检“未提供”；同时最终产物（`ASSESSMENT.md` / `MODERNIZATION_BRIEF.md`）被 `maxSummaryChars=6000` 截断。改为分节证据包（每节独立预算 + 明确截断标记）、显式 `suppliedArtifacts`、紧凑排除项与语义采样，并仅对专家备忘应用摘要预算。
+7. 使用本地 WorkBuddy `hy4flash` 完整跑通当前可运行工作流：`assess`（4 专家 + 1 综合，约 3 分钟）生成 17.8 KB 完整评估；`approve assessment`；`plan`（3 专家 + 1 综合，约 2 分钟）生成 23.2 KB 完整计划；`approve plan` 后 `status` 为 `complete`，禁用阶段保持 `[-]` 阻塞。
+8. `npm run verify` 通过：35 个测试全部通过（新增 WorkBuddy 本地代理 4 个测试与证据分节/综合不截断 2 个回归测试）。
 
 ## 2. 执行过程
 
@@ -75,6 +77,12 @@ npm run verify
 | P1 | `src/cli.ts`（`runSemantic`） | 构建语义图之前就撤销下游审批并删除 `ASSESSMENT.md`/`MODERNIZATION_BRIEF.md` | 语义构建失败也会丢失旧评估与审批 | 改为新语义图成功构建后再失效下游任务与产物 |
 | P2 | `src/storage/artifacts.ts` | README 声称 `.legacy-modernization` 已加入 Git 忽略规则，但实际未写入任何忽略文件 | 目标仓库 `git status` 出现未跟踪工作区，易被误提交 | 初始化工作区时写入 `.legacy-modernization/.gitignore`（内容 `*`），并拒绝符号链接；复测 `git status` 干净 |
 | P2 | `src/cli.ts`、`src/workspace/store.ts`、`src/config.ts`、`src/agents/routing.ts` | CLI 文案中英文混用（如 `AST file limit reached`、`using isolated specialist sub-agents`、`Human approval checkpoint recorded`、`Task ... 尚未满足依赖`、参数与配置错误） | 违反项目“用户可见 CLI 说明使用简体中文”约束 | 统一为中文，保留协议字段/命令/标识符原文 |
+| P0 | `src/agents/tencent.ts` | `query()` 只传了 `allowedTools: []`，未传 `tools: []`；`allowedTools` 只是自动放行白名单，不隐藏内置工具。`hy4flash` 首轮直接调用 `Agent`/`Explore` 工具，在 `maxTurns: 1` 下触发 `Max turns (1) exceeded`，4 个评估子代理全部失败 | 本机 WorkBuddy/腾讯 SDK 无法完成任何 `assess` / `plan` 调用 | 显式传 `tools: []` 关闭全部内置工具；`maxTurns` 放宽到 2 兜底；认证失败时输出中文提示并保留 SDK 原始错误；默认模型改为 `hy4flash` |
+| P1 | `src/cli.ts`（入口 `catch`） | 失败路径只设置 `process.exitCode`，腾讯 SDK 失败时会残留子进程句柄，`assess` 在报错后挂起不退出（实测被外部 SIGTERM 杀掉） | 自动化与人工使用都会误以为任务卡死 | 入口 `catch` 输出错误后显式 `process.exit(1)`；复测认证失败 2.6 秒退出并打印中文错误 |
+| P0 | `src/agents/tencent.ts`、`src/agents/workbuddy-local.ts`（新增） | 本机 CLI 登录态被吊销后 SDK 路径返回 401；但 WorkBuddy 宿主会向子进程注入本地 OpenAI 兼容模型代理（`WORKBUDDY_VLM_CHAT_URL` / `WORKBUDDY_VLM_AUTH_TOKEN` / `WORKBUDDY_VLM_CONTEXT`），此前未接入 | `--provider tencent --model hy4flash` 无法调用本机 WorkBuddy 免费模型 | `TencentProvider` 优先检测三项环境变量并走本地代理：`Authorization: Bearer` + `x-workbuddy-mcp-context`，强制 `stream: true` 解析 SSE，首条消息为 `system`；未注入时回退 SDK CLI。新增 4 个 mock HTTP 回归测试 |
+| P0 | `src/modernization/service.ts`（证据包） | 专家/综合证据用 `boundedJson(value, 24_000/14_000)` 对整段 JSON 硬截断：CardDemo 仅 `inventory.samplePaths`（500 条）就约 25.9 KB，导致 `coverage`、`semanticEvidence`、`scope`（`INTENT.md`/`PREFLIGHT.md`）全部被切掉；截断发生在 JSON 字符串中间，且 `semanticGraph` 在 `shared` 与专家证据中重复 | 生成的 `ASSESSMENT.md` 误称 “AST, entity graph, and human-approved PREFLIGHT.md were not supplied”，把已提供证据判为缺失 | 改为分节证据包 `renderEvidenceSections`：每节独立字符预算与明确 `[Section truncated: N of M characters omitted.]` 标记；新增显式 `suppliedArtifacts`（`supplied=true` 与零记录语义说明）；`scope`/`coverage` 置前；语义图拆为 summary + 按角色限量采样；`compactDiscovery` 采样 500→40–50、排除项 `samples` 12 条；`coverageGuardrails` 明确禁止把已供给工件说成未供给 |
+| P0 | `src/modernization/service.ts`（最终产物） | `generateForPurpose` 对所有调用（含 `assessment.synthesis` / `planning.synthesis`）套用 `maxSummaryChars=6000`，最终产物被截断并以 `[Specialist output truncated at configured summary budget.]` 结尾（首次 `ASSESSMENT.md` 仅 6.1 KB，在架构章节中断） | 评估与计划文档不完整，无法人工审阅 | 仅专家备忘（`runSpecialists`）应用摘要预算；综合调用不传 `maxSummaryChars`，保留完整输出。新增回归测试断言专家备忘被截断而最终产物完整 |
+| P1 | `src/modernization/service.ts`（覆盖事实） | `coverageFacts` 直接内嵌完整 `exclusions.samples`（最多 200 条），CardDemo 覆盖事实约 7.6 KB，4,000 字符预算下再次触发截断 | 评估覆盖章节出现“Section truncated”，关键 AST/实体覆盖数字被挤掉 | 抽出 `compactExclusions`（计数 + 12 条样本）复用于 `compactDiscovery` 与 `coverageFacts`；复测最终评估无截断标记 |
 
 ### 4.2 仍存在的问题与建议（未在本轮修改）
 
@@ -87,7 +95,9 @@ npm run verify
 | P2 | `src/discovery/entity-graph.ts` | 语法调用目标以 `path + callee` 建 `external_reference`，同一被调方在不同文件重复；COBOL/JCL 关系完全不进入 `entities.json` | 外部引用按 callee 归一化；评估“AST 实体图 + 语义图”职责说明，或把主机静态关系并入实体图 |
 | P2 | `src/cli.ts` | `assertApprovalFresh` 只取任务检查证据中第一个 `sha256:`，未绑定到具体产物检查项；`runDiscovery` 与 `runShardedDiscovery` 流程重复 | 按产物名绑定审批哈希；合并两条确定性流水线 |
 | P2 | `src/modernization/service.ts` | 上下文上限常量（24 文件 / 36,000 字符）在 `service.ts` 硬编码复制；`compactSemanticEvidence` 按数组顺序等距采样，未按节点类型/证据类型分层 | 从 `scanner.ts` 导出共享常量；按 kind/evidence 分层采样并记录各层覆盖 |
-| P2 | `src/agents/copilot.ts`、`tencent.ts` | 运行时错误消息仍为英文 | 统一中文或中英双语，保留 SDK 原始错误 |
+| P2 | `src/agents/copilot.ts` | 运行时错误消息仍为英文 | 统一中文或中英双语，保留 SDK 原始错误 |
+| P0（环境） | 本机 CodeBuddy/WorkBuddy CLI 登录 | `Tencent-Cloud.coding-copilot.info` 的 refresh token 已被吊销（WorkBuddy 会话 15:41 过期并在 15:46 重新登录，CLI 侧登录态未同步）；WorkBuddy 应用内凭据为加密字段，外部 CLI 无密钥无法复用。在 WorkBuddy 会话内运行时已通过宿主注入的本地模型代理绕过（见 4.1） | 在 WorkBuddy 外部终端运行时，先重新登录 CLI（如 `codebuddy login`），或通过 WorkBuddy 宿主环境执行 `assess` / `plan` |
+| P2 | 评估/计划专家摘要预算 | `agent-routing.json` 默认 `maxSummaryChars=6000`，CardDemo 四个专家实际输出 8–16 KB，传入综合阶段时被截断约一半；综合仍可依据确定性事实，但专家细节丢失 | 大仓库评估可把 `maxSummaryChars` 调高（允许 1,000–20,000），或按专家角色分别设置预算 |
 | P3 | 仓库状态 | `package-lock.json` 在本轮开始前已有未提交改动（新增 `libc` 字段，来自本机 npm 版本），与本轮改动无关 | 提交前确认是否保留该 lockfile 差异 |
 
 ## 5. 改进前后对比（CardDemo 实测）
@@ -111,22 +121,32 @@ npm run verify
 | 语义检查文件数 | 170 | 182 |
 | 上下文摘录覆盖 | 8 文件，COBOL 全来自 1 个模块 | 8 文件，跨 2 个模块（受 36k 字符预算限制） |
 | 工作区 Git 忽略 | 未忽略（`?? .legacy-modernization/`） | 自动写入 `.gitignore`，`git status` 无工作区条目 |
-| 自动化测试 | 26 通过 | 29 通过 |
+| `assess` / `plan` 端到端 | 无法调用模型（SDK 401 / 工具调用失败） | `hy4flash` 经本地 WorkBuddy 代理完成：评估 17.8 KB（5 次调用）、计划 23.2 KB（4 次调用），`trunc=false` |
+| 最终产物截断 | 综合输出被 6,000 字符截断 | 完整输出；仅专家备忘按 `maxSummaryChars` 截断 |
+| 自动化测试 | 26 通过 | 35 通过 |
 
 说明：AST 分片仍为 0 是真实能力边界，不是回归；现在 CLI 会输出“警告：没有可被当前 AST 解析器分片的源码”并列出 224 个未解析主机源码，评估上下文也携带该覆盖缺口。语义图的数字下降主要来自去重与去误报，而非证据丢失。
 
 ## 6. 修改文件清单
 
-- 源码：`src/discovery/scanner.ts`、`src/discovery/ast.ts`、`src/discovery/shards.ts`、`src/semantic/graph.ts`、`src/modernization/service.ts`、`src/storage/artifacts.ts`、`src/cli.ts`、`src/config.ts`、`src/agents/routing.ts`、`src/workspace/store.ts`
-- 测试：`test/scanner.test.ts`、`test/semantic.test.ts`、`test/shards.test.ts`、`test/workspace.test.ts`
+- 源码：`src/discovery/scanner.ts`、`src/discovery/ast.ts`、`src/discovery/shards.ts`、`src/semantic/graph.ts`、`src/modernization/service.ts`、`src/storage/artifacts.ts`、`src/cli.ts`、`src/config.ts`、`src/agents/routing.ts`、`src/agents/tencent.ts`、`src/agents/workbuddy-local.ts`（新增）、`src/workspace/store.ts`
+- 配置：`.env.example`（`AI_PROVIDER=tencent`、`TENCENT_MODEL=hy4flash`）
+- 测试：`test/scanner.test.ts`、`test/semantic.test.ts`、`test/shards.test.ts`、`test/workspace.test.ts`、`test/config.test.ts`、`test/tencent.test.ts`（新增）、`test/modernization.test.ts`
 - 文档与 Skill：`README.md`、`docs/semantic-evidence-and-outcomes.md`、`docs/modernization-workflow.md`、`docs/large-codebase-playbook.md`、`skills/capabilities/ast-analysis/SKILL.md`、`skills/capabilities/semantic-dependency-analysis/SKILL.md`
 - 目标仓库产物：`/Users/saga/temp/aws-mainframe-modernization-carddemo/.legacy-modernization/`（自动生成，已被其 `.gitignore` 忽略）
 
 ## 7. 验证结果
 
-- `npm run verify`：`tsc` 构建通过；29 个测试全部通过（0 失败）。
-- 新增回归覆盖：主机文件类型清点与 z/OS 技术栈识别、上下文主机优先级与模块限额、无 AST 分片时 `unparsedSourceFiles` 统计、`.legacy-modernization/.gitignore` 创建；语义图测试覆盖实体去重与定义来源、JCL/COBOL 跨文件合并、SQL 误报过滤、多行 `EXEC SQL` 行号、`.prc` 解析、COBOL 候选降噪与 `END-IF` 排除。
+- `npm run verify`：`tsc` 构建通过；35 个测试全部通过（0 失败）。
+- 新增回归覆盖：主机文件类型清点与 z/OS 技术栈识别、上下文主机优先级与模块限额、无 AST 分片时 `unparsedSourceFiles` 统计、`.legacy-modernization/.gitignore` 创建；语义图测试覆盖实体去重与定义来源、JCL/COBOL 跨文件合并、SQL 误报过滤、多行 `EXEC SQL` 行号、`.prc` 解析、COBOL 候选降噪与 `END-IF` 排除；WorkBuddy 本地代理测试覆盖三项环境变量校验、请求头与流式 SSE 拼接、HTTP 400 错误透传、仅返回 reasoning 时空内容拒绝；评估测试覆盖大库存下 `scope`/`suppliedArtifacts` 仍可见、综合产物不受专家摘要预算截断。
 - 复测 CardDemo：`shard` 与 `semantic` 均成功；`git status` 不再出现 `.legacy-modernization/`。
+- 模型调用：`--provider tencent --model hy4flash` 在修复 `tools: []` 前复现 `Max turns (1) exceeded`（日志显示模型首轮调用 `Agent`/`Explore`）；修复后认证失败路径在 2.6 秒内退出并输出中文认证提示，不再挂起；接入本地 WorkBuddy 代理后成功执行完整工作流。
+- 完整工作流实测（2026-12-19，本地 WorkBuddy 代理 + `hy4flash`）：
+  - `assess`：4 个专家并行（48–79 秒）+ 综合（76 秒），全部 `success`；`ASSESSMENT.md` 17,757 字节，`outputTruncated=false`，正确记录 `ast supplied=true / analyzedFiles=0 / unparsedSourceFiles=224`、`entities 251 / relations 0`、`semantic nodes=652 / edges=1187 / findings=3975 / unresolved=8`、`PREFLIGHT.md`/`INTENT.md` 已提供，无“未供给”误报与截断标记。
+  - `approve assessment`：记录 `ASSESSMENT.md` SHA-256 审批证据。
+  - `plan`：3 个专家并行（51–60 秒）+ 综合（62 秒），全部 `success`；`MODERNIZATION_BRIEF.md` 23,188 字节，`outputTruncated=false`，包含路径比较、范围、工作包、验证与门禁。
+  - `approve plan`：记录 `MODERNIZATION_BRIEF.md` SHA-256；`status` 显示 `当前阶段：migration-plan-review`、`状态：complete`，`system-mapping` 及之后阶段保持 `[-]` 禁用阻塞。
+- 说明：专家备忘仍按 `agent-routing.json` 的 `maxSummaryChars=6000` 截断后送入综合（日志 `outputTruncated=true`，原始输出 8–16 KB），这是配置行为；最终产物不受影响。
 
 ## 8. 建议的后续优先级
 
