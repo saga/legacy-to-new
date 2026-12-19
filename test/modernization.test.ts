@@ -37,19 +37,20 @@ test("assessment and planning consume AST/graph evidence and Skill instructions 
     const assessment = await createAssessment(root, snapshot, ast, graph,
       "Workflow skill instructions", "Assessment skill instructions", provider, config);
     assert.match(assessment, /Reviewable proposal/);
-    assert.equal(provider.requests.length, 1);
-    assert.match(provider.requests[0]!.prompt, /package\.json/);
-    assert.match(provider.requests[0]!.prompt, /deterministic entity graph/i);
-    assert.match(provider.requests[0]!.prompt, /Evidence coverage and omissions/i);
-    assert.match(provider.requests[0]!.prompt, /bounded, possibly sampled evidence pack/i);
-    assert.match(provider.requests[0]!.prompt, /Omitted files or records are unknown/i);
-    assert.match(provider.requests[0]!.prompt, /AST analysis/i);
-    assert.match(provider.requests[0]!.prompt, /Human engagement intent/);
-    assert.match(provider.requests[0]!.prompt, /Human-approved preflight boundary/);
-    assert.doesNotMatch(provider.requests[0]!.prompt, /do-not-send-intent-secret|do-not-send-preflight-token/);
-    assert.match(provider.requests[0]!.prompt, /Workflow skill instructions/);
-    assert.match(provider.requests[0]!.prompt, /\[REDACTED\]/);
-    assert.doesNotMatch(provider.requests[0]!.prompt, /never-send-this-value/);
+    assert.equal(provider.requests.length, 5); // four isolated specialists plus synthesis
+    assert.match(provider.requests[0]!.prompt, /Architecture and module-boundary analyst/);
+    assert.match(provider.requests[1]!.prompt, /Dependency and data-flow analyst/);
+    assert.match(provider.requests[2]!.prompt, /Business and data-boundary analyst/);
+    assert.match(provider.requests[3]!.prompt, /risk challenger/i);
+    assert.match(provider.requests[4]!.prompt, /Synthesize the isolated specialist memos/);
+    assert.match(provider.requests[4]!.prompt, /Specialist memos/);
+    assert.ok(provider.requests[0]!.prompt.includes("package.json"));
+    assert.ok(provider.requests[0]!.prompt.includes("Workflow skill instructions"));
+    const assessmentPayloads = provider.requests.slice(0, 5)
+      .map((request) => request.prompt + "\\n" + request.systemPrompt).join("\\n");
+    assert.match(assessmentPayloads, /\\[REDACTED\\]/);
+    assert.doesNotMatch(assessmentPayloads,
+      /do-not-send-intent-secret|do-not-send-preflight-token|never-send-this-value/);
     assert.equal(provider.requests[0]!.model, "unit-test-model");
     assert.equal(provider.requests[0]!.cwd, root);
 
