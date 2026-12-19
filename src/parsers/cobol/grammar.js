@@ -49,9 +49,9 @@ module.exports = grammar({
         seq(kw("DATA"), kw("DIVISION")),
         seq(kw("PROCEDURE"), kw("DIVISION")),
       ),
-      ".",
       optional(seq(kw("USING"), commaSep1($.identifier))),
       optional(seq(kw("RETURNING"), $.identifier)),
+      ".",
     ),
 
     section_header: ($) => seq(
