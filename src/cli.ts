@@ -165,7 +165,15 @@ async function runDeterministicStep(
     const evidence = checkEvidence.get(check.id);
     if (evidence) await markCheckDone(state, step.id, check.id, evidence);
   }
-  await completeTask(state, step.id);
+  const astCoverage = step.skill === "ast-analysis"
+    ? (await readJsonArtifact<AstSnapshot>(root, "ast.json")).coverage : undefined;
+  if (astCoverage?.status === "partial") {
+    await completeTask(state, step.id, { status: "partial", note: "AST 覆盖不完整：" +
+      astCoverage.parsedFiles + "/" + astCoverage.discoveredSourceFiles + " 个源码文件已成功解析；未解析扩展名：" +
+      Object.entries(astCoverage.unsupportedByExtension).map(([ext, count]) => ext + " " + count).join("、") });
+  } else {
+    await completeTask(state, step.id);
+  }
 }
 function findStep(workflow: Awaited<ReturnType<typeof loadWorkflowSkill>>, skill: string): WorkflowStepDefinition {
   const step = workflow.steps.find((item) => item.skill === skill);
@@ -196,7 +204,7 @@ async function runDiscovery(root: string): Promise<void> {
     console.log("已清点文件：" + snapshot.totalFiles + (snapshot.truncated ? "（达到文件数上限）" : ""));
     console.log("AST 声明数：" + ast.files.reduce((sum, file) => sum + file.symbols.length, 0));
     console.log("不支持的 AST 扩展名：" + (ast.unsupportedExtensions.join("、") || "无"));
-    console.log("确定性分析阶段已完成；未调用 AI 提供方。");
+    console.log("确定性分析阶段已执行；未调用 AI 提供方。");
     console.log("实体关系图：" + entities.stats.entities + " 个实体 / " + entities.stats.relations + " 条关系");
     printUnparsedSourceWarning(root, snapshot);
     await logger.emit("run.completed", { inventoryFiles: snapshot.totalFiles, inventoryTruncated: snapshot.truncated,
@@ -249,7 +257,9 @@ async function runShardedDiscovery(root: string, parsed: ParsedArgs): Promise<vo
       await markCheckDone(state, astStep.id, check.id,
         [".legacy-modernization/ast.json", ".legacy-modernization/shards/manifest.json", astSkill.path]);
     }
-    await completeTask(state, astStep.id);
+    const astPartial = result.ast.coverage?.status === "partial";
+    await completeTask(state, astStep.id, astPartial ? { status: "partial", note: "AST 覆盖不完整：" +
+      result.ast.coverage!.parsedFiles + "/" + result.ast.coverage!.discoveredSourceFiles + " 个源码文件已成功解析。" } : {});
     await logger.emit("stage.completed", { stage: astStep.id, astFiles: result.ast.analyzedFiles,
       parsedFiles: result.ast.parsedFiles, cacheHits: result.cacheHits, rebuiltShards: result.rebuiltShards });
 
@@ -261,7 +271,7 @@ async function runShardedDiscovery(root: string, parsed: ParsedArgs): Promise<vo
       await markCheckDone(state, graphStep.id, check.id,
         [".legacy-modernization/entities.json", ".legacy-modernization/shards/portfolio.json", graphSkill.path]);
     }
-    await completeTask(state, graphStep.id);
+    await completeTask(state, graphStep.id, astPartial ? { status: "partial", note: "实体图继承 AST 覆盖限制；未解析源码不会被视为无依赖。" } : {});
     await logger.emit("stage.completed", { stage: graphStep.id, graph: result.entities.stats });
     await logger.emit("run.completed", {
       inventoryFiles: snapshot.totalFiles, inventoryTruncated: snapshot.truncated,
@@ -273,6 +283,8 @@ async function runShardedDiscovery(root: string, parsed: ParsedArgs): Promise<vo
     console.log("已清点：" + snapshot.totalFiles + " 个文件" + (snapshot.truncated ? "（结果已截断）" : ""));
     console.log("分片数：" + result.manifest.shardCount + " | 源码文件：" + result.manifest.sourceFileCount);
     console.log("AST 解析：" + result.ast.parsedFiles + "/" + result.ast.analyzedFiles);
+    if (result.ast.coverage) console.log("AST 覆盖状态：" + result.ast.coverage.status +
+      "；已发现源码 " + result.ast.coverage.discoveredSourceFiles + "，未支持 " + result.ast.coverage.unsupportedFiles);
     console.log("增量复用：" + result.cacheHits + " 个缓存命中 | " + result.rebuiltShards + " 个重新构建");
     console.log("关系图：" + result.entities.stats.entities + " 个实体 / " + result.entities.stats.relations + " 条关系");
     console.log("跨分片导入依赖：" + (result.portfolio.crossShardDependencies as unknown[]).length);
