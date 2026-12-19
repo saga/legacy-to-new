@@ -21,7 +21,8 @@ module.exports = grammar({
 
   conflicts: ($) => [
     [$.expression, $.condition],
-    [$.data_description_entry, $.paragraph],
+    [$.paragraph, $.generic_statement],
+    [$.section_header, $.generic_statement],
   ],
 
   rules: {
