@@ -73,7 +73,7 @@ discover 不调用模型，顺序固定：
 安装：
 
 ~~~bash
-npm install
+npm ci
 cp .env.example .env
 ~~~
 
