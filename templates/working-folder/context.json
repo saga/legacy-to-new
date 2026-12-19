@@ -66,6 +66,7 @@
     "verificationJson": "VERIFICATION.json",
     "securityFindings": "SECURITY_FINDINGS.md",
     "report": "REPORT.html",
-    "evidenceManifest": "EVIDENCE_MANIFEST.json"
+    "evidenceManifest": "EVIDENCE_MANIFEST.json",
+    "agentRouting": "agent-routing.json"
   }
 }

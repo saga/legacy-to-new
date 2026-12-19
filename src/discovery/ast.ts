@@ -83,6 +83,10 @@ const LANGUAGE_BY_EXTENSION: Record<string, string> = {
 const SOURCE_EXTENSIONS = new Set(Object.keys(LANGUAGE_BY_EXTENSION).concat([
   ".fs", ".vb",
 ]));
+
+export function isAstSourceFile(file: ScannedFile): boolean {
+  return SOURCE_EXTENSIONS.has(file.extension);
+}
 const IMPORT_NODE_TYPES: Record<string, Set<string>> = {
   javascript: new Set(["import_statement", "export_statement"]),
   typescript: new Set(["import_statement", "export_statement"]),

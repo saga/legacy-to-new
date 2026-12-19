@@ -136,7 +136,14 @@ function isEntryPoint(path: string): boolean {
 export async function scanRepository(
   rootPath: string,
   maxFiles = DEFAULT_MAX_FILES,
+  maxDepth = 12,
 ): Promise<DiscoverySnapshot> {
+  if (!Number.isInteger(maxFiles) || maxFiles < 1 || maxFiles > 1_000_000) {
+    throw new Error("maxFiles must be an integer between 1 and 1000000");
+  }
+  if (!Number.isInteger(maxDepth) || maxDepth < 1 || maxDepth > 64) {
+    throw new Error("maxDepth must be an integer between 1 and 64");
+  }
   const root = resolve(rootPath);
   const rootInfo = await stat(root);
   if (!rootInfo.isDirectory()) throw new Error("Repository path is not a directory: " + root);
@@ -145,7 +152,7 @@ export async function scanRepository(
   let truncated = false;
 
   const walk = async (directory: string, depth: number): Promise<void> => {
-    if (depth > 12 || files.length >= maxFiles) {
+    if (depth > maxDepth || files.length >= maxFiles) {
       truncated = true;
       return;
     }

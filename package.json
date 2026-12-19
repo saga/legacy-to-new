@@ -21,7 +21,8 @@
     "assess": "tsx src/cli.ts assess",
     "approve": "tsx src/cli.ts approve",
     "plan": "tsx src/cli.ts plan",
-    "status": "tsx src/cli.ts status"
+    "status": "tsx src/cli.ts status",
+    "shard": "tsx src/cli.ts shard"
   },
   "dependencies": {
     "@microsoft/copilot-sdk": "2.0.15",

@@ -1,0 +1,101 @@
+import { randomUUID } from "node:crypto";
+import { appendWorkspaceFile } from "../storage/artifacts.js";
+import { redactSensitiveValues } from "../discovery/scanner.js";
+
+export type LogLevel = "debug" | "info" | "warn" | "error";
+export interface RunLoggerOptions {
+  runId?: string;
+  traceId?: string;
+  command: string;
+  workflowVersion?: number;
+}
+
+function safeValue(value: unknown, depth = 0): unknown {
+  if (depth > 5) return "[MAX_DEPTH]";
+  if (typeof value === "string") return redactSensitiveValues(value).slice(0, 4_000);
+  if (typeof value === "number" || typeof value === "boolean" || value === null) return value;
+  if (Array.isArray(value)) return value.slice(0, 100).map((item) => safeValue(item, depth + 1));
+  if (typeof value === "object") {
+    const output: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>).slice(0, 100)) {
+      if (/^(prompt|systemPrompt|content|rawSource|sourceText|token|authorization|password|secret|api.?key)$/i.test(key)) {
+        output[key] = "[OMITTED]";
+      } else {
+        output[key] = safeValue(item, depth + 1);
+      }
+    }
+    return output;
+  }
+  return String(value);
+}
+
+export function describeError(error: unknown): Record<string, unknown> {
+  if (error instanceof Error) {
+    const candidate = error as Error & { code?: unknown; cause?: unknown };
+    return {
+      name: error.name,
+      message: redactSensitiveValues(error.message).slice(0, 4_000),
+      ...(typeof candidate.code === "string" ? { code: candidate.code.slice(0, 200) } : {}),
+      stack: error.stack ? redactSensitiveValues(error.stack).slice(0, 12_000) : undefined,
+      ...(candidate.cause ? { cause: safeValue(String(candidate.cause)) } : {}),
+    };
+  }
+  return { name: "UnknownError", message: redactSensitiveValues(String(error)).slice(0, 4_000) };
+}
+
+/**
+ * Local JSONL trace recorder. It records enough metadata to diagnose a run without
+ * persisting raw prompts, model responses, source code, credentials, or production data.
+ */
+export class RunLogger {
+  readonly runId: string;
+  readonly traceId: string;
+  readonly path: string;
+  private sequence = 0;
+  private pending: Promise<void> = Promise.resolve();
+  private readonly command: string;
+  private readonly workflowVersion: number | undefined;
+
+  constructor(private readonly rootPath: string, options: RunLoggerOptions) {
+    this.runId = options.runId ?? randomUUID();
+    this.traceId = options.traceId ?? randomUUID();
+    this.path = "logs/" + this.runId + ".jsonl";
+    this.command = options.command;
+    this.workflowVersion = options.workflowVersion;
+  }
+
+  async emit(
+    event: string,
+    fields: Record<string, unknown> = {},
+    level: LogLevel = "info",
+  ): Promise<void> {
+    this.sequence += 1;
+    const safeFields = safeValue(fields) as Record<string, unknown>;
+    const record = {
+      ...safeFields,
+      schemaVersion: 1,
+      eventId: randomUUID(),
+      timestamp: new Date().toISOString(),
+      sequence: this.sequence,
+      level,
+      event,
+      runId: this.runId,
+      traceId: this.traceId,
+      correlationId: this.traceId,
+      command: this.command,
+      workflowVersion: this.workflowVersion,
+      nodeVersion: process.version,
+      platform: process.platform,
+    };
+    const line = JSON.stringify(record) + "\n";
+    const operation = this.pending.then(async () => {
+      await appendWorkspaceFile(this.rootPath, this.path, line);
+    });
+    this.pending = operation.catch(() => undefined);
+    await operation;
+  }
+
+  async flush(): Promise<void> {
+    await this.pending;
+  }
+}

@@ -21,6 +21,9 @@ test("working folder has context, dependency-aware tasks, and an entity graph", 
     assert.ok(await readArtifact(root, "INTENT.md"));
     assert.ok(await readArtifact(root, "PREFLIGHT.md"));
     assert.ok(await readArtifact(root, "BASELINE.md"));
+    const routing = JSON.parse((await readArtifact(root, "agent-routing.json"))!);
+    assert.equal(routing.defaultProfile, "balanced");
+    assert.equal(routing.agents["assessment.synthesis"], "strong");
     const emptyGraph = JSON.parse((await readArtifact(root, "entities.json"))!);
     assert.deepEqual(emptyGraph.entities, []);
     assert.deepEqual(emptyGraph.relations, []);

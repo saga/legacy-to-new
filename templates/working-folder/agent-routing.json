@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "defaultProfile": "balanced",
+  "profiles": {
+    "strong": {},
+    "balanced": {},
+    "economy": {}
+  },
+  "skills": {
+    "modernization-assessment": "strong",
+    "migration-planning": "strong",
+    "system-mapping": "balanced",
+    "business-rules-extraction": "strong",
+    "version-delta-analysis": "balanced",
+    "independent-verification": "strong"
+  },
+  "agents": {
+    "assessment.architecture": "balanced",
+    "assessment.dependencies": "balanced",
+    "assessment.business-rules": "balanced",
+    "assessment.risks": "economy",
+    "assessment.synthesis": "strong",
+    "planning.sequence": "balanced",
+    "planning.verification": "strong",
+    "planning.operations": "balanced",
+    "planning.synthesis": "strong"
+  },
+  "maxParallelAgents": 3,
+  "maxSummaryChars": 6000
+}
