@@ -297,7 +297,7 @@ module.exports = grammar({
       $.operator,
       $.expression,
     )),
-    unary_expression: ($) => prec(2, seq(choice("+", "-", kw("NOT")), $.expression)),
+    unary_expression: ($) => prec(2, seq(choice("+", "-"), $.expression)),
     function_call: ($) => seq(kw("FUNCTION"), $.identifier, optional(seq("(", commaSep1($.expression), ")"))),
 
     literal: ($) => choice(
