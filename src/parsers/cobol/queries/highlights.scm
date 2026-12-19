@@ -6,6 +6,7 @@
 (level_number) @number
 (integer) @number
 (picture_string) @type
+(picture_repeat) @number
 (identifier) @variable
 (paragraph_name) @function
 (literal) @string
