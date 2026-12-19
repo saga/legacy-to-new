@@ -69,6 +69,7 @@ module.exports = grammar({
       field("level", $.level_number),
       field("name", choice($.identifier, $.filler)),
       repeat($._data_clause),
+      ".",
     ),
 
     level_number: ($) => token(prec(3, /(?:0[1-9]|[1-4][0-9]|66|77|88)/)),
