@@ -347,6 +347,14 @@ function parseCobolSelects(content: string): Array<{ name: string; target: strin
   return results;
 }
 
+function parseMacroOperands(line: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const match of line.matchAll(/([A-Z0-9#$@-]+)\\s*=\\s*(\\([^)]*\\)|'[^']*'|"[^"]*"|[^,\\s]+)/gi)) {
+    if (match[1] && match[2]) result[match[1].toUpperCase()] = cleanName(match[2]);
+  }
+  return result;
+}
+
 function parseCsdDefinitions(content: string): Array<{ type: string; name: string; body: string; line: number }> {
   const definitions: Array<{ type: string; name: string; body: string; line: number }> = [];
   let active: { type: string; name: string; body: string; line: number } | undefined;
@@ -779,7 +787,8 @@ export async function buildSemanticGraph(
             { kind: "static-pattern", path: file.path, line: index + 1, detail: "BMS map field" }, "medium");
         }
       }
-      if (!mapCount && mapsetId) unresolved.push({ category: "bms-map-definition", source: mapset?.[1],
+      if (!mapCount && mapsetId) unresolved.push({ category: "bms-map-definition",
+        ...(mapset?.[1] ? { source: mapset[1] } : {}),
         detail: "BMS mapset has no named DFHMDI map in the captured source.", path: file.path });
     }
 
