@@ -1,4 +1,4 @@
-export type TaskStatus = "pending" | "in_progress" | "done" | "blocked";
+export type TaskStatus = "pending" | "in_progress" | "partial" | "done" | "blocked";
 export type CheckStatus = "pending" | "done";
 export type ModernizationTrack = "undecided" | "understand" | "uplift" | "transform" | "reimagine" | "rehost" | "replace";
 

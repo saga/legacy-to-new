@@ -131,6 +131,14 @@ function compactAst(ast: AstSnapshot): CompactAstEvidence {
     analyzedFiles: ast.analyzedFiles, parsedFiles: ast.parsedFiles,
     truncated: ast.truncated, parserCounts: ast.parserCounts, languageCounts: languages,
     unsupportedExtensions: ast.unsupportedExtensions,
+    parserCoverage: ast.coverage ?? {
+      status: "unknown", discoveredSourceFiles: ast.candidateFiles, supportedSourceFiles: ast.candidateFiles,
+      analyzedFiles: ast.analyzedFiles, parsedFiles: ast.parsedFiles,
+      unsupportedFiles: ast.unsupportedExtensions.length, unsupportedByExtension: {},
+      syntaxErrorFiles: ast.files.filter((file) => file.status === "syntax_error").length,
+      parserErrorFiles: ast.files.filter((file) => file.status === "parser_error").length,
+      truncatedFiles: ast.truncated ? Math.max(0, ast.candidateFiles - ast.analyzedFiles) : 0,
+    },
     coverage: {
       files: { candidates: ast.candidateFiles, analyzed: ast.analyzedFiles,
         parsed: ast.parsedFiles, omitted: Math.max(0, ast.candidateFiles - ast.analyzedFiles), truncated: ast.truncated },

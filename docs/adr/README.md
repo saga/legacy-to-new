@@ -10,5 +10,6 @@
 | [ADR-0004](0004-workspace-filesystem-security.md) | 工作区拒绝符号链接并记录扫描覆盖缺口 | 已接受 |
 | [ADR-0005](0005-evidence-freshness-and-approval-invalidation.md) | 证据变化后撤销下游产物和审批 | 已接受 |
 | [ADR-0006](0006-chinese-first-party-documentation.md) | 自有文档和注释统一使用简体中文 | 已接受 |
+| [ADR-0007](0007-parser-coverage-and-partial-tasks.md) | 覆盖率门禁与部分完成状态 | 已采纳 |
 
 新增决策时，复制相邻编号并记录背景、决策、替代方案、后果和状态。不要覆盖已接受 ADR 的历史结论；后续变化应新增 ADR 并注明取代关系。

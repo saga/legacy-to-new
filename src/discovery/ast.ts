@@ -32,6 +32,18 @@ export interface AstFileResult {
   calls: AstCall[];
   diagnostics: string[];
 }
+export interface AstCoverage {
+  status: "complete" | "partial";
+  discoveredSourceFiles: number;
+  supportedSourceFiles: number;
+  analyzedFiles: number;
+  parsedFiles: number;
+  unsupportedFiles: number;
+  unsupportedByExtension: Record<string, number>;
+  syntaxErrorFiles: number;
+  parserErrorFiles: number;
+  truncatedFiles: number;
+}
 export interface AstSnapshot {
   schemaVersion: 1;
   generatedAt: string;
@@ -42,6 +54,7 @@ export interface AstSnapshot {
   truncated: boolean;
   parserCounts: Record<string, number>;
   unsupportedExtensions: string[];
+  coverage?: AstCoverage;
   files: AstFileResult[];
 }
 
@@ -432,8 +445,9 @@ function parseFile(filePath: string, grammar: string, source: string, bundle: Pa
 export async function analyzeRepositoryAst(rootPath: string, snapshot: DiscoverySnapshot): Promise<AstSnapshot> {
   const root = resolve(rootPath);
   const sourceFiles = snapshot.files.filter((file) => SOURCE_EXTENSIONS.has(file.extension));
+  const unparsedSummary = summarizeUnparsedSourceFiles(snapshot);
   const grammarByFile = new Map<string, string>();
-  const unsupportedExtensions = new Set<string>();
+  const unsupportedExtensions = new Set<string>(Object.keys(unparsedSummary.byExtension));
 
   for (const file of sourceFiles) {
     const grammar = LANGUAGE_BY_EXTENSION[file.extension];
@@ -468,6 +482,23 @@ export async function analyzeRepositoryAst(rootPath: string, snapshot: Discovery
   for (const result of results) {
     parserCounts[result.parser] = (parserCounts[result.parser] ?? 0) + 1;
   }
+  const syntaxErrorFiles = results.filter((file) => file.status === "syntax_error").length;
+  const parserErrorFiles = results.filter((file) => file.status === "parser_error").length;
+  const unsupportedByExtension: Record<string, number> = { ...unparsedSummary.byExtension };
+  for (const file of sourceFiles) {
+    if (!grammarByFile.has(file.path)) unsupportedByExtension[file.extension || file.path] =
+      (unsupportedByExtension[file.extension || file.path] ?? 0) + 1;
+  }
+  const unsupportedFiles = Object.values(unsupportedByExtension).reduce((sum, count) => sum + count, 0);
+  const truncatedFiles = Math.max(0, candidates.length - limited.length);
+  const discoveredSourceFiles = sourceFiles.length + unparsedSummary.files;
+  const coverage: AstCoverage = {
+    status: unsupportedFiles === 0 && syntaxErrorFiles === 0 && parserErrorFiles === 0 && truncatedFiles === 0
+      ? "complete" : "partial",
+    discoveredSourceFiles, supportedSourceFiles: candidates.length,
+    analyzedFiles: results.length, parsedFiles: results.filter((file) => file.status === "parsed").length,
+    unsupportedFiles, unsupportedByExtension, syntaxErrorFiles, parserErrorFiles, truncatedFiles,
+  };
 
   return {
     schemaVersion: 1,
@@ -479,6 +510,7 @@ export async function analyzeRepositoryAst(rootPath: string, snapshot: Discovery
     truncated: candidates.length > MAX_AST_FILES,
     parserCounts,
     unsupportedExtensions: [...unsupportedExtensions].sort(),
+    coverage,
     files: results,
   };
 }

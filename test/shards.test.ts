@@ -21,6 +21,10 @@ test("主机仓库无 AST 分片时仍记录未解析源码覆盖信息", async 
     const result = await runShardedAnalysis(root, snapshot, { maxFilesPerShard: 10, concurrency: 1 });
     assert.equal(result.manifest.shardCount, 0);
     assert.equal(result.ast.analyzedFiles, 0);
+    assert.equal(result.ast.coverage?.status, "partial");
+    assert.equal(result.ast.coverage?.discoveredSourceFiles, 3);
+    assert.equal(result.ast.coverage?.unsupportedFiles, 3);
+    assert.deepEqual(result.ast.unsupportedExtensions, [".cbl", ".ddl", ".jcl"]);
     const coverage = result.portfolio.coverage as {
       inventoryFiles: number;
       unparsedSourceFiles: { files: number; byExtension: Record<string, number> };
