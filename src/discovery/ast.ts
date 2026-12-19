@@ -109,8 +109,8 @@ const UNPARSED_SOURCE_EXTENSIONS = new Set([
 ]);
 
 const COBOL_EXTENSIONS = new Set([".cbl", ".cob", ".cobol", ".cpy"]);
-const COBOL_WASM_PATH = resolve(process.cwd(), "src/parsers/cobol/tree-sitter-cobol.wasm");
-const COBOL_TAGS_PATH = resolve(process.cwd(), "src/parsers/cobol/queries/tags.scm");
+const COBOL_WASM_PATH = resolve(import.meta.dirname, "../../src/parsers/cobol/tree-sitter-cobol.wasm");
+const COBOL_TAGS_PATH = resolve(import.meta.dirname, "../../src/parsers/cobol/queries/tags.scm");
 
 export function isAstSourceFile(file: ScannedFile): boolean {
   if (!SOURCE_EXTENSIONS.has(file.extension)) return false;
