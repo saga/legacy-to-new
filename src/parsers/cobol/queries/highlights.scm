@@ -15,4 +15,4 @@
 (identifier) @variable
 (paragraph_name) @function
 (literal) @string
-[(inline_comment) (fixed_comment_line)] @comment
+(inline_comment) @comment
