@@ -1,12 +1,11 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { readFile } from "node:fs/promises";
 import { basename, extname, resolve } from "node:path";
 import {
-  createSourceFile, ScriptKind, ScriptTarget, isClassDeclaration, isEnumDeclaration,
-  isFunctionDeclaration, isInterfaceDeclaration, isMethodDeclaration, isTypeAliasDeclaration,
-  isVariableDeclaration, isCallExpression, isImportDeclaration, isExportDeclaration,
-  forEachChild, type Node,
+  createProgram, ScriptTarget, JsxEmit, flattenDiagnosticMessageText,
+  isClassDeclaration, isEnumDeclaration, isFunctionDeclaration, isInterfaceDeclaration,
+  isMethodDeclaration, isTypeAliasDeclaration, isVariableDeclaration, isCallExpression,
+  isImportDeclaration, isExportDeclaration, forEachChild, type Node, type Program,
 } from "typescript";
 import type { DiscoverySnapshot, ScannedFile } from "./scanner.js";
 
@@ -45,13 +44,10 @@ function parserError(file: ScannedFile, parser: "typescript" | "python", error: 
   const detail = error instanceof Error ? error.message : String(error);
   return { path: file.path, parser, status: "parser_error", symbols: [], imports: [], calls: [], diagnostics: [detail.slice(0, 1_000)] };
 }
-async function parseTypeScript(root: string, file: ScannedFile): Promise<AstFileResult> {
-  const text = await readFile(resolve(root, file.path), "utf8");
-  const extension = extname(file.path).toLowerCase();
-  const scriptKind = extension === ".tsx" ? ScriptKind.TSX
-    : extension === ".jsx" ? ScriptKind.JSX
-      : [".js", ".mjs", ".cjs"].includes(extension) ? ScriptKind.JS : ScriptKind.TS;
-  const source = createSourceFile(file.path, text, ScriptTarget.Latest, true, scriptKind);
+function parseTypeScript(program: Program, root: string, file: ScannedFile): AstFileResult {
+  const absolute = resolve(root, file.path);
+  const source = program.getSourceFile(absolute);
+  if (!source) throw new Error("TypeScript compiler did not load source file: " + file.path);
   const symbols: AstSymbol[] = [], imports: AstImport[] = [], calls: AstCall[] = [];
   const visit = (node: Node, owner?: string): void => {
     let currentOwner = owner;
@@ -85,10 +81,10 @@ async function parseTypeScript(root: string, file: ScannedFile): Promise<AstFile
     forEachChild(node, (child) => visit(child, currentOwner));
   };
   visit(source);
-  const diagnostics = source.parseDiagnostics.map((diagnostic) => {
-    const message = diagnostic.messageText;
-    const detail = typeof message === "string" ? message : message.messageText;
-    const line = diagnostic.start === undefined ? undefined : source.getLineAndCharacterOfPosition(diagnostic.start).line + 1;
+  const diagnostics = program.getSyntacticDiagnostics(source).map((diagnostic) => {
+    const detail = flattenDiagnosticMessageText(diagnostic.messageText, "\n");
+    const line = diagnostic.file && diagnostic.start !== undefined
+      ? diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start).line + 1 : undefined;
     return (line ? "line " + line + ": " : "") + detail;
   });
   return { path: file.path, parser: "typescript", status: diagnostics.length ? "syntax_error" : "parsed",
@@ -117,13 +113,23 @@ export async function analyzeRepositoryAst(rootPath: string, snapshot: Discovery
   const sourceFiles = snapshot.files.filter((file) =>
     TS_EXTENSIONS.has(file.extension) || PY_EXTENSIONS.has(file.extension) || SOURCE_EXTENSIONS.has(file.extension));
   const parseCandidates = sourceFiles.filter((file) => TS_EXTENSIONS.has(file.extension) || PY_EXTENSIONS.has(file.extension));
+  const typescriptFiles = parseCandidates.filter((file) => TS_EXTENSIONS.has(file.extension));
+  const typescriptProgram = typescriptFiles.length ? createProgram(
+    typescriptFiles.map((file) => resolve(root, file.path)),
+    {
+      allowJs: true, checkJs: false, noEmit: true, noLib: true, noResolve: true,
+      skipLibCheck: true, target: ScriptTarget.Latest, jsx: JsxEmit.Preserve,
+    },
+  ) : undefined;
   const limited = parseCandidates.slice(0, MAX_AST_FILES);
   const results: AstFileResult[] = [], parserCounts: Record<string, number> = {};
   for (let offset = 0; offset < limited.length; offset += 8) {
     const batch = limited.slice(offset, offset + 8);
     const parsed = await Promise.all(batch.map(async (file) => {
       try {
-        return PY_EXTENSIONS.has(file.extension) ? await parsePython(root, file) : await parseTypeScript(root, file);
+        if (PY_EXTENSIONS.has(file.extension)) return await parsePython(root, file);
+        if (!typescriptProgram) throw new Error("TypeScript compiler program was not initialized");
+        return parseTypeScript(typescriptProgram, root, file);
       } catch (error) {
         return parserError(file, PY_EXTENSIONS.has(file.extension) ? "python" : "typescript", error);
       }
