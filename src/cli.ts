@@ -207,6 +207,8 @@ async function runDiscovery(root: string): Promise<void> {
     console.log("已清点文件：" + snapshot.totalFiles + (snapshot.truncated ? "（达到文件数上限）" : ""));
     console.log("AST 声明数：" + ast.files.reduce((sum, file) => sum + file.symbols.length, 0));
     console.log("不支持的 AST 扩展名：" + (ast.unsupportedExtensions.join("、") || "无"));
+    if (ast.coverage) console.log("AST 覆盖状态：" + ast.coverage.status + "；已解析 " +
+      ast.coverage.parsedFiles + "/" + ast.coverage.discoveredSourceFiles + " 个源码文件");
     console.log("确定性分析阶段已执行；未调用 AI 提供方。");
     console.log("实体关系图：" + entities.stats.entities + " 个实体 / " + entities.stats.relations + " 条关系");
     printUnparsedSourceWarning(root, snapshot);
