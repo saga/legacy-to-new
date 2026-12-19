@@ -20,7 +20,6 @@ module.exports = grammar({
   ],
 
   conflicts: ($) => [
-    [$.identifier, $.paragraph_name],
     [$.expression, $.condition],
     [$.data_description_entry, $.paragraph],
   ],
@@ -62,11 +61,9 @@ module.exports = grammar({
     ),
 
     paragraph: ($) => seq(
-      field("name", $.paragraph_name),
+      field("name", alias($.identifier, $.paragraph_name)),
       ".",
     ),
-
-    paragraph_name: ($) => /[A-Za-z][A-Za-z0-9-]*/,
 
     data_description_entry: ($) => seq(
       field("level", $.level_number),
@@ -135,7 +132,7 @@ module.exports = grammar({
       optional(kw("SEPARATE")),
       optional(kw("CHARACTER")),
     ),
-    justified_clause: ($) => seq(optional(kw("JUSTIFIED")), kw("RIGHT")),
+    justified_clause: ($) => seq(kw("JUSTIFIED"), optional(kw("RIGHT"))),
     synchronized_clause: ($) => choice(kw("SYNC"), kw("SYNCHRONIZED")),
     external_clause: ($) => kw("EXTERNAL"),
     global_clause: ($) => kw("GLOBAL"),
@@ -239,7 +236,7 @@ module.exports = grammar({
     perform_statement: ($) => seq(
       kw("PERFORM"),
       optional(choice(
-        seq($.paragraph_name, optional(seq(kw("THRU"), $.paragraph_name))),
+        seq($.identifier, optional(seq(kw("THRU"), $.identifier))),
         seq($.integer, kw("TIMES")),
         seq(kw("UNTIL"), $.condition),
         seq(kw("VARYING"), $.identifier, kw("FROM"), $.expression, kw("BY"), $.expression, kw("UNTIL"), $.condition),
@@ -256,7 +253,7 @@ module.exports = grammar({
     ),
 
     go_to_statement: ($) => seq(
-      kw("GO"), kw("TO"), commaSep1($.paragraph_name),
+      kw("GO"), kw("TO"), commaSep1($.identifier),
       optional(seq(kw("DEPENDING"), kw("ON"), $.expression)),
     ),
     display_statement: ($) => seq(kw("DISPLAY"), commaSep1($.expression)),
