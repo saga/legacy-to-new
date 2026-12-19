@@ -28,8 +28,8 @@ test("assessment and planning consume AST/graph evidence and Skill instructions 
     await writeFile(join(root, "README.md"), "# Legacy system\nA small application.\n");
     await writeFile(join(root, "package.json"), JSON.stringify({ name: "legacy-example", apiKey: "never-send-this-value" }, null, 2));
     await writeFile(join(root, "src", "main.ts"), "export const start = () => true;\n");
-    await writeFile(join(root, "INTENT.md"), "Desired outcome: improve reliability\\nclientSecret: do-not-send-intent-secret\\n");
-    await writeFile(join(root, "PREFLIGHT.md"), "Approved boundary: whole application\\nAuthorization: Bearer do-not-send-preflight-token\\n");
+    await writeFile(join(root, "INTENT.md"), "Desired outcome: improve reliability\nclientSecret: do-not-send-intent-secret\n");
+    await writeFile(join(root, "PREFLIGHT.md"), "Approved boundary: whole application\nAuthorization: Bearer do-not-send-preflight-token\n");
     const snapshot = await scanRepository(root);
     const ast = await analyzeRepositoryAst(root, snapshot);
     const graph = buildEntityGraph(snapshot, ast);
@@ -40,6 +40,9 @@ test("assessment and planning consume AST/graph evidence and Skill instructions 
     assert.equal(provider.requests.length, 1);
     assert.match(provider.requests[0]!.prompt, /package\.json/);
     assert.match(provider.requests[0]!.prompt, /deterministic entity graph/i);
+    assert.match(provider.requests[0]!.prompt, /Evidence coverage and omissions/i);
+    assert.match(provider.requests[0]!.prompt, /bounded, possibly sampled evidence pack/i);
+    assert.match(provider.requests[0]!.prompt, /Omitted files or records are unknown/i);
     assert.match(provider.requests[0]!.prompt, /AST analysis/i);
     assert.match(provider.requests[0]!.prompt, /Human engagement intent/);
     assert.match(provider.requests[0]!.prompt, /Human-approved preflight boundary/);
@@ -59,5 +62,29 @@ test("assessment and planning consume AST/graph evidence and Skill instructions 
     assert.match(provider.requests[1]!.prompt, /Approved human intent/);
     assert.match(provider.requests[1]!.prompt, /Approved preflight boundary/);
     assert.doesNotMatch(provider.requests[1]!.prompt, /do-not-send-intent-secret|do-not-send-preflight-token/);
+    assert.match(provider.requests[1]!.prompt, /Evidence coverage and omissions/i);
+    assert.match(provider.requests[1]!.prompt, /not sequence the full estate/i);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+test("assessment labels truncated inventory and AST evidence as preliminary coverage", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-modernization-partial-"));
+  try {
+    await writeFile(join(root, "README.md"), "# Partial system\n");
+    await writeFile(join(root, "entry.ts"), "export function start() { return true; }\n");
+    const snapshot = await scanRepository(root);
+    const ast = await analyzeRepositoryAst(root, snapshot);
+    const graph = buildEntityGraph(snapshot, ast);
+    const partialSnapshot = { ...snapshot, totalFiles: 3_500, truncated: true };
+    const partialAst = { ...ast, candidateFiles: 2_600, analyzedFiles: 2_000, truncated: true };
+    const provider = new RecordingProvider();
+    await createAssessment(root, partialSnapshot, partialAst, graph,
+      "Workflow skill instructions", "Assessment skill instructions", provider, config);
+    const prompt = provider.requests[0]!.prompt;
+    assert.match(prompt, /"truncated": true/);
+    assert.match(prompt, /"omitted": 600/);
+    assert.match(prompt, /preliminary/);
+    assert.match(prompt, /unknown, not evidence of absence/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

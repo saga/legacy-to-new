@@ -62,6 +62,11 @@ Complete every field with the system owner. Replace each UNANSWERED with an answ
 - **Is this the whole system or a slice? (whole / slice):** UNANSWERED
 - **Included paths / modules:** UNANSWERED
 - **Excluded paths / modules:** UNANSWERED
+- **Approximate physical/logical LOC, source-file count, and measurement method:** UNANSWERED
+- **Number of repositories/submodules and top-level module/package boundaries:** UNANSWERED
+- **Generated/vendor/third-party code classification and exclusion policy:** UNANSWERED
+- **Database schemas, stored procedures, copybooks/record layouts, files, queues, jobs, and other non-code assets in scope:** UNANSWERED
+- **Available architecture maps, CODEOWNERS, module owners, and business capability owners:** UNANSWERED
 - **Source may be modified during discovery? (must be no):** NO — read-only
 - **Protected / off-limits paths, data, and actions:** UNANSWERED
 
@@ -72,12 +77,14 @@ Complete every field with the system owner. Replace each UNANSWERED with an answ
 - **Required runtimes, compilers, package managers, and versions:** UNANSWERED
 - **Custom build/test scripts or infrastructure:** UNANSWERED
 - **Network, credentials, services, or hardware dependencies:** UNANSWERED
+- **Availability of compiler/LSP indexes, static-analysis tools, sanitized runtime traces, job histories, and data-lineage evidence:** UNANSWERED
 - **Have any build/install/test commands been run? If yes, list exact commands and evidence:** UNANSWERED
 
 ## History and ownership
 
 - **Previous modernization / migration attempts and outcomes:** UNANSWERED
 - **Known incidents, critical edge cases, or behaviour traps:** UNANSWERED
+- **Business-critical journeys, transaction/job families, service levels, and peak/blackout windows:** UNANSWERED
 - **Business owner and technical contact (role/team is sufficient):** UNANSWERED
 - **Approval constraints and decision makers:** UNANSWERED
 

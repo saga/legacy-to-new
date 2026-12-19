@@ -182,6 +182,16 @@ metadata:
 
 This Skill is the source of truth for the engagement lifecycle, stage order, dependencies, and gates. The CLI owns task state and artifact persistence. Capability Skills own the method used within a stage. Do not silently add an executable stage in code or infer that a disabled stage has run.
 
+## Large-codebase policy
+
+For multi-repository, monolithic, or very large legacy estates, follow docs/large-codebase-playbook.md. Do not send whole repositories to a provider or treat capped samples as complete coverage. Pin revisions, record scale and path boundaries, separate generated/vendor code with explicit accounting, and build deterministic evidence before semantic interpretation.
+
+The assessment stage is a bounded scoping pass. It must state inventory, parser, graph, and excerpt coverage; list omitted/unsupported inputs; and restrict claims to evidence actually supplied. Full-system maps and migration roadmaps require reviewed shard manifests, bottom-up summaries, cross-shard code/data/job/interface relationships, business-owner-approved rules, and runtime evidence where static analysis cannot resolve coupling.
+
+Partition by cohesive business capability, deployable unit, transaction/job family, or data ownership. Each shard needs stable IDs, source revision, include/exclude paths, owner, dependencies, evidence hashes, coverage, confidence, and reviewer. Merge shard summaries deterministically while preserving links to exact lower-level evidence. The presence of shard instructions does not enable a disabled runner.
+
+For large estates, do not approve a complete migration roadmap while any relevant inventory/AST truncation, unsupported language, unresolved high-impact dependency, missing owner, or unreviewed critical business rule remains unexplained. Choose a bounded discovery pilot when evidence is incomplete. Modernize one validated pilot and then dependency-aware waves, with old/new same-input and side-effect comparisons, independent review, explicit tolerances, and rollback triggers.
+
 ## Non-negotiable operating principles
 
 1. **Preserve the legacy source.** Treat the source tree as read-only during discovery and assessment. Work from a pinned revision and an isolated working copy for any later approved modifications. Never install dependencies, run package hooks, build, test, or execute binaries during read-only discovery.

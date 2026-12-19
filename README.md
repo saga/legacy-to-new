@@ -63,6 +63,14 @@ discover 不调用模型，顺序固定：
 - 报告不等于批准，测试通过不等于业务等价，LLM 的回答不能完成任务状态。
 - 控制执行和所有扩展执行阶段保持 blocked，直到隔离环境、工具/路径白名单、credential isolation、审计、取消、回滚和独立验证落实。
 
+### 6. Large-codebase operating mode
+
+对于几十万至百万行代码、多仓库或主机系统，不能把整仓源码直接交给模型。采用分层证据与 shard 工作方式：固定源码 revision，先建立规模/覆盖清单和目录地图，再以 AST、LSP、构建依赖、数据结构、批处理作业与获批的运行时证据构建关系；按业务能力/部署单元切片；文件级、模块级、子系统级逐层汇总；业务规则由独立复核和 owner 确认；最终按依赖波次渐进迁移并独立做新旧行为对照。
+
+详细步骤、shard manifest、交付物、COBOL/批处理特别注意事项、质量门禁和当前 CLI 限制见 [docs/large-codebase-playbook.md](docs/large-codebase-playbook.md)。
+
+**当前限制：** CLI 初始 discovery 默认最多扫描 3,000 个文件，AST 最多分析 2,000 个支持的源码文件；assessment 只接收有限的源码 excerpts、AST 和 graph 样本。出现截断时只可形成初步范围评估，不可声称是完整系统架构图或全量迁移路线图。shard runner、增量缓存、LSP/runtime lineage 集成及完整 map/reduce 编排尚未实现；相关 workflow stages 仍 disabled。
+
 ## 环境
 
 - Node.js >= 22.13
