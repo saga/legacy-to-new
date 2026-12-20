@@ -74,4 +74,4 @@ Markdown Parser 将增强 Markdown 转成 Zod 校验过的 `BusinessLogicDefinit
 - Zod 只能检查结构，不能判断业务事实是否正确。
 - Source Mapping 真实性、源码版本可用性和 Evidence 支持关系仍需核实。
 - 身份认证和审核权限属于宿主应用。
-- 当前业务规则工作流阶段仍保持禁用状态；本次只接入规格能力，不会伪称端到端业务抽取或代码生成已启用。
+- 当前业务反向工程阶段已在工作流中启用，但 `src/business-logic` 的 Enhanced Markdown Parser / BusinessLogicDefinition / `validateForGeneration()` 尚未作为该阶段的权威存储和代码生成门禁接入 CLI。现有五项业务 artifacts 与 Business Function 抽取不能被误称为已完成这套 IR 的端到端生成、审批和迁移闭环。

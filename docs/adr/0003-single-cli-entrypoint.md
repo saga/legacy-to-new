@@ -25,7 +25,7 @@ npm run dev -- assess /path/to/repository
 npm run dev -- approve preflight /path/to/repository
 ```
 
-默认入口采用 shard，自动创建工作区并完成清点、分片 AST 和实体图。semantic 保留为可选证据增强步骤。
+默认入口采用 shard，自动创建工作区并完成清点、分片 AST、EntityGraph、统一 CodeEvidenceGraph 和有界语义候选队列。`graph` 提供有界图查询；`semantic` 保留为可选证据增强步骤，并更新统一证据图。
 
 ## 不采用的方案
 

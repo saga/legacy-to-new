@@ -8,13 +8,13 @@
 - Business Function 增量缓存、依赖图证据失效、批量 checkpoint、来源范围校验和 10,000 单元硬上限；
 - AST / shard 缓存（源码 / parser / graph builder / resolution 指纹分离）、图刷新、失败 drain、工作区并发锁和审批失效；
 - COBOL 主机语法、Clang 编译数据库插件参数拒绝、双引号 C/C++ include、调用绑定状态、图查询预算，以及 C++ 转换的主要 IR / fail-closed 路径；
-- 结构化 Specialist memo 的合法 JSON 预算裁剪、WorkBuddy SSE 输出上限和 evidence packet 引用校验。
+- 结构化 Specialist memo 的合法 JSON 预算裁剪、统一模型响应字符 Contract、Skill 文件路径/symlink 防护和 evidence packet 引用校验。
 
 `npm run verify` 仍然执行 build + 默认快速回归，普通 push CI 不会额外跑扩展用例。
 
 ## 扩展回归
 
-原有低频边界组合和较细粒度的 parser/provider/transformer 测试移到了 `test/extended/`。通过以下命令执行：
+原有低频边界组合和较细粒度的 parser/provider/transformer 测试移到了 `test/extended/`。WorkBuddy 本地 SSE 流超限拒绝测试位于 `test/extended/tencent.test.ts`，不属于默认快速回归。通过以下命令执行：
 
 ```bash
 npm run test:extended
