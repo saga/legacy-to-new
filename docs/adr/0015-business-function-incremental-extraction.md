@@ -22,13 +22,14 @@ AST 分析已经具有文件分片缓存，但它的 checkpoint 不能代替业�
 6. 抽取结果统一由确定性逻辑分配稳定 ID（`BF-...` 前缀），按单元排序、校验重复 ID 和来源范围，再合并到 `BUSINESS_FUNCTIONS.json`。此文件是函数级明细与单元状态索引，不替代原有五项业务 artifacts。
 7. 全局业务综合阶段只负责系统上下文、场景和缺口叙述；不再重新生成或覆盖函数级 businessItems。为了控制上下文大小，综合阶段看到的是有上限的单元摘要，完整函数明细以 `BUSINESS_FUNCTIONS.json` 和 `BUSINESS_TRACEABILITY.json` 为准。
 8. 删除、重命名和扫描范围变化形成 removed candidate；当前 AST 无法解析的旧单元进入 unresolvedPrevious。旧业务结论不自动带入新基线，也不自动认定为 dead code。
-9. 业务 artifacts manifest 绑定 `BUSINESS_FUNCTIONS.json` 的 SHA-256。Advisor business review、traceability check 和人工 business approval 必须审阅该索引；索引变化会使旧审批失效。
+9. 业务 artifacts manifest 绑定 `BUSINESS_FUNCTIONS.json` 和 `BUSINESS_FUNCTIONS_REVIEW.md` 的 SHA-256。Advisor business review 读取有界的 review brief，brief 包含完整索引的 SHA-256、状态统计和优先审查 Claim；traceability check 和人工 business approval 也绑定完整索引。任一支持性产物变化都会使旧审批失效。
 10. Business Function checkpoints 和上一轮单元清单保存在 `.legacy-modernization/shards/business-functions/`。重新生成顶层 artifacts 不删除缓存依据；源码、AST 或依赖变化由指纹检测处理。
 
 ## 指纹和失效范围
 
-- 函数源码变化：重新提取该函数。
-- 函数外的文件级内容、导入或符号边界变化：该文件的模块上下文变化，并保守地使该文件中的函数重新提取。
+- 函数源码或行范围变化：重新提取该函数单元，确保来源行号不会沿用旧位置。
+- 函数范围之外的文件级内容、导入或符号身份变化：模块上下文单元变化，并使同文件函数重新评估。
+- 模块上下文指纹只纳入函数范围之外的文本内容，不纳入函数体占位行数或行号；单纯修改某个函数体，不会仅因模块占位长度变化而使同文件所有单元失效。
 - 静态调用目标变化：调用方依赖指纹变化。
 - EntityGraph 中当前文件的导入目标变化：引用该模块的函数依赖指纹变化。
 - SemanticGraph 中函数范围内的编译器 / LSP / 运行时关系变化：对应函数重新提取；有目标源码位置时，同时绑定目标模块指纹。
