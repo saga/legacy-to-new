@@ -16,3 +16,4 @@
 | [ADR-0008](0008-markdown-business-logic-specification.md) | 内嵌 Markdown 业务逻辑规格、Claim/Evidence IR 与人工审核门禁 | 已接受 |
 | [ADR-0009](0009-dual-track-modernization-and-clang-semantic-frontend.md) | 保真迁移与业务驱动重写双轨策略、Clang 语义前端 | 已接受 |
 | [ADR-0010](0010-mandatory-business-reverse-engineering.md) | 业务需求反向工程是所有现代化路径的强制前置条件 | 已接受 |
+| [ADR-0011](0011-renovate-before-replatform.md) | 以当前稳定生产行为为保真基线；先翻新、稳定，再独立 re-platform | 已接受 |
