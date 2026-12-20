@@ -178,7 +178,6 @@ async function loadCachedShard(
     const checkpoint = JSON.parse(checkpointText) as ShardCheckpoint;
     if (checkpoint.schemaVersion !== 1 || checkpoint.shardId !== shard.id ||
         checkpoint.inputHash !== shard.inputHash || checkpoint.parserFingerprint !== parserFingerprint ||
-        checkpoint.resolutionFingerprint !== resolutionFingerprint ||
         sha256(astText) !== checkpoint.astSha256 || sha256(graphText) !== checkpoint.graphSha256) return undefined;
     const ast = JSON.parse(astText) as AstSnapshot;
     const graph = JSON.parse(graphText) as EntityGraph;
@@ -306,6 +305,7 @@ export async function runShardedAnalysis(
   const shardGraphs = new Map<string, EntityGraph>();
   let cacheHits = 0;
   let rebuiltShards = 0;
+  let graphRefreshes = 0;
   await logger?.emit("shard.run.started", {
     shardCount: shards.length, sourceFileCount: shards.reduce((sum, item) => sum + item.files.length, 0),
     maxFilesPerShard, concurrency, force: Boolean(options.force),
@@ -321,11 +321,39 @@ export async function runShardedAnalysis(
     const cached = await loadCachedShard(root, shard, Boolean(options.force), parserFingerprint, resolutionFingerprint);
     if (cached) {
       shardAst.set(shard.id, cached.ast);
-      shardGraphs.set(shard.id, cached.graph);
       cacheHits += 1;
-      await logger?.emit("shard.cache_hit", {
+      let graph = cached.graph;
+      const graphRefreshed = cached.checkpoint.resolutionFingerprint !== resolutionFingerprint;
+      if (graphRefreshed) {
+        // Inventory changes can alter cross-file resolution without changing this shard's source.
+        // Reuse its AST and refresh only the deterministic entity graph.
+        const subSnapshot: DiscoverySnapshot = {
+          ...snapshot,
+          totalFiles: shard.files.length,
+          truncated: false,
+          languageCounts: {},
+          manifests: snapshot.manifests.filter((path) =>
+            shard.files.some((file) => path === file.path || path.startsWith(shard.moduleRoot + "/"))),
+          entryPoints: shard.files.filter((file) => snapshot.entryPoints.includes(file.path)).map((file) => file.path),
+          files: shard.files,
+        };
+        graph = buildEntityGraph(subSnapshot, cached.ast, snapshot.files);
+        const graphText = JSON.stringify(graph, null, 2) + "\n";
+        const checkpoint: ShardCheckpoint = {
+          ...cached.checkpoint,
+          resolutionFingerprint,
+          graphSha256: sha256(graphText),
+          processedAt: new Date().toISOString(),
+        };
+        await writeWorkspaceFile(root, base + "entities.json", graphText);
+        await writeWorkspaceFile(root, base + "checkpoint.json", JSON.stringify(checkpoint, null, 2) + "\n");
+        graphRefreshes += 1;
+      }
+      shardGraphs.set(shard.id, graph);
+      await logger?.emit(graphRefreshed ? "shard.graph_refreshed" : "shard.cache_hit", {
         shardId: shard.id, inputHash: shard.inputHash,
-        astSha256: cached.checkpoint.astSha256, graphSha256: cached.checkpoint.graphSha256,
+        astSha256: cached.checkpoint.astSha256, graphSha256: sha256(JSON.stringify(graph, null, 2) + "\n"),
+        resolutionFingerprintChanged: graphRefreshed,
       });
       return;
     }
@@ -433,7 +461,7 @@ export async function runShardedAnalysis(
       unsupportedExtensions: mergedAst.unsupportedExtensions,
       unparsedSourceFiles: summarizeUnparsedSourceFiles(snapshot),
     },
-    execution: { cacheHits, rebuiltShards, totalShards: shards.length },
+    execution: { cacheHits, rebuiltShards, graphRefreshes, totalShards: shards.length },
     graph: entities.stats,
     crossShardDependencies: dependencies,
     orphanedShardIds: [], removedOrphanedShardIds: orphanedShardIds,
@@ -448,7 +476,7 @@ export async function runShardedAnalysis(
   const semanticQueue = await writeSemanticAnalysisQueue(root, codeEvidenceGraph);
   await logger?.emit("shard.run.completed", {
     manifestHash, cacheHits, rebuiltShards, shardCount: shards.length,
-    crossShardDependencyCount: dependencies.length,
+    crossShardDependencyCount: dependencies.length, graphRefreshes,
     coverage: portfolio.coverage, graph: entities.stats, semanticQueue: semanticQueue.coverage,
   });
   return { manifest, portfolio, ast: mergedAst, entities, cacheHits, rebuiltShards };

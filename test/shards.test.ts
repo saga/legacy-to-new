@@ -162,3 +162,34 @@ test("cached shard entity graphs merge cross-shard imports without rebuilding un
     assert.equal(first.entities.stats.entities, second.entities.stats.entities);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test("新增跨分片目标时复用未变化 AST 并刷新此前未解析的 import", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-shard-resolution-refresh-"));
+  try {
+    await mkdir(join(root, "src"), { recursive: true });
+    await writeFile(join(root, "src", "main.ts"),
+      'import { normalize } from "../lib/normalize";\nexport function start(value: string) { return normalize(value); }\n');
+    const initialSnapshot = await scanRepository(root, 1_000, 24);
+    const initial = await runShardedAnalysis(root, initialSnapshot, { maxFilesPerShard: 1, concurrency: 1 });
+    assert.equal(initial.rebuiltShards, 1);
+    assert.ok(initial.entities.relations.some((relation) => relation.type === "depends_on"));
+
+    await mkdir(join(root, "lib"), { recursive: true });
+    await writeFile(join(root, "lib", "normalize.ts"),
+      "export function normalize(value: string) { return value.trim(); }\n");
+    const expandedSnapshot = await scanRepository(root, 1_000, 24);
+    const expanded = await runShardedAnalysis(root, expandedSnapshot, { maxFilesPerShard: 1, concurrency: 1 });
+
+    assert.equal(expanded.cacheHits, 1, "unchanged source shard should reuse its AST");
+    assert.equal(expanded.rebuiltShards, 1, "only the newly added source shard should parse");
+    assert.equal((expanded.portfolio.execution as { graphRefreshes: number }).graphRefreshes, 1);
+    const source = expanded.entities.entities.find((entity) => entity.name === "src/main.ts");
+    const target = expanded.entities.entities.find((entity) => entity.name === "lib/normalize.ts");
+    assert.ok(source && target);
+    assert.ok(expanded.entities.relations.some((relation) =>
+      relation.type === "imports" && relation.source === source.id && relation.target === target.id));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
