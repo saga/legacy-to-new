@@ -25,3 +25,6 @@ export type { LegacyHazardReport, LegacyHazardFinding } from "./modernization/le
 
 export { buildCodeEvidenceGraph, queryCodeEvidenceGraph } from "./discovery/evidence-graph.js";
 export type { CodeEvidenceGraph, CodeEvidenceNode, CodeEvidenceEdge, EvidenceProvenance, EvidenceGraphQuery } from "./discovery/evidence-graph.js";
+
+export { findCodeEvidencePaths, getCodeEvidenceImpact } from "./discovery/evidence-graph.js";
+export type { EvidencePathQuery, EvidenceGraphPath } from "./discovery/evidence-graph.js";

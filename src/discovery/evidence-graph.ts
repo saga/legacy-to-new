@@ -6,13 +6,13 @@ export type EvidenceNodeKind =
   | "repository" | "module" | "file" | "symbol" | "type" | "variable"
   | "package" | "external" | "service" | "table" | "column" | "database"
   | "file_resource" | "queue" | "job" | "program" | "copybook"
-  | "screen" | "transaction" | "pcb" | "ims_segment";
+  | "screen" | "transaction" | "pcb" | "ims_segment" | "unknown";
 
 export type EvidenceRelationType =
   | "contains" | "defines" | "references" | "calls" | "imports" | "depends_on"
   | "inherits" | "implements" | "reads_data" | "writes_data" | "reads_file"
   | "writes_file" | "publishes" | "subscribes" | "invokes" | "copies"
-  | "performs" | "schedules" | "triggers" | "data_flow" | "controls" | "configured_by";
+  | "performs" | "schedules" | "triggers" | "data_flow" | "controls" | "configured_by" | "unknown";
 
 export type EvidenceClass = "EXTRACTED" | "RESOLVED" | "INFERRED" | "RUNTIME_OBSERVED" | "UNKNOWN";
 export type EvidenceResolution = "resolved" | "syntactic" | "inferred" | "observed" | "unresolved";
@@ -78,14 +78,15 @@ function hashId(kind: string, value: string): string {
 function normalizedName(value: string): string { return value.trim().replace(/\\\\/g, "/"); }
 function canonicalKind(kind: string): EvidenceNodeKind {
   if (kind === "external_reference" || kind === "external") return "external";
-  if (kind === "symbol") return "symbol";
+  if (kind === "symbol" || kind === "function") return "symbol";
+  if (kind === "module" || kind === "type" || kind === "variable") return kind;
   if (kind === "package") return "package";
   if (kind === "file") return "file";
   if (kind === "repository") return "repository";
   if (["service","table","database","file_resource","queue","job","program","copybook","screen","transaction","pcb","ims_segment"].includes(kind)) {
     return kind as EvidenceNodeKind;
   }
-  return "external";
+  return "unknown";
 }
 function nodeKey(kind: EvidenceNodeKind, name: string, path?: string): string {
   if (kind === "file") return "file:" + normalizedName(path ?? name);
@@ -102,9 +103,9 @@ function relationType(value: string): EvidenceRelationType {
     writes_file:"writes_file", publishes:"publishes", subscribes:"subscribes",
     invokes:"invokes", copies:"copies", performs:"performs", schedules:"schedules",
     triggers:"triggers", defines:"defines", data_flow:"data_flow", controls:"controls",
-    configured_by:"configured_by",
+    configured_by:"configured_by", unknown:"unknown",
   };
-  return aliases[value] ?? "references";
+  return aliases[value] ?? "unknown";
 }
 function entityProvenance(entity: KnowledgeEntity): EvidenceProvenance {
   return {
@@ -281,4 +282,75 @@ export function queryCodeEvidenceGraph(graph: CodeEvidenceGraph, query: Evidence
     edges: [...selectedEdges].sort().map((id) => edgesById.get(id)!).filter(Boolean),
     depthByNode,
   };
+}
+
+ 
+export interface EvidencePathQuery {
+  fromNodeId: string;
+  toNodeId: string;
+  direction?: "outgoing" | "incoming" | "both";
+  relationTypes?: EvidenceRelationType[];
+  maxDepth?: number;
+  maxPaths?: number;
+}
+export interface EvidenceGraphPath {
+  nodeIds: string[];
+  edgeIds: string[];
+  depth: number;
+}
+
+/**
+ * Find bounded, deterministic paths between two evidence nodes.
+ * Returns shortest paths only; maxPaths caps ambiguous/high-fanout results.
+ */
+export function findCodeEvidencePaths(graph: CodeEvidenceGraph, query: EvidencePathQuery): EvidenceGraphPath[] {
+  const maxDepth = Math.max(0, Math.min(8, Math.floor(query.maxDepth ?? 4)));
+  const maxPaths = Math.max(1, Math.min(32, Math.floor(query.maxPaths ?? 8)));
+  const direction = query.direction ?? "outgoing";
+  const allowed = query.relationTypes ? new Set(query.relationTypes) : undefined;
+  const nodes = new Set(graph.nodes.map((node) => node.id));
+  if (!nodes.has(query.fromNodeId) || !nodes.has(query.toNodeId)) return [];
+  if (query.fromNodeId === query.toNodeId) return [{ nodeIds: [query.fromNodeId], edgeIds: [], depth: 0 }];
+
+  const edgesById = new Map(graph.edges.map((edge) => [edge.id, edge]));
+  type State = { nodeId: string; nodeIds: string[]; edgeIds: string[] };
+  let frontier: State[] = [{ nodeId: query.fromNodeId, nodeIds: [query.fromNodeId], edgeIds: [] }];
+  const results: EvidenceGraphPath[] = [];
+  let foundDepth: number | undefined;
+  while (frontier.length && foundDepth === undefined) {
+    const nextFrontier: State[] = [];
+    for (const state of frontier) {
+      if (state.edgeIds.length >= maxDepth) continue;
+      const edgeIds = [
+        ...(direction !== "incoming" ? (graph.indexes.outgoing[state.nodeId] ?? []) : []),
+        ...(direction !== "outgoing" ? (graph.indexes.incoming[state.nodeId] ?? []) : []),
+      ].sort();
+      for (const edgeId of edgeIds) {
+        const edge = edgesById.get(edgeId);
+        if (!edge || (allowed && !allowed.has(edge.type))) continue;
+        const nextId = edge.source === state.nodeId ? edge.target : edge.source;
+        if (state.nodeIds.includes(nextId)) continue;
+        const path: State = { nodeId: nextId, nodeIds: [...state.nodeIds, nextId], edgeIds: [...state.edgeIds, edgeId] };
+        if (nextId === query.toNodeId) {
+          foundDepth = path.edgeIds.length;
+          results.push({ nodeIds: path.nodeIds, edgeIds: path.edgeIds, depth: foundDepth });
+          if (results.length >= maxPaths) break;
+        } else {
+          nextFrontier.push(path);
+        }
+      }
+      if (results.length >= maxPaths) break;
+    }
+    frontier = nextFrontier;
+  }
+  return results.sort((a, b) => a.edgeIds.join("|").localeCompare(b.edgeIds.join("|")));
+}
+
+/** Return the bounded dependency/impact neighborhood rooted at a node. */
+export function getCodeEvidenceImpact(
+  graph: CodeEvidenceGraph,
+  nodeId: string,
+  options: Omit<EvidenceGraphQuery, "nodeId"> = {},
+): ReturnType<typeof queryCodeEvidenceGraph> {
+  return queryCodeEvidenceGraph(graph, { nodeId, direction: options.direction ?? "incoming", ...options });
 }

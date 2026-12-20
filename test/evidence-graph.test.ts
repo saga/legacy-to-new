@@ -57,3 +57,38 @@ test("evidence graph query traverses indexed neighbors and filters relation type
   assert.equal(result.edges.length, 1);
   assert.equal(result.edges[0]?.type, "calls");
 });
+
+
+test("evidence graph finds shortest bounded paths deterministically", async () => {
+  const { findCodeEvidencePaths } = await import("../src/discovery/evidence-graph.js");
+  const graph = buildCodeEvidenceGraph(entities, semantic);
+  const main = graph.nodes.find((node) => node.kind === "symbol" && node.name === "main");
+  const calculate = graph.nodes.find((node) => node.kind === "symbol" && node.name === "calculate");
+  assert.ok(main && calculate);
+  const paths = findCodeEvidencePaths(graph, { fromNodeId: main.id, toNodeId: calculate.id, direction: "outgoing", maxDepth: 2 });
+  assert.equal(paths.length, 1);
+  assert.deepEqual(paths[0]?.nodeIds, [main.id, calculate.id]);
+  assert.equal(findCodeEvidencePaths(graph, { fromNodeId: calculate.id, toNodeId: main.id, direction: "outgoing", maxDepth: 2 }).length, 0);
+  assert.equal(findCodeEvidencePaths(graph, { fromNodeId: main.id, toNodeId: calculate.id, direction: "outgoing", maxDepth: 0 }).length, 0);
+});
+
+test("evidence graph impact query returns incoming dependencies with depth", async () => {
+  const { getCodeEvidenceImpact } = await import("../src/discovery/evidence-graph.js");
+  const graph = buildCodeEvidenceGraph(entities, semantic);
+  const calculate = graph.nodes.find((node) => node.kind === "symbol" && node.name === "calculate");
+  assert.ok(calculate);
+  const impact = getCodeEvidenceImpact(graph, calculate.id, { maxDepth: 2 });
+  assert.ok(impact.nodes.some((node) => node.name === "main"));
+  assert.ok(impact.edges.some((edge) => edge.type === "calls"));
+});
+
+test("unknown semantic node and relation kinds are preserved as unknown", () => {
+  const extended = {
+    ...semantic,
+    nodes: [...semantic.nodes, { id: "u1", kind: "future-language-construct", name: "CUSTOM", repositoryId: "repo" }],
+    edges: [...semantic.edges, { id: "u2", source: "u1", target: "st", type: "future-relation", evidence: { kind: "static-pattern" as const }, confidence: "low" as const }],
+  } as SemanticGraph;
+  const graph = buildCodeEvidenceGraph(entities, extended);
+  assert.ok(graph.nodes.some((node) => node.kind === "unknown" && node.name === "CUSTOM"));
+  assert.ok(graph.edges.some((edge) => edge.type === "unknown"));
+});
