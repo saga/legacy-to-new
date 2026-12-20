@@ -54,7 +54,7 @@ metadata:
 - `@entity`：实体、字段语义、关系和不变量；
 - `@scenario`：正常、边界、拒绝和异常场景。
 
-每个关键结论必须拆为独立 Claim，并关联 Evidence。保留 observed、documented、inferred、conflict、unknown 和 confirmed 等状态差异。模型不能自行确认 Claim。
+每个关键结论必须拆为独立 Claim，并关联 Evidence。Evidence kind 必须尽可能区分 source、document、data、test、runtime、interface 和 job。source 只能证明源码中存在该逻辑；只有 runtime Evidence 才能把它描述为生产运行中实际观察到。保留 observed、documented、inferred、conflict、unknown 和 confirmed 等状态差异。模型不能自行确认 Claim。
 
 ### 3. BUSINESS_TRACEABILITY.json
 
@@ -126,4 +126,4 @@ metadata:
 
 ## 当前实现状态
 
-本 Skill 是目标流程和产物契约；当前 CLI 尚未把该能力及人工审核门禁接入可运行工作流。实现完成前，不能把现有技术评估、计划审批或 1:1 转换试点描述为已经满足完整业务反向工程要求。
+本 Skill 已接入 CLI 的 business 阶段。命令生成五项 artifacts、校验 BUSINESS_LOGIC.md 的 Enhanced Markdown 结构、校验来源路径 / 行号，并为源文件及五项 artifacts 生成 SHA-256 manifest。approve business 绑定审批摘要；assess、plan 和 transform 都会核验业务产物、输入指纹和审批新鲜度。当前模型上下文仍有固定摘录和记录数量上限，大型系统需要继续增强按业务分片的增量提取与完整覆盖验证；不能把单次模型输出称为全量业务理解。
