@@ -191,18 +191,30 @@ async function loadCachedShard(
   }
 }
 
-async function runWithConcurrency<T>(
+export async function runWithConcurrency<T>(
   items: readonly T[], concurrency: number, worker: (item: T, index: number) => Promise<void>,
 ): Promise<void> {
   let next = 0;
+  let failed = false;
+  let failure: unknown;
   const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
-    for (;;) {
+    while (!failed) {
       const index = next++;
       if (index >= items.length) return;
-      await worker(items[index]!, index);
+      try {
+        await worker(items[index]!, index);
+      } catch (error) {
+        if (!failed) {
+          failed = true;
+          failure = error;
+        }
+        return;
+      }
     }
   });
+  // Wait for in-flight work to settle before propagating the first error.
   await Promise.all(workers);
+  if (failed) throw failure;
 }
 
 function mergeAstSnapshots(shards: readonly AstSnapshot[], sourceFileCount: number, snapshot: DiscoverySnapshot): AstSnapshot {
@@ -227,7 +239,7 @@ function mergeAstSnapshots(shards: readonly AstSnapshot[], sourceFileCount: numb
   const unsupportedFiles = Object.values(unsupportedByExtension).reduce((sum, count) => sum + count, 0);
   const discoveredSourceFiles = sourceFileCount + unparsed.files;
   const coverage: AstCoverage = {
-    status: unsupportedFiles === 0 && syntaxErrorFiles === 0 && parserErrorFiles === 0
+    status: !snapshot.truncated && unsupportedFiles === 0 && syntaxErrorFiles === 0 && parserErrorFiles === 0
       ? "complete" : "partial",
     discoveredSourceFiles, supportedSourceFiles: sourceFileCount,
     analyzedFiles: files.length, parsedFiles: files.filter((file) => file.status === "parsed").length,
@@ -237,7 +249,7 @@ function mergeAstSnapshots(shards: readonly AstSnapshot[], sourceFileCount: numb
     schemaVersion: 1, generatedAt: new Date().toISOString(), generator: "tree-sitter-wasm",
     candidateFiles: sourceFileCount, analyzedFiles: files.length,
     parsedFiles: files.filter((file) => file.status === "parsed").length,
-    truncated: shards.some((item) => item.truncated),
+    truncated: snapshot.truncated || shards.some((item) => item.truncated),
     parserCounts, unsupportedExtensions: [...new Set([...unsupported, ...Object.keys(unparsed.byExtension)])].sort(),
     coverage, files,
   };
