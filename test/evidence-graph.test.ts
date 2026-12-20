@@ -162,3 +162,19 @@ test("evidence graph indexes safely preserve prototype-like symbol names", () =>
   assert.equal(graph.indexes.byName["__proto__"]?.length, 1);
   assert.equal(graph.indexes.byName.constructor?.length, 1);
 });
+
+test("missing COBOL copybook references remain UNKNOWN in the unified graph", () => {
+  const copybookGraph: EntityGraph = {
+    ...entities,
+    entities: [...entities.entities, {
+      id: "copybook-missing", type: "external_reference", name: "ACCT-REC",
+      aliases: [], description: "COBOL COPY target is not present in the scanned Copybook inventory.",
+      provenance: { method: "import-resolution", confidence: "medium" },
+    }],
+    stats: { ...entities.stats, entities: entities.entities.length + 1 },
+  };
+  const graph = buildCodeEvidenceGraph(copybookGraph);
+  const node = graph.nodes.find((item) => item.name === "ACCT-REC");
+  assert.equal(node?.provenance[0]?.evidenceClass, "UNKNOWN");
+  assert.equal(node?.provenance[0]?.resolution, "unresolved");
+});

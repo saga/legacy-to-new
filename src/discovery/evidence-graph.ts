@@ -112,7 +112,7 @@ function relationType(value: string): EvidenceRelationType {
 }
 function entityProvenance(entity: KnowledgeEntity): EvidenceProvenance {
   const unresolvedReference = entity.type === "external_reference" &&
-    entity.description.startsWith("Unresolved");
+    entity.provenance.method === "import-resolution";
   return {
     source: "entity-graph",
     evidenceClass: unresolvedReference ? "UNKNOWN" : "EXTRACTED",
