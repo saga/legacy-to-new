@@ -81,7 +81,7 @@ function makeProvider(response: string, options: {
           text: JSON.stringify({
             summary: unit.kind === "function"
               ? "该函数按当前源码执行账户状态检查和后续处理判断。"
-              : "该模块上下文没有独立的业务执行逻辑。",
+              : "该模块上下文没有可识别的独立业务执行逻辑。",
             businessItems,
           }),
           provider: "tencent", model: "test-model", durationMs: 1,
