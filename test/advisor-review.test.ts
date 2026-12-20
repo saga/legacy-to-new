@@ -8,6 +8,7 @@ import {
   assertAdvisorReviewDisposition,
   runAdvisorMultiEyesReview,
   recordAdvisorReviewDisposition,
+  chunkAdvisorInputs,
 } from "../src/modernization/advisor-review.js";
 
 test("Advisor disabled mode requires explicit human disposition and enforces input freshness", async () => {
@@ -38,4 +39,17 @@ test("Advisor disabled mode requires explicit human disposition and enforces inp
     else process.env.ADVISOR_REVIEW_MODE = previousMode;
     await rm(root, { recursive: true, force: true });
   }
+});
+
+
+test("Advisor 分块保留全部输入并遵守 item 和 batch 字符预算", () => {
+  const content = Array.from({ length: 80 }, (_item, index) =>
+    "line-" + String(index).padStart(3, "0") + "-business-evidence").join("\n") + "\n";
+  const batches = chunkAdvisorInputs([{ path: "BUSINESS_FUNCTIONS.json", content }], 100, 32);
+  const chunks = batches.flat();
+  assert.ok(batches.length > 1);
+  assert.ok(chunks.every((item) => item.content.length <= 32));
+  assert.ok(batches.every((batch) => batch.reduce((sum, item) => sum + item.content.length, 0) <= 100));
+  assert.equal(chunks.map((item) => item.content).join(""), content);
+  assert.ok(chunks.some((item) => item.path.includes("#part-")));
 });
