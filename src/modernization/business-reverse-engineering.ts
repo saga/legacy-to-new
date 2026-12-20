@@ -74,6 +74,7 @@ const artifactManifestSchema = z.object({
     ast: z.string().regex(/^[a-f0-9]{64}$/),
     entities: z.string().regex(/^[a-f0-9]{64}$/),
     semanticGraph: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
+    legacyHazards: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
   }),
   sourceFileDigests: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
   coverage: z.object({
@@ -348,7 +349,7 @@ export async function createBusinessReverseEngineeringArtifacts(
   semanticGraph?: SemanticGraph,
 ): Promise<BusinessReverseEngineeringResult> {
   await assertDiscoveryFresh(rootPath, snapshot);
-  const [discoveryRaw, astRaw, entitiesRaw, semanticRaw, intent, preflight, portfolio, contextFiles] = await Promise.all([
+  const [discoveryRaw, astRaw, entitiesRaw, semanticRaw, intent, preflight, portfolio, contextFiles, legacyHazardsRaw] = await Promise.all([
     readArtifact(rootPath, "discovery.json"),
     readArtifact(rootPath, "ast.json"),
     readArtifact(rootPath, "entities.json"),
@@ -357,6 +358,7 @@ export async function createBusinessReverseEngineeringArtifacts(
     readArtifact(rootPath, "PREFLIGHT.md"),
     readWorkspaceFile(rootPath, "shards/portfolio.json"),
     collectContextFiles(rootPath, snapshot),
+    readArtifact(rootPath, "LEGACY_HAZARDS.json"),
   ]);
   if (!discoveryRaw || !astRaw || !entitiesRaw) {
     throw new Error("业务反向工程需要 discovery.json、ast.json 和 entities.json；请先执行 shard。");
@@ -367,6 +369,7 @@ export async function createBusinessReverseEngineeringArtifacts(
     ast: sha256(astRaw),
     entities: sha256(entitiesRaw),
     semanticGraph: semanticRaw ? sha256(semanticRaw) : null,
+    legacyHazards: legacyHazardsRaw ? sha256(legacyHazardsRaw) : null,
   };
   const sourceFileDigests = await digestDiscoveredFiles(rootPath, snapshot);
   const analysisFingerprint = sha256(JSON.stringify({ inputFingerprints, sourceFileDigests }));
@@ -401,6 +404,9 @@ export async function createBusinessReverseEngineeringArtifacts(
     ast: compactAst(ast),
     entityGraph: compactEntities(entities),
     semanticGraph: compactSemantic(semanticGraph),
+    legacyHazardAudit: legacyHazardsRaw
+      ? JSON.parse(legacyHazardsRaw)
+      : { supplied: false, note: "未执行 legacy hazard audit；静态风险未知，不代表不存在。" },
     shardPortfolio: portfolio ? JSON.parse(portfolio) : { supplied: false },
     sourceFileDigests,
     sourceExcerpts: excerpts,
@@ -416,6 +422,7 @@ export async function createBusinessReverseEngineeringArtifacts(
       "BUSINESS_CONTEXT.md 描述系统目的、业务能力、参与者、领域、系统边界、上下游和主要数据对象。",
       "BUSINESS_SCENARIOS.md 描述当前系统行为的正常、边界、拒绝、异常、重试、幂等、重启、恢复和外部副作用；输入和预期结果必须有证据，无证据时写 unknown。",
       "BUSINESS_GAPS.md 登记未观察行为、缺失证据、源码与文档冲突、可能缺陷、未映射文件、无法确认的运行语义和待决事项。疑似缺陷先登记，不能假设应该修复。",
+      "legacyHazardAudit 是独立静态规则生成的候选清单。未使用的静态符号、#if/#ifdef 分支、断链或 TODO 均不得直接认定为 dead code 或真实缺陷；必须考虑宏配置、编译变体、函数指针、注册表、反射、调度器和外部调用。",
       "输出 businessItems 的 sourceRefs 必须只使用 inventory 中存在的仓库相对路径；行号必须来自编号源码摘录。不要发明文件、symbol、行号、表名或业务事实。",
       "对 inventory 中的源文件尽可能分类；不确定的文件可以标记 unknown。所有未分类文件稍后会被确定性逻辑保留为 unknown。",
       "不要因为某模块看起来是基础设施就忽略它；记录它服务的业务能力、外部契约、数据语义或可观察行为。",
@@ -553,12 +560,13 @@ export async function verifyBusinessArtifacts(rootPath: string): Promise<{
       (error instanceof Error ? error.message : String(error)));
   }
   const manifest = artifactManifestSchema.parse(parsedManifest);
-  const [rawDiscovery, rawAst, rawEntities, rawSemantic, preflight] = await Promise.all([
+  const [rawDiscovery, rawAst, rawEntities, rawSemantic, preflight, rawLegacyHazards] = await Promise.all([
     readArtifact(rootPath, "discovery.json"),
     readArtifact(rootPath, "ast.json"),
     readArtifact(rootPath, "entities.json"),
     readArtifact(rootPath, "semantic-graph.json"),
     readArtifact(rootPath, "PREFLIGHT.md"),
+    readArtifact(rootPath, "LEGACY_HAZARDS.json"),
   ]);
   if (!rawDiscovery || !rawAst || !rawEntities) {
     throw new Error("业务 artifacts 缺少原始 discovery / AST / EntityGraph 输入；请重新执行 shard 和 business。");
@@ -568,6 +576,7 @@ export async function verifyBusinessArtifacts(rootPath: string): Promise<{
     ast: sha256(rawAst),
     entities: sha256(rawEntities),
     semanticGraph: rawSemantic ? sha256(rawSemantic) : null,
+    legacyHazards: rawLegacyHazards ? sha256(rawLegacyHazards) : null,
   };
   if (JSON.stringify(currentInputFingerprints) !== JSON.stringify(manifest.inputFingerprints)) {
     throw new Error("业务反向工程的 discovery / AST / 关系图证据已变化；必须重新执行 business 并重新审批。");
