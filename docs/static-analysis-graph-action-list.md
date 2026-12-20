@@ -121,11 +121,12 @@ SEMANTIC_PREANALYSIS_ENABLED=false
 - [x] H-05 检查 main CI run 50628755106：build 成功，测试 71 项中 69 项通过、2 项失败；失败为 Advisor transform snapshot 测试 JSON fixture 换行错误，以及 batch audit 测试把字面反斜杠-n 当作换行分隔符。
 - [x] H-06 修复上述两个测试 fixture（仅修正测试中的换行字面量，不改变生产逻辑）。
 - [x] H-07 本 Action List 与测试修复提交到 main（commit `eeeaef081a5466e2d52e174d147b345a0dc4819a`）。
-- [~] H-08 统一图路径/CLI、分片图合并、语义队列、economy pre-analysis、Advisor handoff 和上下文压缩通过 CI #644–#675；缓存指纹分离和图缓存刷新通过 #673；架构文档和 Action List 通过 #674/#675；Skill symlink hardening 通过 #676；统一 Provider 响应上限与 WorkBuddy 流式上限通过 #677。重载符号身份修复 `54ff7d1` 的 CI #678 正在运行；当前文档更新、响应 Contract 默认测试还需后续 CI 验收。此前 #669–#672 的失败均已在后续 main 修复。
+- [~] H-08 统一图路径/CLI、分片图合并、语义队列、economy pre-analysis、Advisor handoff 和上下文压缩通过 CI #644–#675；缓存指纹分离和图缓存刷新通过 #673；架构文档和 Action List 通过 #674/#675；Skill symlink hardening 通过 #676；统一 Provider 响应上限通过 #677；重载符号独立身份与 ambiguous call regression 通过 #678；统一响应 Contract 默认测试通过 #679。当前文档更新 #680 和审计报告 #681 仍待验收。此前 #669–#672 的失败均已在后续 main 修复。
 - [ ] H-09 真实仓库运行静态分析+Haiku 前置分析 A/B，量化 token/成本与业务识别质量。
-- [~] H-11 对主产品代码、测试、CLI、Provider、存储/锁、扫描、图/语义、转换和主要 ADR/运行手册进行了全仓库审计；修复 provenance、调用绑定、图查询预算、Clang 插件参数、WorkBuddy SSE 输出上限及缓存版本失效问题。完整问题清单和仍未完成的验证边界见 `docs/project-audit-2026-12-21.md`。研究材料和上游参考镜像按源快照保留，未当作本项目实现代码改写。
+- [x] H-11 已完成全仓库文件清单、第一方主代码路径、默认/扩展测试、CI、Skills、架构/运行手册和主要 ADR 一致性审计；发现项与未完成项见 `docs/project-audit-2026-12-21.md`。第三方研究材料与上游参考镜像按源快照保留，未当作本项目实现代码改写；完整 npm license inventory/SBOM 仍作为后续供应链任务。
 - [x] H-10 已实现 AST / parser、EntityGraph builder、repository resolution 三层缓存指纹，并新增跨 shard unresolved→resolved 与 graph builder version refresh 回归测试；代码与回归测试由 CI #673 验证通过。
-- [~] H-12 已为 Copilot/Tencent/WorkBuddy 建立 4 Mi 字符公共响应上限；Tencent 在流式累积时提前拒绝，Copilot 在返回前拒绝，公共 Zod Contract 最终兜底。Contract quick test 正在新增，WorkBuddy SSE 超限回归位于扩展测试目录；Copilot SDK 在 `sendAndWait` 返回前仍会物化其响应，不能称为传输层增量截断。
+- [~] H-12 已为 Copilot/Tencent/WorkBuddy 建立 4 Mi 字符公共响应上限；Tencent 在流式累积时提前拒绝，Copilot 在返回前拒绝，公共 Zod Contract 最终兜底。公共 Contract 默认测试由 CI #679 通过；WorkBuddy SSE 超限回归位于扩展测试目录，尚未执行完整扩展套件；Copilot SDK 在 `sendAndWait` 返回前仍会物化其响应，不能称为传输层增量截断。
+- [x] H-13 修复 EntityGraph 重载符号身份覆盖：节点 ID 纳入 kind 与 source range；相同 qualifiedName 的声明保留为独立节点，只有唯一、范围匹配的调用者归属才绑定到 caller symbol；多个同名目标仍保留 ambiguous。专项回归由 CI #678 通过，尚未实现参数类型驱动的 overload resolution。
 
 ## 本轮审计结论
 

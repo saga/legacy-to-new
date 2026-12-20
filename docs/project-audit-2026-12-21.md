@@ -112,10 +112,10 @@
 - #674/#675：架构、工作流、Action List 和测试策略文档成功。
 - #676：Skill symlink hardening 成功。
 - #677：公共 Provider 响应字符上限代码成功。
-- #678：重载符号独立身份与 ambiguous call regression 正在执行。
-- #679：统一响应 Contract 的默认测试正在执行。
-
-#678/#679 未成功结束前，不将重载符号修复或新增 Contract 测试标记为 CI 已验收。后续文档 commit 也会触发自己的 CI。
+- #678：重载符号独立身份与 ambiguous call regression 成功。
+- #679：统一响应 Contract 默认测试成功。
+- #680：测试策略与 ADR 更新的文档 CI 正在执行。
+- #681：本审计报告提交触发的 CI 已排队/待运行。
 
 ## 7. 审计结论
 
