@@ -215,7 +215,7 @@ function normalizeOutcome(value: unknown): AdvisorReviewOutcome {
   return result as unknown as AdvisorReviewOutcome;
 }
 
-function workerModelForProfile(profile: string, fallbackModel: string): string {
+export function workerModelForProfile(profile: string, fallbackModel: string): string {
   const suffix = profile.replace(/[^a-z0-9]/gi, "_").toUpperCase();
   return process.env["ADVISOR_WORKER_MODEL_" + suffix]?.trim() || fallbackModel;
 }
@@ -314,6 +314,7 @@ export interface AdvisorReviewRecord {
   workspaceId: string;
   workerModel: string;
   profiles: string[];
+  requestedWorkerModels: Record<string, string>;
   actualWorkerModels: Record<string, string[]>;
   sourceDigests: Record<string, string>;
   contextChunks: { total: number; submitted: number; completedByProfile: Record<string, number> };
@@ -339,7 +340,7 @@ export async function runAdvisorMultiEyesReview(
   if (mode === "off") {
     const disabled: AdvisorReviewRecord = {
       schemaVersion: 1, reviewId: randomUUID(), stage, status: "disabled", createdAt, workspaceId,
-      workerModel, profiles: profileList, actualWorkerModels: {}, sourceDigests,
+      workerModel, profiles: profileList, requestedWorkerModels: {}, actualWorkerModels: {}, sourceDigests,
       contextChunks: { total: 0, submitted: 0, completedByProfile: {} }, contextTruncated: false,
       decisionRequired: true,
       decisionReasons: ["ADVISOR_REVIEW_MODE=off：高风险审查被显式禁用；必须由人工记录例外处置。"],
@@ -355,7 +356,12 @@ export async function runAdvisorMultiEyesReview(
   if (!urlRaw || !token) {
     const unavailable: AdvisorReviewRecord = {
       schemaVersion: 1, reviewId: randomUUID(), stage, status: "unavailable", createdAt, workspaceId,
-      workerModel: configuredWorkerModel, profiles: profileList, actualWorkerModels: {}, sourceDigests,
+      workerModel: configuredWorkerModel,
+      profiles: profileList,
+      requestedWorkerModels: Object.fromEntries(profileList.map((profile) => [
+        profile, workerModelForProfile(profile, configuredWorkerModel),
+      ])),
+      actualWorkerModels: {}, sourceDigests,
       contextChunks: { total: 0, submitted: 0, completedByProfile: {} }, contextTruncated: false,
       decisionRequired: true,
       decisionReasons: [!urlRaw ? "ADVISOR_SERVICE_URL 未配置。" : "ADVISOR_SERVICE_TOKEN 未配置。"],
@@ -381,11 +387,15 @@ export async function runAdvisorMultiEyesReview(
   }
   const contextTruncated = allBatches.length > maxChunks;
   const batches = allBatches.slice(0, maxChunks);
+  const requestedWorkerModels = Object.fromEntries(profileList.map((profile) => [
+    profile, workerModelForProfile(profile, configuredWorkerModel),
+  ]));
   const outcomes = await Promise.all(profileList.map(async (profile) => {
+    const profileWorkerModel = requestedWorkerModels[profile]!;
     const chunkOutcomes: AdvisorReviewOutcome[] = [];
     for (let chunkIndex = 0; chunkIndex < batches.length; chunkIndex += 1) {
       try {
-        const result = await consult(endpoint, token, timeoutValue, configuredWorkerModel,
+        const result = await consult(endpoint, token, timeoutValue, profileWorkerModel,
           stage, profile, workspaceId, batches[chunkIndex]!, inputDigest, chunkIndex);
         chunkOutcomes.push(result);
       } catch (error) {
@@ -433,6 +443,7 @@ export async function runAdvisorMultiEyesReview(
     workspaceId,
     workerModel: configuredWorkerModel,
     profiles: profileList,
+    requestedWorkerModels,
     actualWorkerModels: Object.fromEntries(outcomes.map((item) => [
       item.profile, item.result?.models ?? (item.result?.model ? [item.result.model] : []),
     ])),
