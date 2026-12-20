@@ -51,22 +51,24 @@ function preserveEntry(
 ): AuditEntry {
   const fingerprint = evidenceFingerprint(candidate);
   const history = previous?.history ? [...previous.history] : [];
-  if (previous && previous.evidenceFingerprint !== fingerprint) {
+  const evidenceChanged = Boolean(previous && previous.evidenceFingerprint !== fingerprint);
+  if (evidenceChanged) {
     history.push({
       at: new Date().toISOString(),
-      event: "evidence-refreshed",
-      fromStatus: previous.status,
+      event: "evidence-refreshed; previous-disposition-invalidated",
+      fromStatus: previous!.status,
+      toStatus: "open",
       evidenceFingerprint: fingerprint,
     });
   }
   return {
     ...candidate,
-    status: previous?.status ?? "open",
-    disposition: previous?.disposition ?? "unreviewed",
+    status: evidenceChanged ? "open" : previous?.status ?? "open",
+    disposition: evidenceChanged ? "unreviewed" : previous?.disposition ?? "unreviewed",
     ...(previous?.owner ? { owner: previous.owner } : {}),
-    ...(previous?.decision ? { decision: previous.decision } : {}),
-    ...(previous?.decisionBy ? { decisionBy: previous.decisionBy } : {}),
-    ...(previous?.decisionAt ? { decisionAt: previous.decisionAt } : {}),
+    ...(!evidenceChanged && previous?.decision ? { decision: previous.decision } : {}),
+    ...(!evidenceChanged && previous?.decisionBy ? { decisionBy: previous.decisionBy } : {}),
+    ...(!evidenceChanged && previous?.decisionAt ? { decisionAt: previous.decisionAt } : {}),
     sourceNoLongerDetected: false,
     evidenceFingerprint: fingerprint,
     history,
@@ -98,9 +100,11 @@ export interface BehaviorAuditRegisterResult {
 }
 
 export async function refreshBehaviorAuditRegisters(root: string): Promise<BehaviorAuditRegisterResult> {
-  const [traceRaw, manifestRaw] = await Promise.all([
+  const [traceRaw, manifestRaw, phaseAComparisonRaw, phaseBComparisonRaw] = await Promise.all([
     readArtifact(root, "BUSINESS_TRACEABILITY.json"),
     readArtifact(root, "BUSINESS_ARTIFACTS.json"),
+    readArtifact(root, "BEHAVIOR_COMPARISON_PHASE_A.json"),
+    readArtifact(root, "BEHAVIOR_COMPARISON_PHASE_B.json"),
   ]);
   if (!traceRaw || !manifestRaw) {
     throw new Error("生成风险和不确定性登记前，必须先生成 BUSINESS_TRACEABILITY.json 与 BUSINESS_ARTIFACTS.json。");
@@ -221,6 +225,31 @@ export async function refreshBehaviorAuditRegisters(root: string): Promise<Behav
     addUncertainty("source-purpose-unknown", "源码业务用途未知：" + path,
       "尚未确定该文件所属业务功能、交易、作业或接口边界。",
       [{ path, detail: source.note ?? source.role ?? "mapping unknown" }]);
+  }
+
+  for (const [phase, raw] of [["phase-a", phaseAComparisonRaw], ["phase-b", phaseBComparisonRaw]] as const) {
+    if (!raw) continue;
+    let comparison: JsonRecord;
+    try { comparison = record(JSON.parse(raw)); }
+    catch { throw new Error("行为比较报告不是有效 JSON；拒绝忽略已有审核证据。"); }
+    for (const item of array(comparison.cases)) {
+      const status = item.status;
+      if (status !== "changed" && status !== "missing" && status !== "added" && status !== "unknown") continue;
+      const scenarioId = typeof item.scenarioId === "string" ? item.scenarioId : "unknown-scenario";
+      const caseId = typeof item.caseId === "string" ? item.caseId : "unknown-case";
+      const severity = status === "added" ? "medium" : "high";
+      const evidence = [{
+        path: ".legacy-modernization/BEHAVIOR_COMPARISON_" + (phase === "phase-a" ? "PHASE_A" : "PHASE_B") + ".json",
+        scenarioId, caseId, comparisonStatus: status,
+        baselineRunId: comparison.baselineRunId, candidateRunId: comparison.candidateRunId,
+      }];
+      addRisk("behavior-differential", phase.toUpperCase() + " 行为差异：" + scenarioId + "/" + caseId,
+        "旧/新运行记录在固定输入和数据集下存在 " + status + " 差异。该差异必须由业务负责人确认是否属于缺陷、允许的保真例外或证据缺口；不能自动批准。",
+        severity, evidence);
+      addUncertainty("behavior-differential", phase.toUpperCase() + " 行为差异待确认：" + scenarioId + "/" + caseId,
+        "比较器发现 " + status + " 状态；当前尚未完成业务归因和授权处置。",
+        evidence);
+    }
   }
 
   // 旧条目不能因为新一轮模型未再次提及就自动消失或被视为已解决。
