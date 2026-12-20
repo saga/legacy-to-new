@@ -145,6 +145,19 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
     }
   }
 
+  // Preserve inventory-only files (for example SQL/JCL/configuration files) even when
+  // they are not assigned to an AST shard.
+  for (const file of snapshot.files) {
+    const id = stableId("file", file.path);
+    if (!entities.has(id)) {
+      entities.set(id, {
+        id, type: "file", name: file.path, aliases: [],
+        description: file.language + " source / configuration file.",
+        source: { path: file.path, parser: "file-inventory" },
+        provenance: { method: "manifest", confidence: "high" },
+      });
+    }
+  }
   const entityList = [...entities.values()].sort((a, b) => a.id.localeCompare(b.id));
   const relationList = [...relations.values()].sort((a, b) => a.id.localeCompare(b.id));
   return { schemaVersion: 1, generatedAt: new Date().toISOString(), generator: "deterministic-ast-entity-graph",

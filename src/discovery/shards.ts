@@ -11,7 +11,7 @@ import type { RunLogger } from "../observability/run-logger.js";
 // 指纹必须由实际加载的 WASM 语法内容派生；硬编码版本号会导致语法升级后继续复用旧 AST 缓存。
 const COBOL_WASM_FILE = resolve(import.meta.dirname, "../../src/parsers/cobol/tree-sitter-cobol.wasm");
 const CPP_WASM_FILE = resolve(import.meta.dirname, "../../src/parsers/cpp/tree-sitter-cpp.wasm");
-const PARSER_FINGERPRINT_BASE = "tree-sitter-wasm@2.0.5+web-tree-sitter@0.27.3:shard-pipeline-v2";
+const PARSER_FINGERPRINT_BASE = "tree-sitter-wasm@2.0.5+web-tree-sitter@0.27.3:shard-pipeline-v3-entity-graph-merge";
 
 async function computeParserFingerprint(): Promise<string> {
   const hash = createHash("sha256");
