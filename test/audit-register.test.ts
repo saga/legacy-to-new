@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { initializeArtifactLayout, readArtifact, writeArtifact } from "../src/storage/artifacts.js";
+import { refreshBehaviorAuditRegisters, recordAuditDecision } from "../src/modernization/audit-register.js";
+
+test("business evidence generates reviewable risk and uncertainty registers", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-audit-register-"));
+  try {
+    await initializeArtifactLayout(root);
+    await writeArtifact(root, "BUSINESS_TRACEABILITY.json", JSON.stringify({
+      sourceRevision: "abc123",
+      analysisFingerprint: "f".repeat(64),
+      inventory: { totalFiles: 2 },
+      businessItems: [{
+        id: "RULE-01", kind: "calculation", title: "Interest calculation",
+        description: "Interest is calculated using legacy rounding.",
+        status: "inferred", sourceRefs: [{ path: "src/interest.cbl", evidenceType: "code", startLine: 10 }],
+        openQuestions: ["Is rounding performed before or after aggregation?"],
+      }, {
+        id: "RULE-02", kind: "rule", title: "Account status", description: "Conflicting status descriptions.",
+        status: "conflict", sourceRefs: [{ path: "src/account.cbl", evidenceType: "document" }],
+        openQuestions: [],
+      }],
+      sourceFiles: [
+        { path: "src/unknown.cbl", mappingStatus: "unknown", businessItemIds: [], note: "Not mapped" },
+      ],
+    }));
+    await writeArtifact(root, "BUSINESS_ARTIFACTS.json", JSON.stringify({
+      sourceRevision: "abc123",
+      analysisFingerprint: "f".repeat(64),
+      coverage: { status: "partial", inventoryTruncated: true },
+    }));
+    const first = await refreshBehaviorAuditRegisters(root);
+    assert.ok(first.risks >= 3);
+    assert.ok(first.uncertainties >= 3);
+    const risks = JSON.parse((await readArtifact(root, "RISK_REGISTER.json"))!) as { entries: Array<{id:string;status:string}> };
+    const risk = risks.entries[0]!;
+    await recordAuditDecision(root, "risk", risk.id, "accepted", "architect", "Preserve current behavior; track separately.");
+    const second = await refreshBehaviorAuditRegisters(root);
+    const refreshed = JSON.parse((await readArtifact(root, "RISK_REGISTER.json"))!) as { entries: Array<{id:string;status:string;decision?:string;history:unknown[]}> };
+    const same = refreshed.entries.find((item) => item.id === risk.id)!;
+    assert.equal(same.status, "accepted");
+    assert.equal(same.decision, "Preserve current behavior; track separately.");
+    assert.ok(second.risks >= first.risks);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
