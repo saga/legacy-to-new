@@ -75,3 +75,10 @@ C++ 转换使用独立的受限声明解析器，不依赖仓库当前 Tree-sitt
 
 
 Python 生成代码以 Python 3.10+ 为目标。转换会在临时目录调用 Python AST 解析或 javac 编译；缺少本机工具链时会标记 not-run，编译或语法错误会将转换任务标记为 blocked。行为等价仍需独立的源/目标测试与数据差分。
+
+
+## C++ 语法解析依赖
+
+C++ AST 使用上游 tree-sitter-cpp 0.23.4 语法，通过与项目相同版本的 Tree-sitter CLI 0.27.3 从源码构建 WASM，避免加载不同 ABI 的预编译运行时。构建脚本会在 .tmp/tree-sitter-cpp 安装语法源码（禁用依赖安装脚本），生成的 WASM 和查询文件用于 C++ AST 发现、语法诊断和符号提取。上游 C++ grammar 依赖 tree-sitter-c 0.24.x。
+
+转换器仍只接受一个 class/struct 的受限数据成员声明；语法解析覆盖扩大不等于方法、模板、继承、宏、预处理或 ABI 转换已经完成。

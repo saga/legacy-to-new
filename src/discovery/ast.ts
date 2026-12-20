@@ -71,6 +71,8 @@ const UNPARSED_SOURCE_EXTENSIONS = new Set([
 
 const COBOL_WASM_PATH = resolve(import.meta.dirname, "../../src/parsers/cobol/tree-sitter-cobol.wasm");
 const COBOL_TAGS_PATH = resolve(import.meta.dirname, "../../src/parsers/cobol/queries/tags.scm");
+const CPP_WASM_PATH = resolve(import.meta.dirname, "../../src/parsers/cpp/tree-sitter-cpp.wasm");
+const CPP_TAGS_PATH = resolve(import.meta.dirname, "../../src/parsers/cpp/queries/tags.scm");
 
 export function isAstSourceFile(file: ScannedFile): boolean {
   const adapter = getLanguageAdapter(file.extension);
@@ -169,6 +171,7 @@ function parserError(file: ScannedFile, language: string, error: unknown): AstFi
 
 function hasGrammar(language: string): boolean {
   if (language === "cobol") return existsSync(COBOL_WASM_PATH);
+  if (language === "cpp") return existsSync(CPP_WASM_PATH);
   try {
     const wasmPath = getWasmPath(language as Parameters<typeof getWasmPath>[0]);
     return existsSync(wasmPath);
@@ -187,14 +190,18 @@ async function getParserBundle(grammar: string): Promise<ParserBundle> {
 
     const languagePath = grammar === "cobol"
       ? COBOL_WASM_PATH
-      : getWasmPath(grammar as Parameters<typeof getWasmPath>[0]);
+      : grammar === "cpp"
+        ? CPP_WASM_PATH
+        : getWasmPath(grammar as Parameters<typeof getWasmPath>[0]);
     const language = await Language.load(languagePath);
     const parser = new Parser();
     parser.setLanguage(language);
 
     const availableQueries = grammar === "cobol"
       ? { tags: COBOL_TAGS_PATH }
-      : getAvailableQueries(grammar as Parameters<typeof getWasmPath>[0]) as Record<string, string>;
+      : grammar === "cpp"
+        ? { tags: CPP_TAGS_PATH }
+        : getAvailableQueries(grammar as Parameters<typeof getWasmPath>[0]) as Record<string, string>;
     let querySource = "";
     let queryWarning: string | undefined;
     if (availableQueries.tags) {

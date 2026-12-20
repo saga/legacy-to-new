@@ -40,3 +40,7 @@ id_ed25519*
 
 # Tree-sitter 临时生成的 JavaScript 入口
 /src/parsers/cobol/grammar.js
+
+# C++ Tree-sitter WASM 构建产物
+/.tmp/
+/src/parsers/cpp/tree-sitter-cpp.wasm

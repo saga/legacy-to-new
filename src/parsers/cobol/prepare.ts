@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readFile, stat, unlink, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { copyFile, mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { ScriptTarget } from "typescript/ast";
 import { API, ModuleKind } from "typescript/sync";
 
@@ -11,14 +11,44 @@ const grammarFile = resolve(grammarDirectory, "grammar.js");
 const metadataFile = resolve(grammarDirectory, "tree-sitter.json");
 const generatedParser = resolve(grammarDirectory, "src/parser.c");
 const wasmFile = resolve(grammarDirectory, "tree-sitter-cobol.wasm");
+const cppCacheDirectory = resolve(".tmp/tree-sitter-cpp");
+const cppPackageDirectory = resolve(cppCacheDirectory, "node_modules/tree-sitter-cpp");
+const cppVersionFile = resolve("src/parsers/cpp/grammar-version.txt");
+const cppAssetDirectory = resolve("src/parsers/cpp");
+const cppWasmFile = resolve(cppAssetDirectory, "tree-sitter-cpp.wasm");
+const cppTagsSource = resolve(cppPackageDirectory, "queries/tags.scm");
+const cppTagsFile = resolve(cppAssetDirectory, "queries/tags.scm");
 const npxCommand = process.platform === "win32" ? "npx.cmd" : "npx";
+const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
 
-function runTreeSitter(args: string[]): void {
+function runTreeSitter(args: string[], cwd = grammarDirectory): void {
   const result = spawnSync(npxCommand, [
     "--yes", "--package=tree-sitter-cli@0.27.3", "tree-sitter", ...args,
-  ], { cwd: grammarDirectory, stdio: "inherit" });
+  ], { cwd, stdio: "inherit" });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error("Tree-sitter 命令执行失败：" + args.join(" "));
+}
+
+async function buildCppGrammar(): Promise<void> {
+  const versionInfo = await stat(cppVersionFile);
+  const wasmInfo = existsSync(cppWasmFile) ? await stat(cppWasmFile) : undefined;
+  const tagsExist = existsSync(cppTagsFile);
+  if (wasmInfo && tagsExist && versionInfo.mtimeMs <= wasmInfo.mtimeMs) return;
+
+  await mkdir(cppCacheDirectory, { recursive: true });
+  await mkdir(join(cppAssetDirectory, "queries"), { recursive: true });
+  const install = spawnSync(npmCommand, [
+    "install", "--ignore-scripts", "--no-audit", "--no-fund", "--no-save",
+    "--prefix", cppCacheDirectory, "tree-sitter-cpp@0.23.4",
+  ], { cwd: process.cwd(), stdio: "inherit", shell: false });
+  if (install.error) throw install.error;
+  if (install.status !== 0) throw new Error("下载固定版本的 Tree-sitter C++ grammar 失败。");
+
+  if (!existsSync(cppTagsSource)) throw new Error("上游 C++ grammar 缺少 tags.scm 查询文件。");
+  await copyFile(cppTagsSource, cppTagsFile);
+  runTreeSitter(["generate"], cppPackageDirectory);
+  runTreeSitter(["build", "--wasm", "--output", cppWasmFile], cppPackageDirectory);
+  if (!existsSync(cppWasmFile)) throw new Error("未生成 C++ WASM 语法文件。");
 }
 
 async function main(): Promise<void> {
@@ -41,6 +71,7 @@ async function main(): Promise<void> {
     runTreeSitter(["test"]);
     if (needsBuild) runTreeSitter(["build", "--wasm"]);
     if (!existsSync(wasmFile)) throw new Error("未生成 COBOL WASM 语法文件。");
+    await buildCppGrammar();
   } finally {
     await unlink(grammarFile).catch(() => undefined);
   }

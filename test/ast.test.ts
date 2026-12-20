@@ -24,6 +24,14 @@ test("Tree-sitter parses multiple languages and builds a provenance-backed entit
       "    return str(value)",
       "",
     ].join("\n"));
+    await writeFile(join(root, "Customer.hpp"), [
+      "#include <string>",
+      "struct Customer {",
+      "  std::string name;",
+      "  int age;",
+      "};",
+      "",
+    ].join("\n"));
     await writeFile(join(root, "Worker.java"), [
       "import java.util.List;",
       "public class Worker {",
@@ -34,9 +42,9 @@ test("Tree-sitter parses multiple languages and builds a provenance-backed entit
 
     const snapshot = await scanRepository(root);
     const ast = await analyzeRepositoryAst(root, snapshot);
-    assert.equal(ast.candidateFiles, 4);
-    assert.equal(ast.analyzedFiles, 4);
-    assert.equal(ast.parsedFiles, 4);
+    assert.equal(ast.candidateFiles, 5);
+    assert.equal(ast.analyzedFiles, 5);
+    assert.equal(ast.parsedFiles, 5);
     assert.equal(ast.generator, "tree-sitter-wasm");
 
     const typescript = ast.files.find((file) => file.path === "src/main.ts");
@@ -53,6 +61,12 @@ test("Tree-sitter parses multiple languages and builds a provenance-backed entit
     assert.equal(java?.status, "parsed");
     assert.ok(java?.symbols.some((symbol) => symbol.name === "Worker" && symbol.kind === "class"));
     assert.ok(java?.imports.some((item) => item.specifier === "java.util.List"));
+
+    const cpp = ast.files.find((file) => file.path === "Customer.hpp");
+    assert.equal(cpp?.language, "cpp");
+    assert.equal(cpp?.status, "parsed");
+    assert.ok(cpp?.symbols.some((symbol) => symbol.name === "Customer" && symbol.kind === "class"));
+    assert.ok(cpp?.imports.some((item) => item.specifier === "string"));
 
     const graph = buildEntityGraph(snapshot, ast);
     assert.ok(graph.entities.some((entity) => entity.type === "symbol" && entity.name === "Application"));
