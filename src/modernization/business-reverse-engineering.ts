@@ -97,6 +97,8 @@ const artifactManifestSchema = z.object({
     semanticPreAnalysisSupplied: z.boolean(),
     preAnalyzedCallSitesCompressed: z.number().int().nonnegative(),
     preAnalyzedCallCharactersOmitted: z.number().int().nonnegative(),
+    preAnalyzedCallRelationsCompressed: z.number().int().nonnegative(),
+    preAnalyzedCallRelationCharactersOmitted: z.number().int().nonnegative(),
   }),
   artifactDigests: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
 }).strict();
@@ -153,13 +155,19 @@ function compactAst(ast: AstSnapshot, summarizedCallLocations: Set<string> = new
   };
 }
 
-function compactEntities(graph: EntityGraph): Record<string, unknown> {
+function compactEntities(graph: EntityGraph, summarizedCallLocations: Set<string> = new Set()): Record<string, unknown> {
+  const relations = graph.relations.filter((relation) =>
+    !(relation.type === "calls" && relation.evidence.line !== undefined &&
+      summarizedCallLocations.has(relation.evidence.path + ":" + relation.evidence.line)));
+  const removedCalls = graph.relations.filter((relation) =>
+    relation.type === "calls" && relation.evidence.line !== undefined &&
+    summarizedCallLocations.has(relation.evidence.path + ":" + relation.evidence.line));
   return {
-    stats: graph.stats,
-    entities: graph.entities.slice(0, 600),
-    relations: graph.relations.slice(0, 900),
+    stats: graph.stats, entities: graph.entities.slice(0, 600), relations: relations.slice(0, 900),
     omittedEntities: Math.max(0, graph.entities.length - 600),
-    omittedRelations: Math.max(0, graph.relations.length - 900),
+    omittedRelations: Math.max(0, relations.length - 900),
+    preAnalyzedCallRelationsOmitted: removedCalls.length,
+    preAnalyzedCallRelationCharactersOmitted: removedCalls.length ? JSON.stringify(removedCalls).length : 0,
   };
 }
 
@@ -571,6 +579,9 @@ export async function createBusinessReverseEngineeringArtifacts(
   const compactAstEvidence = compactAst(ast, summarizedCallLocations);
   const preAnalyzedCallSitesCompressed = Number(compactAstEvidence.preAnalyzedCallsOmitted ?? 0);
   const preAnalyzedCallCharactersOmitted = Number(compactAstEvidence.preAnalyzedCallCharactersOmitted ?? 0);
+  const compactEntityEvidence = compactEntities(entities, summarizedCallLocations);
+  const preAnalyzedCallRelationsCompressed = Number(compactEntityEvidence.preAnalyzedCallRelationsOmitted ?? 0);
+  const preAnalyzedCallRelationCharactersOmitted = Number(compactEntityEvidence.preAnalyzedCallRelationCharactersOmitted ?? 0);
   const analysisFingerprint = sha256(JSON.stringify({ inputFingerprints, sourceFileDigests }));
   const sourceRevision = parseSourceRevision(preflight);
   const functionExtraction = await extractBusinessFunctions(
@@ -674,10 +685,10 @@ export async function createBusinessReverseEngineeringArtifacts(
       omittedFiles: Math.max(0, inventory.length - 2500),
     },
     ast: compactAstEvidence,
-    entityGraph: compactEntities(entities),
+    entityGraph: compactEntityEvidence,
     semanticGraph: compactSemantic(semanticGraph),
     semanticPreAnalysis: compactSemanticPreAnalysis(semanticPreAnalysisRaw),
-    preAnalysisCompression: { highConfidenceCallSitesSummarized: preAnalyzedCallSitesCompressed, approximateCharactersRemoved: preAnalyzedCallCharactersOmitted, estimatedAstSummaryTokensRemoved: Math.ceil(preAnalyzedCallCharactersOmitted / 4), netPromptTokenSavingsMeasured: false, rawAstArtifactPreserved: true },
+    preAnalysisCompression: { highConfidenceCallSitesSummarized: preAnalyzedCallSitesCompressed, callRelationsSummarized: preAnalyzedCallRelationsCompressed, approximateAstAndGraphCharactersRemoved: preAnalyzedCallCharactersOmitted + preAnalyzedCallRelationCharactersOmitted, estimatedAstAndGraphSummaryTokensRemoved: Math.ceil((preAnalyzedCallCharactersOmitted + preAnalyzedCallRelationCharactersOmitted) / 4), netPromptTokenSavingsMeasured: false, rawAstAndEntityArtifactsPreserved: true },
     legacyHazardAudit: compactLegacyHazards(legacyHazardsRaw),
     shardPortfolio: portfolio ? JSON.parse(portfolio) : { supplied: false },
     sourceFileDigests,
@@ -889,6 +900,8 @@ export async function createBusinessReverseEngineeringArtifacts(
       semanticPreAnalysisSupplied: Boolean(semanticPreAnalysisRaw),
       preAnalyzedCallSitesCompressed,
       preAnalyzedCallCharactersOmitted,
+      preAnalyzedCallRelationsCompressed,
+      preAnalyzedCallRelationCharactersOmitted,
     },
     artifactDigests: {
       ...Object.fromEntries(artifactNames.map((name) => [name, sha256(artifacts[name])])),
