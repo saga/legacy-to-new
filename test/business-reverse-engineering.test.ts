@@ -53,7 +53,7 @@ function makeProvider(response: string, options: {
     id: "tencent",
     async generateText(request: TextGenerationRequest): Promise<TextGenerationResult> {
       const isBatchExtraction = request.systemPrompt.includes("legacy-business-function-batch-extraction");
-      if (isBatchExtraction && request.prompt.includes("Business Function 批量 AS-IS 业务语义提取")) {
+      if (isBatchExtraction && request.prompt.includes("批量上下文：")) {
         const marker = "批量上下文：";
         const markerIndex = request.prompt.lastIndexOf(marker);
         const payload = JSON.parse(request.prompt.slice(markerIndex + marker.length).trim()) as {
