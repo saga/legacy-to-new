@@ -85,3 +85,12 @@ Advisor 是独立质询者，不是审批人。它不能批准业务规则偏离
 ## 当前审计能力的边界
 
 目前的风险 / 不确定性登记并不是完整的缺陷管理或合规 GRC 系统；actor 仍是自报值，人工决策没有企业 IAM 身份证明。机器可验证的 preservation exception / approved-change schema、逐 Claim 的例外审批和 Phase A / Phase B 独立执行门禁仍需继续实现。
+
+
+## 行为基线比较登记
+
+受控运行记录可通过 `baseline import` / `baseline compare` 形成 Phase A、Phase B 独立的哈希比较报告。导入基线只保存 case 的输入 / 输出摘要，不保存原始载荷；不同数据集指纹、源码版本或已有基线内容不得静默覆盖。
+
+比较报告中的 changed、missing、added、unknown 都应转为风险 / 不确定性处置项，并关联 BUSINESS_LOGIC Claim 与 preservation exception。当前 CLI 会生成独立的 `BEHAVIOR_COMPARISON_PHASE_*.json` 报告，但尚未自动把每条差异合并进 RISK_REGISTER / UNCERTAINTY_REGISTER；审核人必须在批准前完成登记。比较器也不执行旧程序或新程序，不证明数据库、文件、消息和外部副作用等价。
+
+运行格式和边界见 [行为基线与差异测试](behavior-baseline-and-differential-testing.md)。
