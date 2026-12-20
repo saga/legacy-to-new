@@ -9,9 +9,9 @@ const snapshot: DiscoverySnapshot = {
   schemaVersion: 1,
   root: "/workspace/sample",
   capturedAt: "2026-12-21T00:00:00.000Z",
-  totalFiles: 3,
+  totalFiles: 4,
   truncated: false,
-  languageCounts: { TypeScript: 2, JCL: 1 },
+  languageCounts: { TypeScript: 2, JCL: 1, Markdown: 1 },
   buildSystems: [],
   manifests: [],
   entryPoints: [],
@@ -19,6 +19,7 @@ const snapshot: DiscoverySnapshot = {
     { path: "src/main.ts", extension: ".ts", language: "TypeScript", sizeBytes: 100, modifiedAtMs: 1 },
     { path: "src/broken.ts", extension: ".ts", language: "TypeScript", sizeBytes: 80, modifiedAtMs: 1 },
     { path: "job/main.jcl", extension: ".jcl", language: "JCL", sizeBytes: 40, modifiedAtMs: 1 },
+    { path: "README.md", extension: ".md", language: "Markdown", sizeBytes: 20, modifiedAtMs: 1 },
   ],
   directories: [],
   exclusions: {
@@ -85,14 +86,17 @@ const entities: EntityGraph = {
 
 test("coverage ledger records per-file parser states and unresolved graph relations", () => {
   const ledger = buildCoverageLedger(snapshot, ast, entities);
-  assert.equal(ledger.inventory.totalFiles, 3);
+  assert.equal(ledger.inventory.totalFiles, 4);
   assert.equal(ledger.ast.parsedFiles, 1);
   assert.equal(ledger.ast.syntaxErrorFiles, 1);
   assert.equal(ledger.ast.notAnalyzedFiles, 0);
   assert.equal(ledger.ast.notAstSourceFiles, 1);
   assert.equal(ledger.ast.unparsedSourceFiles.files, 1);
   assert.equal(ledger.ast.fileStatuses.find((file) => file.path === "src/broken.ts")?.status, "syntax_error");
-  assert.equal(ledger.ast.fileStatuses.find((file) => file.path === "job/main.jcl")?.status, "not_ast_source");
+  assert.equal(ledger.ast.fileStatuses.find((file) => file.path === "job/main.jcl")?.status, "unparsed_source");
+  assert.equal(ledger.ast.fileStatuses.find((file) => file.path === "README.md")?.status, "not_ast_source");
+  assert.equal(ledger.ast.byLanguage.JCL?.unparsedSource, 1);
+  assert.equal(ledger.ast.byLanguage.Markdown?.notAstSource, 1);
   assert.equal(ledger.entityGraph.byResolution.unresolved, 1);
   assert.ok(ledger.gaps.some((gap) => gap.code === "RELATIONS_UNRESOLVED_OR_AMBIGUOUS"));
   assert.equal(ledger.sourceInventoryDigest.length, 64);

@@ -31,7 +31,8 @@ export interface CoverageLedger {
     notAstSourceFiles: number;
     unparsedSourceFiles: ReturnType<typeof summarizeUnparsedSourceFiles>;
     byLanguage: Record<string, {
-      analyzed: number; parsed: number; syntaxErrors: number; parserErrors: number; notAnalyzed: number;
+      analyzed: number; parsed: number; syntaxErrors: number; parserErrors: number;
+      notAnalyzed: number; unparsedSource: number; notAstSource: number;
     }>;
     fileStatuses: Array<{ path: string; language: string; extension: string; status: CoverageFileStatus }>;
   };
@@ -67,8 +68,11 @@ export function buildCoverageLedger(
   const inventoryByLanguage: Record<string, number> = Object.create(null) as Record<string, number>;
   const inventoryByExtension: Record<string, number> = Object.create(null) as Record<string, number>;
   const astByPath = new Map(ast.files.map((file) => [file.path, file]));
+  const unparsedSourceFiles = summarizeUnparsedSourceFiles(snapshot);
+  const unparsedExtensions = new Set(Object.keys(unparsedSourceFiles.byExtension));
   const byLanguage = new Map<string, {
-    analyzed: number; parsed: number; syntaxErrors: number; parserErrors: number; notAnalyzed: number;
+    analyzed: number; parsed: number; syntaxErrors: number; parserErrors: number;
+    notAnalyzed: number; unparsedSource: number; notAstSource: number;
   }>();
   const fileStatuses: CoverageLedger["ast"]["fileStatuses"] = [];
   const pathInventory = snapshot.files.map((file) => ({
@@ -85,15 +89,19 @@ export function buildCoverageLedger(
     let status: CoverageFileStatus;
     if (parsed) status = parsed.status;
     else if (isAstSourceFile(file)) { status = "not_analyzed"; notAnalyzedFiles += 1; }
+    else if (unparsedExtensions.has(file.extension)) status = "unparsed_source";
     else { status = "not_ast_source"; notAstSourceFiles += 1; }
     fileStatuses.push({ path: file.path, language: file.language, extension: file.extension, status });
     const counts = byLanguage.get(file.language) ?? {
-      analyzed: 0, parsed: 0, syntaxErrors: 0, parserErrors: 0, notAnalyzed: 0,
+      analyzed: 0, parsed: 0, syntaxErrors: 0, parserErrors: 0,
+      notAnalyzed: 0, unparsedSource: 0, notAstSource: 0,
     };
     if (status === "parsed") { counts.analyzed += 1; counts.parsed += 1; }
     else if (status === "syntax_error") { counts.analyzed += 1; counts.syntaxErrors += 1; }
     else if (status === "parser_error") { counts.analyzed += 1; counts.parserErrors += 1; }
     else if (status === "not_analyzed") counts.notAnalyzed += 1;
+    else if (status === "unparsed_source") counts.unparsedSource += 1;
+    else if (status === "not_ast_source") counts.notAstSource += 1;
     byLanguage.set(file.language, counts);
   }
 
@@ -152,7 +160,7 @@ export function buildCoverageLedger(
       candidateFiles: ast.candidateFiles, analyzedFiles: ast.analyzedFiles, parsedFiles: ast.parsedFiles,
       syntaxErrorFiles: ast.coverage?.syntaxErrorFiles ?? ast.files.filter((file) => file.status === "syntax_error").length,
       parserErrorFiles: ast.coverage?.parserErrorFiles ?? ast.files.filter((file) => file.status === "parser_error").length,
-      notAnalyzedFiles, notAstSourceFiles, unparsedSourceFiles: summarizeUnparsedSourceFiles(snapshot),
+      notAnalyzedFiles, notAstSourceFiles, unparsedSourceFiles,
       byLanguage: Object.fromEntries([...byLanguage.entries()].sort(([a], [b]) => a.localeCompare(b))),
       fileStatuses: fileStatuses.sort((a, b) => a.path.localeCompare(b.path)),
     },

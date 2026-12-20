@@ -51,6 +51,7 @@ interface ParsedArgs {
   provider?: string; model?: string; timeoutMs?: number; maxFiles?: number; maxDepth?: number;
   shardSize?: number; concurrency?: number; target?: string; force?: boolean; direction?: "incoming" | "outgoing" | "both";
   actor?: string; comment?: string; compilationDatabase?: string; clang?: string; commandIndex?: number;
+  includeFiles?: boolean;
   exceptionPhase?: "phase-a" | "phase-b";
   exceptionChangeKind?: "business-behavior" | "defect-fix" | "security-fix" | "compatibility-change" | "replatform";
   currentBehavior?: string; proposedBehavior?: string; evidence?: string;
@@ -149,7 +150,8 @@ function parseArgs(args: string[]): ParsedArgs {
       else if (name === "--max-depth") parsed.maxDepth = value;
       else if (name === "--shard-size") parsed.shardSize = value;
       else parsed.concurrency = value;
-    } else if (current === "--force") parsed.force = true;
+    } else if (current === "--files") parsed.includeFiles = true;
+    else if (current === "--force") parsed.force = true;
     else if (current === "--help" || current === "-h") parsed.positionals.push("--help");
     else if (current.startsWith("--")) throw new Error("未知参数：" + current);
     else parsed.positionals.push(current);
@@ -163,7 +165,7 @@ function printHelp(): void {
     "  npm run dev -- shard <仓库路径>          初始化并完成清点、分片 AST 和关系图",
     "  npm run dev -- graph neighbors|impact <仓库> <节点 ID> [--direction incoming|outgoing|both] [--max-depth N]",
     "  npm run dev -- graph path <仓库> <起点 ID> <终点 ID> [--max-depth N] 查找最短证据路径",
-    "  npm run dev -- coverage <仓库路径>       查看 inventory / AST / graph / SemanticGraph 覆盖率与缺口",
+    "  npm run dev -- coverage <仓库路径> [--files] 查看 inventory / AST / graph / SemanticGraph 覆盖率与缺口",
     "  npm run dev -- migrate <仓库路径>        显式升级现有工作区到当前工作流版本",
     "  npm run dev -- semantic <仓库路径>       可选：叠加编译器、LSP、运行时和主机系统证据",
     "  npm run dev -- cpp-semantic <仓库路径> <翻译单元.cpp...> [--compilation-database 路径] [--clang clang++] [--command-index N] 运行 Clang 语义解析",
@@ -441,6 +443,8 @@ async function runSemantic(root: string): Promise<void> {
     const graph = await buildSemanticGraph(root, snapshot, ast);
     const entities = await readJsonArtifact<EntityGraph>(root, "entities.json");
     const codeEvidenceGraph = buildCodeEvidenceGraph(entities, graph);
+    const coverageLedger = buildCoverageLedger(snapshot, ast, entities, graph);
+    await writeWorkspaceArtifact(state, "coverage-ledger.json", JSON.stringify(coverageLedger, null, 2) + "\n");
     const output = JSON.stringify(graph, null, 2) + "\n";
     const artifact = ".legacy-modernization/semantic-graph.json";
     // 新语义证据成功构建后才撤销依赖旧证据的下游审批与产物，避免失败时丢失旧评估。
@@ -1230,6 +1234,8 @@ async function executeCommand(command: string, parsed: ParsedArgs): Promise<void
         notAnalyzedFiles: ledger.ast.notAnalyzedFiles,
         notAstSourceFiles: ledger.ast.notAstSourceFiles,
         unparsedSourceFiles: ledger.ast.unparsedSourceFiles,
+        byLanguage: ledger.ast.byLanguage,
+        ...(parsed.includeFiles ? { fileStatuses: ledger.ast.fileStatuses } : {}),
       },
       entityGraph: ledger.entityGraph,
       semanticGraph: ledger.semanticGraph,
