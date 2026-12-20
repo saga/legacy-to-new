@@ -9,6 +9,8 @@ metadata:
 
 业务理解是本路径的强制前置条件。即使目标只是 1:1 语言转换，也必须先完成并审核 BUSINESS_CONTEXT.md、BUSINESS_LOGIC.md、BUSINESS_TRACEABILITY.json、BUSINESS_SCENARIOS.md 和 BUSINESS_GAPS.md。不得以 ProgramIR、Clang、AST 或编译结果替代这些 artifacts。
 
+保真转换不要求把整个系统每一条 Claim 都提升为 confirmed；它要求当前转换模块的关键行为、数据语义、场景和副作用经过审核，并对相关缺口作出明确处置。ADR-0008 的 `validateForGeneration()` 适用于从业务规格直接生成实现，不应误作 ProgramIR 保真转换的全局门禁。关键缺口未处置时不得进入生产发布门禁。
+
 1. 选择一个有界模块，引用其业务能力、业务 ID、关联 Claim、输入 / 输出契约、数据对象、外部调用和已知副作用。
 2. 对照 BUSINESS_TRACEABILITY.json，确认源码、数据、接口、作业和测试证据覆盖；未映射区域必须登记，不能假设不存在业务行为。
 3. 使用 BUSINESS_SCENARIOS.md 建立或补充特征测试，覆盖正常、拒绝、异常、空值、精度、排序、时间边界、重试、恢复和副作用。
