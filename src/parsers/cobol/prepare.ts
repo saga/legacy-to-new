@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { ScriptTarget } from "typescript/ast";
 import { API, ModuleKind } from "typescript/sync";
