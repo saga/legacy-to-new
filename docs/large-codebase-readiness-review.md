@@ -66,7 +66,9 @@ src/modernization/business-function-extraction.ts 的 planUnits() 对每个单�
 
 这使规划成本接近：
 
-O(U × (E_entity + E_semantic + E_node))
+O(U × (E_entity + E_semantic + M_semantic × N_semantic))
+
+其中 M_semantic 是某个单元命中的语义边数；每条命中边都可能再次线性扫描全局节点数组。
 
 其中 U 为 Business Function / module-context 单元数，E 为全局关系边数，N 为语义节点数。代码已经建立了按 path 的 GraphEvidenceIndex，但依赖指纹计算仍有全局关系扫描路径，没有复用完整的 path/source adjacency index。
 
