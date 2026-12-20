@@ -89,7 +89,7 @@ module.exports = grammar({
       field("level", $.level_number),
       field("name", choice($.identifier, $.filler)),
       repeat($._data_clause),
-      ".",
+      optional("."),
     ),
 
     level_number: ($) => token(prec(3, /(?:0[1-9]|[1-4][0-9]|66|77|78|88)/)),
@@ -136,11 +136,8 @@ module.exports = grammar({
     value_clause: ($) => seq(
       choice(kw("VALUE"), kw("VALUES")),
       optional(kw("IS")),
-      $.expression,
-      repeat(choice(
-        seq(kw("THRU"), $.expression),
-        $.expression,
-      )),
+      commaSep1($.expression),
+      repeat(seq(kw("THRU"), $.expression)),
     ),
 
     redefines_clause: ($) => seq(kw("REDEFINES"), $.identifier),
@@ -169,7 +166,7 @@ module.exports = grammar({
 
     copy_statement: ($) => seq(
       kw("COPY"),
-      field("copybook", $.identifier),
+      field("copybook", choice($.identifier, $.literal)),
       optional(seq(kw("OF"), $.identifier)),
       optional(seq(kw("IN"), $.identifier)),
       optional($.copy_replacing),
@@ -197,14 +194,15 @@ module.exports = grammar({
       kw("EXEC"),
       field("environment", choice(kw("SQL"), kw("CICS"), kw("DLI"))),
       repeat($._exec_token),
-      kw("END-EXEC"),
+      $.exec_end,
     ),
+    exec_end: ($) => token(prec(4, /END-EXEC/i)),
 
     _exec_token: ($) => choice(
       $.exec_identifier, $.literal, $.integer, $.operator, $.punctuation, "(", ")", $.exec_other,
     ),
     exec_identifier: ($) => token(prec(1, /[A-Za-z_][A-Za-z0-9_-]*/)),
-    exec_other: ($) => token(prec(-2, /[^\s'"]+/)),
+    exec_other: ($) => token(prec(-2, /[^\s.'"]+/)),
 
     compiler_directive: ($) => choice(
       kw("CBL"), kw("PROCESS"), kw(">>SOURCE"), kw(">>DEFINE"), kw(">>IF"), kw(">>END-IF"),
@@ -242,8 +240,8 @@ module.exports = grammar({
     if_statement: ($) => prec.right(seq(
       kw("IF"), $.condition,
       optional(kw("THEN")),
-      $.statement,
-      optional(seq(kw("ELSE"), $.statement)),
+      repeat1(choice($.statement, $.exec_block)),
+      optional(seq(kw("ELSE"), repeat1(choice($.statement, $.exec_block)))),
       optional(kw("END-IF")),
     )),
 
@@ -256,7 +254,7 @@ module.exports = grammar({
     when_clause: ($) => seq(
       kw("WHEN"),
       choice(kw("OTHER"), $.condition),
-      $.statement,
+      repeat1(choice($.statement, $.exec_block)),
     ),
 
     perform_statement: ($) => seq(
