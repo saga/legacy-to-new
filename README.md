@@ -45,6 +45,7 @@ COBOL / Copybook 已接入项目自有 Tree-sitter WASM 语法（语法源码为
 |---|---|
 | `npm run dev -- shard <仓库>` | 默认入口：清点、分片、AST 和依赖图 |
 | `npm run dev -- semantic <仓库>` | 构建可选语义证据图 |
+| `npm run dev -- cpp-semantic <仓库> <翻译单元.cpp...>` | 使用 compile_commands.json 执行 Clang C++ 语义解析 |
 | `npm run dev -- approve <阶段> <仓库>` | 记录人工审批：preflight / assessment / plan |
 | `npm run dev -- assess <仓库>` | 生成现代化评估 |
 | `npm run dev -- plan <仓库>` | 生成迁移计划 |
@@ -93,3 +94,6 @@ npm run dev -- transform cpp <仓库路径> <相对源码路径> --target python
 ## 业务逻辑规格
 
 项目内嵌了独立的增强 Markdown 业务逻辑解析器和 Zod IR（`src/business-logic/`），用于把 COBOL、C++ 等源码反向工程的业务语义保存为可审查、可追踪的 `BUSINESS_LOGIC.md`。它区分 Claim、Evidence 和人工 Review；LLM 输出不能自行标记为 confirmed，代码生成前必须通过结构门禁。实现仅使用项目现有的 Zod，不依赖 `common-agent-lib` 或 `@saga/markdown-business-logic`。详见 [业务逻辑规格设计](docs/business-logic-specification.md)。
+
+
+C++ 工程如有 compile_commands.json，可先运行 npm run dev -- cpp-semantic <仓库> <翻译单元.cpp...> 生成 Clang 语义证据。transform cpp 会在发现根目录编译数据库时自动执行 Clang 检查；无数据库时只运行受限 Tree-sitter 试点，不具备编译器级语义证明。
