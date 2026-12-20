@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import * as ts from "typescript";
+import { ScriptTarget } from "typescript/ast";
+import { API, ModuleKind } from "typescript/sync";
 
 const grammarDirectory = resolve("src/parsers/cobol");
 const grammarSource = resolve(grammarDirectory, "grammar.ts");
@@ -26,8 +27,8 @@ async function main(): Promise<void> {
     compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ES2022 },
     reportDiagnostics: true,
   });
-  const errors = (transpiled.diagnostics ?? []).filter((item) => item.category === ts.DiagnosticCategory.Error);
-  if (errors.length) throw new Error("COBOL 语法 TypeScript 转译失败：" + errors.map((item) => ts.flattenDiagnosticMessageText(item.messageText, "\n")).join("\n"));
+  const diagnostics = transpiled.diagnostics ?? [];
+  if (diagnostics.length) throw new Error("COBOL 语法 TypeScript 转译失败：" + diagnostics.map((item) => String(item.messageText)).join("\n"));
   await writeFile(grammarFile, transpiled.outputText, "utf8");
   try {
     const [grammarInfo, metadataInfo, wasmInfo] = await Promise.all([
