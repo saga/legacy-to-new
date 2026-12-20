@@ -16,3 +16,6 @@ export type { WorkspaceContext, WorkspaceTask, TasksDocument, TaskCheck } from "
 export { createAssessment, createMigrationPlan } from "./modernization/service.js";
 export { readArtifact, writeArtifact } from "./storage/artifacts.js";
 export * from "./business-logic/index.js";
+
+export { importBehaviorRun, compareBehaviorRun } from "./modernization/behavior-baseline.js";
+export type { BehaviorRun, BehaviorComparison } from "./modernization/behavior-baseline.js";
