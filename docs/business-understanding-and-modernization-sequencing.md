@@ -206,32 +206,40 @@ Phase A 的批准不能自动授权 Phase B。
 
 ### 6.6 当前实现缺口
 
-| 缺口 | 当前状态 | 应增强的能力 |
+| 缺口 / 能力 | 当前实现状态 | 仍需增强的能力 |
 |---|---|---|
-| 业务反向工程 CLI | 工作流 Skill 已定义，但 CLI 没有可运行的业务分析命令 | 结构化生成五项 artifacts，并验证 Markdown / JSON Contract |
-| 业务 artifacts 模板和登记 | 初始化主要生成 INTENT、PREFLIGHT、BASELINE 和技术证据 | 生成五项业务文件、manifest、来源版本及输入指纹 |
-| 业务审核审批 | approve 目前只处理 preflight、assessment、plan | 增加五项 artifacts 的整体审批，审核绑定各文件 digest |
-| 业务证据追踪 | 有 Claim/Evidence IR，但没有端到端关联 discovery、AST、图、数据和测试 | 稳定 Business ID、多对多关系、未映射代码和无实现证据业务项 |
-| 业务行为测试 | 场景文档和差分测试尚未形成完整可运行闭环 | 由 BUSINESS_SCENARIOS 生成可执行测试规格，保存输入输出和副作用证据 |
-| 业务知识流失策略 | 目前偏重业务负责人确认关键 Claim | 以当前生产行为作为默认保真基线，由项目 / 系统负责人审核证据和例外 |
-| 两阶段工作流 | 路径比较可能把 re-platform 与代码改造放进同一个计划 | Phase A 翻新与 Phase B re-platform 分开审批、单独建立计划 |
-| 生产行为基线 | 当前基线能力仍禁用，且不只是测试结果 | 采集脱敏运行样例、数据状态、文件 / 消息副作用和批处理行为 |
-| 证据新鲜度 | discovery 主要依赖文件大小和 mtime，不是完整内容哈希 | 对源码和业务 artifacts 引入内容哈希、固定 revision 和下游审批失效 |
-| 覆盖完整性 | 上下文摘录和模型输入有限 | 按分片增量分析，记录 omitted / unsupported / unmapped，禁止将抽样描述为全量 |
-| 1:1 转换能力 | 当前仍是受限数据记录转换试点 | 扩展控制流、调用、异常、数据语义和目标语言运行时适配，逐项建立等价证据 |
-| Re-platform 能力 | 目前主要是路线建议，不是独立迁移工作流 | 单独处理数据、接口、批处理、并行运行、切换和回滚 |
+| 业务反向工程 CLI | **已实现第一版**：`business` 命令调用结构化模型输出，生成五项 artifacts，并校验 Enhanced Markdown、来源路径和行号 | 从单次有限上下文提取升级为按 Business Function / shard 增量提取、归并和独立质疑 |
+| 业务 artifacts 与 manifest | **已实现**：五项文件、`BUSINESS_ARTIFACTS.json`、分析输入指纹、源码文件 SHA-256 和 artifact SHA-256 | 增加 schema 版本迁移、跨分片稳定 ID 冲突检测及可增量更新 |
+| 业务审核审批 | **已实现**：`approve business` 绑定 manifest 与五项 artifact 摘要；`assess`、`plan`、`transform` 核验审批及证据新鲜度 | 目前 actor 仍是 CLI 自报字符串；后续需宿主身份认证 / 授权，并将差异例外审批结构化 |
+| 工作区迁移 | **已实现**：v2 工作区显式 `migrate` 到 v3，新增业务阶段并使旧评估和计划失效 | 对未来 workflow/schema 变化建立可测试的逐版本迁移链 |
+| 业务证据追踪 | **部分实现**：稳定业务 ID、Claim/Evidence、源码行号、文件级映射、unmapped / unknown 清单 | 补足多对多程序 / 数据表 / 字段 / SQL / API / JCL / Job / 测试 / 运行证据映射，支持跨 shard 合并 |
+| 业务分析覆盖 | **部分实现且明确标记 partial**：manifest 记录源码摘录、AST、实体图、语义证据覆盖；不完整时任务为 partial，评估强制 preliminary | 当前单次模型请求仍受上下文和记录数上限约束；需要真正的 shard 级分析、合并、全量覆盖核算与缺口回扫 |
+| 业务行为测试 | **尚未实现**：目前生成 `BUSINESS_SCENARIOS.md`，没有从场景生成可执行特征测试 | 将场景映射到 characterization / golden-master / differential tests，保存输入、数据前后状态和副作用 |
+| 业务知识流失策略 | **已写入 ADR / AGENTS / Skill / Prompt**：当前稳定生产行为作为默认保真基线，原业务专家不在场不阻断工作 | 将 preserve-by-default 与 approved-change 例外做成机器可验证的差异登记和审批对象 |
+| 两阶段工作流 | **已写入 ADR-0011、架构文档和 Skill**：Phase A 先翻新稳定，Phase B 再独立 re-platform | 当前还是文档 / Skill 约束，CLI 尚未将 Phase A / Phase B 建成独立计划对象和执行门禁 |
+| 生产行为基线 | **尚未实现完整采集**：现有 BASELINE 模板和行为场景还未接上生产 / 脱敏运行证据 | 采集固定环境的脱敏运行样例、数据库前后状态、文件 / 消息副作用、批处理重跑和恢复行为 |
+| 证据新鲜度 | **部分实现**：业务 manifest 对扫描文件做内容 SHA-256；输入 artifact 与五项业务文件都有摘要；旧审批会失效 | discovery 全局快照仍有 mtime / size 机制，后续应统一为内容指纹和稳定 source revision |
+| 1:1 转换能力 | **仍为受限试点**：COBOL 平面 01 级数据记录到 Java record，C++ class / struct 数据成员到 Java/Python | 扩展控制流、调用、异常、事务、批处理语义和目标运行时适配，逐项建立等价证据 |
+| Re-platform 能力 | **尚未实现为独立执行工作流**：目前有两阶段原则和迁移建议 | 单独处理数据、接口、批处理、平台双运行、一致性核对、切换、回滚和稳定运行验收 |
 
-优先级最高的是业务反向工程 CLI、artifact 完整性验证、业务审批和 assess / plan / transform 执行门禁。两阶段流程和行为基线是其上层产品约束。
+### 已实现的强制门禁
 
-## 7. 建议的执行顺序
+- 工作流 v3 启用业务反向工程和业务审核两个阶段。
+- 现有 v2 工作区必须显式运行 `migrate`；迁移使旧评估和计划审批失效。
+- `business` 生成五项业务文件和 manifest；无效 DSL、越界路径或行号、源内容变化会阻止产物通过验证。
+- `approve business` 对 manifest 和五项业务文件做摘要绑定。
+- `assess`、`plan`、`transform` 都要求业务 artifacts 完整且审批新鲜。
+- 业务来源证据或静态分析输入变化后，相关业务产物、评估和计划会失效。
+- 业务分析上下文或静态证据抽样时，manifest / task 会标记 partial；最终评估被强制为 preliminary。
 
-1. 固化 ADR-0010 与 ADR-0011 的业务理解和两阶段决策。
-2. 实现业务反向工程命令、五项 artifacts、manifest 和摘要校验。
-3. 让业务审批绑定五项文件的内容哈希，并在来源变化时使下游评估和计划失效。
-4. 将 AS-IS 行为保护规则加入业务分析、评估、计划和转换 Skill。
-5. 建立行为场景到特征测试和差分验证的映射。
-6. 先在一个有界模块完成 Phase A，证明工作流与验收契约。
-7. Phase A 已稳定后，才另行研究和启动 re-platform 能力。
+## 7. 后续实现顺序
+
+1. 将当前单次业务抽取升级为真正的 shard / Business Function 级提取、跨分片合并、去重、独立质疑和覆盖回扫。
+2. 实现可执行 Behavior Baseline：场景到特征测试、输入输出、数据库状态、文件 / 消息副作用以及重试 / 恢复验证。
+3. 将 preserve-by-default / approved-change 例外登记做成独立 schema 和人工审批对象，避免仅存在于 Markdown 文字中。
+4. 将 Phase A / Phase B 实现为独立计划和门禁；Phase A 稳定验收之前不生成可执行 Phase B 计划。
+5. 完善 C++ / COBOL 程序控制流、调用与数据语义转换，逐步超出当前数据结构试点。
+6. Phase A 在现有运行边界内稳定后，再构建独立 re-platform 工作流。
 
 ## 8. 参考资料
 
