@@ -1,6 +1,6 @@
 # legacy-to-new 关键执行时序图
 
-- 审查基准：2026-12-20 当前 main 中的代码实现（批量抽取、Advisor 分批和有限重试已纳入）。
+- 审查基准：2026-12-21 当前 main 中的代码实现（统一证据图、受限图查询、EntityGraph 保守调用绑定、分离的 AST / 图缓存指纹已纳入）。
 - 本文描述当前 CLI 的实际流程，不把 disabled workflow 步骤或尚未实现的分布式执行画成现有能力。
 
 ## 1. 大型仓库 shard 分析
@@ -17,6 +17,8 @@ sequenceDiagram
   participant Cache as Shard Checkpoints
   participant AST as Tree-sitter AST
   participant Graph as EntityGraph Builder
+  participant CodeGraph as CodeEvidenceGraph Builder
+  participant Queue as Semantic Analysis Queue
   participant Merge as Global Merge
 
   User->>CLI: npm run dev -- shard repo
@@ -30,9 +32,13 @@ sequenceDiagram
   par 限定并发（默认 4，最大 8）
     loop 每个 shard
       CLI->>Cache: 读取 checkpoint / AST / entities
-      alt 输入哈希、解析器指纹、产物哈希都匹配
-        Cache-->>Workers: cache hit
-      else 缓存不存在或失效
+      alt 源码输入哈希和 AST/parser 指纹、AST 产物哈希匹配
+        Cache-->>Workers: 复用 AST 与已有 shard graph
+      else 仅 graph builder / resolution fingerprint 变化
+        Cache-->>Workers: 复用 AST
+        Workers->>Graph: 使用当前全仓库文件清单重建 EntityGraph
+        Workers->>Cache: 更新 entities / graph checkpoint
+      else 源码或 AST/parser 指纹变化，或缓存损坏
         Workers->>AST: analyzeRepositoryAst(subSnapshot)
         AST-->>Workers: shard AST + diagnostics
         Workers->>Workers: 重新哈希源码，检测解析期间变化
@@ -45,13 +51,15 @@ sequenceDiagram
   CLI->>Merge: 汇集所有 shard AST
   Merge->>Graph: 基于完整 discovery + merged AST 重建全局 EntityGraph
   Graph-->>Merge: 全局 entities / relations
-  Merge->>Cache: 写 shards/manifest.json、portfolio.json、ast.json、entities.json
-  Merge-->>CLI: cache hits / rebuilt shards / cross-shard imports / coverage
+  Merge->>CodeGraph: buildCodeEvidenceGraph(全局 EntityGraph)
+  CodeGraph->>Queue: 生成 unresolved / ambiguous / inferred / syntactic 候选
+  Merge->>Cache: 写 ast.json、entities.json、code-evidence-graph.json、semantic-queue.json 与 shard manifest
+  Merge-->>CLI: cacheHits / rebuiltShards / graphRefreshes / cross-shard imports / coverage
   CLI->>WS: 更新 task 状态与证据检查项
   CLI-->>User: 分片统计、覆盖率、产物位置
 ```
 
-**关键实现边界：** 分片内的 AST 和 EntityGraph 都有 checkpoint，但当前最终合并并非把分片 EntityGraph 直接 union，而是用完整 snapshot + merged AST 再构建一次全局 EntityGraph。跨片依赖汇总目前重点记录 imports，不等于完整跨分片调用图。
+**关键实现边界：** AST parser fingerprint、EntityGraph builder fingerprint、repository resolution fingerprint 分开管理：源码或解析器变化才重新解析 AST；只有图规则或全仓库路径清单变化时，可以复用 AST、重建 EntityGraph。当前最终合并仍使用完整 snapshot + merged AST 重建全局 EntityGraph，完整图与索引仍在内存物化。CodeEvidenceGraph 是统一查询视图，不代表所有关系都已被语义解析；跨片汇总仍不能代替完整调用图和数据流图。
 
 ## 2. Business Function 增量抽取与合并
 
@@ -63,6 +71,7 @@ sequenceDiagram
   participant Gate as Freshness / Approval Gates
   participant Hazard as Legacy Hazard Audit
   participant BRE as Business Reverse Engineering
+  participant PreAnalysis as Economy Semantic Pre-analysis
   participant Planner as Indexed Function Planner
   participant Cache as Per-unit Function Checkpoints
   participant Pool as Bounded Batch Pool
@@ -79,6 +88,10 @@ sequenceDiagram
   CLI->>Hazard: analyzeLegacyHazards()
   Hazard-->>WS: LEGACY_HAZARDS.json / .md
   CLI->>BRE: createBusinessReverseEngineeringArtifacts()
+  BRE->>PreAnalysis: 读取 semantic queue；仅显式配置 economy profile 时执行
+  PreAnalysis->>Provider: 有界 evidence packet + 严格 schema + packet cache
+  Provider-->>PreAnalysis: supported / ambiguous / unresolved 候选（均须引用 packet）
+  PreAnalysis-->>BRE: pre-analysis artifact / pending queue / upgrade summary
   BRE->>BRE: 计算 discovery / AST / EntityGraph / SemanticGraph / 源码 digest
   BRE->>Planner: planUnits()
   Planner->>Planner: 文件 module-context + AST callable symbols

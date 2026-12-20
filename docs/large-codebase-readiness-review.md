@@ -203,3 +203,17 @@ Workflow 中以下重要步骤仍是 disabled：
 本轮改动已修复本报告中的部分实现缺口：Business Function 规划改为预建关系索引，超长模块和函数支持按源码行边界切分，分段结果保留精确行范围并强制保持 partial；shard worker 首次失败后等待在途任务收敛；Business Function 并发读取 workspace routing；Specialist Memo 受 schema 与摘要预算约束；Advisor 改为多批次输入并记录每个视角的批次覆盖和服务实际返回模型。
 
 这些改动改善了工程边界，但不构成百万 LOC 容量验证。单行超大源码仍会保留为 skipped-large；分段抽取不代表跨片段控制流还原；Advisor 批次数受硬上限约束；当前仍不是分布式 durable queue。容量结论以[加固记录](large-codebase-hardening.md)和[ADR-0016](adr/0016-large-codebase-bounded-planning-and-review.md)中的验证边界为准。
+
+
+## 2026-12-21 证据图、调用解析与缓存一致性补充
+
+本次代码审计新增并验证了以下静态分析能力（具体 CI 验收以当前 main 对应 workflow run 为准）：
+
+- EntityGraph calls 不再统一指向无类型的外部占位：同文件、词法作用域兼容且唯一的目标标记为 resolved；直接导入文件中的唯一名称匹配标记为 inferred；多候选标记 ambiguous 并保留候选节点；其它情况继续 unresolved。
+- C/C++ 双引号 include 按包含文件目录进行本地路径解析；系统头文件不冒充仓库内依赖。Copybook 唯一文件名匹配仍标记 inferred，因为尚未应用编译器 SYSLIB 搜索顺序及 COPY REPLACING。
+- CodeEvidenceGraph 把 unresolved / ambiguous 明确映射为 UNKNOWN evidence；候选 target ID 进入 evidence packet。
+- 图查询具有 maxDepth、maxNodes、maxEdges、maxVisitedNodes、maxVisitedEdges 和 maxPaths 预算，结果包含截断/访问计数。
+- shard 缓存区分 AST/parser fingerprint、EntityGraph builder fingerprint、repository resolution fingerprint。源码/语法变化才重新解析 AST；图规则或路径清单变化可复用 AST 并刷新图。
+- 本次审计没有发现能证明百万 LOC 全链路通过的实际测量。全局 EntityGraph / CodeEvidenceGraph 仍在内存合并，SemanticGraph 仍非 shard 持久化；F-02/F-05 和真实主机语料验证仍 open。
+
+这次审计仍不能把上述有限规则绑定称为完整语言级 call graph。宏、重载解析、模板实例化、函数指针、虚派发、动态注册、模块别名、完整导出可见性，以及 COBOL/JCL 动态入口仍需要编译器、构建矩阵、调度器和运行时证据。

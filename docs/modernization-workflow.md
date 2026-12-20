@@ -20,7 +20,7 @@ cp .env.example .env
 npm run dev -- shard /path/to/repository
 ```
 
-这条命令会自动初始化工作区，完成清点、分片 AST 和实体关系图。小仓库也使用同一入口，不需要选择 discover / shard 或填写默认参数。
+这条命令会自动初始化工作区，完成清点、分片 AST、EntityGraph、统一 CodeEvidenceGraph 和有界语义候选队列。小仓库也使用同一入口，不需要选择 discover / shard 或填写默认参数。
 
 随后填写 INTENT.md、PREFLIGHT.md，并按以下顺序执行。业务反向工程和审批是最终评估的强制前置条件：
 
@@ -42,13 +42,13 @@ npm run dev -- migrate /path/to/repository
 
 迁移会追加新任务，并使旧评估、计划及下游审批失效。
 
-可选的 `semantic` 命令用于导入编译器、LSP、OpenTelemetry 和跨仓库证据，并提取 COBOL / JCL / DDL 等静态候选关系。COBOL / Copybook 使用项目自有 Tree-sitter WASM 语法；JCL、BMS、CSD、PSB、DBD 等仍主要由平台语义证据层处理，并在覆盖报告中标记未解析源码。
+可选的 `graph` 命令用于对统一证据图执行有界邻居、影响范围和最短路径查询。`semantic` 命令会导入编译器、LSP、OpenTelemetry 和跨仓库证据，构建 SemanticGraph，并更新 CodeEvidenceGraph 与 semantic queue。Business 阶段只有在显式配置 economy model 时，才会对 unresolved / ambiguous / inferred / syntactic 候选运行前置语义分类。COBOL / Copybook 使用项目自有 Tree-sitter WASM 语法；JCL、BMS、CSD、PSB、DBD 等仍主要由平台语义证据层处理，并在覆盖报告中标记未解析源码。
 
 ## 3. 阶段与门禁
 
 1. 工作区初始化：生成意图、预检、基线模板和任务状态。
 2. 只读清点：记录文件、语言、清单、排除项和截断情况。
-3. AST 与实体图：生成语法、导入、调用点和关系证据。
+3. AST 与代码证据图：生成语法、导入、保守调用绑定和关系 evidence；保留 resolved / inferred / ambiguous / unresolved 状态，并建立有界查询索引。
 4. 人工预检：确认范围、版本、负责人、环境和禁止操作。
 5. **遗留风险审计与业务反向工程**：先生成死代码/宏配置/文档漂移/依赖与共享数据候选清单，再按业务能力和模块恢复业务上下文、流程、规则、计算、状态、实体、数据语义、接口、副作用和行为场景。
 6. **业务理解人工审核**：审阅五项业务 artifacts、来源证据、覆盖范围、冲突和未知项。业务专家不可获得时，由项目 / 系统负责人、架构师和 QA 审核 AS-IS 保真基线；任何偏离当前稳定生产行为的例外必须由有权决策人单独批准。
@@ -76,8 +76,10 @@ CLI 已接入业务、风险、不确定性与 Advisor 门禁：business 生成�
 - `BUSINESS_FUNCTIONS.json`：函数/过程/模块级 Claim 明细、稳定业务 ID、输入指纹、checkpoint 状态、复用统计，以及删除/重命名和 AST 未解析候选；它是五项业务 artifacts 的支持性索引，不替代五项交付物。
 - `BUSINESS_FUNCTIONS_REVIEW.md`：绑定完整函数索引 SHA-256 的有界审查摘要，作为 Advisor business review 的输入；人工审批仍校验完整索引。
 - `shards/business-functions/`：每个 Business Function 的独立结构化抽取结果和上一轮单元清单。成功单元可在任务失败后复用；仅输入指纹变化的单元重新调用模型。
-- `discovery.json`、`ast.json`、`entities.json`：确定性证据。
-- `semantic-graph.json`：可选语义证据叠加层。
+- `discovery.json`、`ast.json`、`entities.json`：确定性清点、AST 和 EntityGraph。
+- `code-evidence-graph.json`：统一实体身份、关系、provenance 和有界查询索引。
+- `semantic-queue.json` 与 `semantic-preanalysis.json`：候选队列与（显式配置 economy profile 时）受引用校验的分类结果。
+- `semantic-graph.json`：可选编译器/LSP/运行时/主机语义证据叠加层。
 - `ASSESSMENT.md`、`MODERNIZATION_BRIEF.md`：评估和计划产物。
 - `RISK_REGISTER.json`、`UNCERTAINTY_REGISTER.json`、`AUDIT_TRAIL.jsonl`：风险、不确定性和人工处置审计。
 - `advisor-reviews/`：各阶段多视角独立审查、处置和追加审批历史。
@@ -113,13 +115,19 @@ CLI 已接入业务、风险、不确定性与 Advisor 门禁：business 生成�
 
 ## 7. 受限代码转换试点
 
-当前唯一开放的转换命令是 COBOL 平面 01 级数据记录到 Java 17+ record：
+当前开放的是两个受限转换试点：COBOL 平面 01 级数据记录到 Java 17+ record，以及有限 C++ 项目转换到 Java/Python。两者均需计划审批并受语言子集限制；C++ 命令如下：
+
+```bash
+npm run dev -- transform cpp /path/to/repository src/main.cpp --target java
+```
+
+COBOL 数据记录命令如下：
 
 ```bash
 npm run dev -- transform cobol-java /path/to/repository src/CUSTOMER.cbl
 ```
 
-执行前必须完成迁移计划人工审批，且源码版本必须与发现快照一致。生成的源 IR、CodeChangeSet、Java 文件和验证报告只写入 `.legacy-modernization/`；任务状态标记为 partial。遇到未支持的数据布局或子句会直接拒绝生成。当前不转换 Paragraph / PERFORM / CALL、CICS、IMS、JCL、DB2 或 VSAM 业务过程，也不执行 Java 编译和行为等价测试。
+执行前必须完成迁移计划人工审批，且源码版本必须与发现快照一致。生成的源 IR、CodeChangeSet、Java 文件和验证报告只写入 `.legacy-modernization/`；任务状态标记为 partial。遇到未支持的数据布局或子句会直接拒绝生成。当前 COBOL 试点不转换 Paragraph / PERFORM / CALL、CICS、IMS、JCL、DB2 或 VSAM 业务过程；C++ 试点也不等于通用 C++ 语义覆盖。转换输出仍需要独立编译、行为基线和业务等价验证，不能把生成成功称为迁移完成。
 
 
 ## Advisor 和风险处置

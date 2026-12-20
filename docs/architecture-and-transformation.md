@@ -113,7 +113,7 @@ npm run dev -- transform cpp /path/to/repository include/model.hpp src/model.cpp
 
 ## Clang 语义前端
 
-当 C++ 工程提供 compile_commands.json 时，可使用 Clang 结合该翻译单元的真实编译参数执行语义解析。该数据库由构建系统生成；CMake 项目可配置 CMAKE_EXPORT_COMPILE_COMMANDS=ON。工具不会执行数据库中的 Shell 命令，而是读取 arguments 或受限解析 command，再以参数数组启动显式的 clang++ 可执行文件；插件加载参数和响应文件会被拒绝。
+当 C++ 工程提供 compile_commands.json 时，可使用 Clang 结合该翻译单元的真实编译参数执行语义解析。该数据库由构建系统生成；CMake 项目可配置 CMAKE_EXPORT_COMPILE_COMMANDS=ON。工具不会执行数据库中的 Shell 命令，而是读取 arguments 或受限解析 command，再以参数数组启动显式的 clang++ 可执行文件；插件加载参数（包括 -fplugin、-fpass-plugin、-Xclang 插件形式以及 -mllvm -load / -load-pass-plugin）和响应文件会被拒绝。该机制只限制命令参数，不替代对 CLANGXX 指向的编译器二进制来源的信任与校验。
 
 ~~~bash
 npm run dev -- cpp-semantic /path/to/repository src/main.cpp
