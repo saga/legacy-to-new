@@ -103,7 +103,7 @@ flowchart TB
 | SemanticGraph | `src/semantic/graph.ts` | 补充主机、SQL、编译器/LSP/运行时等证据 | 当前是可选单次构建，未做全仓库分片持久化 |
 | Business Function | `src/modernization/business-function-extraction.ts`、`business-reverse-engineering.ts` | 预建关系索引、有界批量请求、逐单元来源校验与 checkpoint、增量业务综合 | 最多 10,000 个单元；最多 4 units/request；超长单元按行拆片但整体保持 partial；单行超限仍 skipped-large |
 | Specialist Agents | `src/modernization/service.ts` | Assessment 4 角色、Planning 3 角色，各自独立请求后综合 | 输入为有界、按角色采样证据；不是全仓库代码审阅 |
-| Advisor | `src/modernization/advisor-review.ts` | 多视角分批挑战、跨批结果合并、记录覆盖和请求/实际模型、人工处置门禁 | 每批最多 50k 字符、单项最多 18k、默认最多 300 批/profile；缺少最终 cross-batch synthesis |
+| Advisor | `src/modernization/advisor-review.ts` | 多视角分批挑战、分组与最终跨批综合、记录覆盖和请求/实际模型、人工处置门禁 | 每批最多 50k 字符、单项最多 18k、默认最多 300 批/profile；跨批次分组与最终综合已实现；交易族语义分组仍需增强 |
 | 工作区与治理 | `src/storage`、`src/workspace`、`src/modernization/audit-register.ts` | 原子产物、状态、lease、风险与审批哈希 | 锁是单机本地文件系统锁，不能当作分布式协调器 |
 
 ## 2. 运行时信任边界
