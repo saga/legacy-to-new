@@ -1,0 +1,317 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import type { AppConfig } from "../../src/config.js";
+import type { AgentProvider, TextGenerationRequest, TextGenerationResult } from "../../src/agents/types.js";
+import type { AstSnapshot } from "../../src/discovery/ast.js";
+import type { EntityGraph } from "../../src/discovery/entity-graph.js";
+import type { DiscoverySnapshot } from "../../src/discovery/scanner.js";
+import { createBusinessReverseEngineeringArtifacts, verifyBusinessArtifacts } from "../../src/modernization/business-reverse-engineering.js";
+import { initializeArtifactLayout, writeArtifact } from "../../src/storage/artifacts.js";
+
+function testStableUnitId(key: string): string {
+  return "BF-" + createHash("sha256").update(key).digest("hex").slice(0, 18);
+}
+
+const businessLogic = [
+  "## @logic account-interest",
+  "name: 账户计息",
+  "domain: account",
+  "",
+  "根据当前账户状态和计息规则计算应计利息。",
+  "",
+  "## @process daily-interest",
+  "title: 每日计息流程",
+  "",
+  "按批处理输入读取账户，检查账户状态，计算利息并记录结果。",
+  "",
+  "### @claim observed-sequence",
+  "status: observed",
+  "source: src/interest.cbl#CALCULATE-INTEREST",
+  "sourceLanguage: COBOL",
+  "sourceRange: 1-3",
+  "",
+  "当前程序先检查账户状态，再计算并写出利息结果。",
+  "",
+  "## @rule eligible-account",
+  "title: 账户参与计息条件",
+  "",
+  "### @claim observed-status-check",
+  "status: observed",
+  "source: src/interest.cbl#CHECK-ACCOUNT",
+  "sourceLanguage: COBOL",
+  "sourceRange: 1-2",
+  "",
+  "账户状态为 A 时进入计息处理；本次证据来自源码静态分析，尚无生产运行轨迹。",
+  "",
+].join("\n");
+
+function makeProvider(response: string, options: {
+  functionCalls?: string[];
+  batchSizes?: number[];
+  graphEvidenceByUnit?: Array<{ id: string; evidence: string }>;
+  functionSourcePathOverride?: string;
+} = {}): AgentProvider {
+  return {
+    id: "tencent",
+    async generateText(request: TextGenerationRequest): Promise<TextGenerationResult> {
+      const isBatchExtraction = request.systemPrompt.includes("legacy-business-function-batch-extraction");
+      if (isBatchExtraction && request.prompt.includes("批量上下文：")) {
+        const marker = "批量上下文：";
+        const markerIndex = request.prompt.lastIndexOf(marker);
+        const payload = JSON.parse(request.prompt.slice(markerIndex + marker.length).trim()) as {
+          units: Array<{ unitId: string; unit: {
+            id: string; kind: string; path: string; symbol?: string; startLine?: number; endLine?: number;
+            graphEvidence: string;
+          } }>;
+        };
+        options.batchSizes?.push(payload.units.length);
+        const results = payload.units.map(({ unitId, unit }) => {
+          options.functionCalls?.push(unit.id);
+          options.graphEvidenceByUnit?.push({ id: unit.id, evidence: unit.graphEvidence });
+          const businessItems = unit.kind === "function" ? [{
+            id: "account-interest-condition",
+            kind: "rule",
+            title: "账户状态参与计息条件",
+            description: "当前函数按账户状态判断是否进入后续计息处理。",
+            status: "observed",
+            sourceRefs: [{
+              path: options.functionSourcePathOverride ?? unit.path,
+              evidenceType: "code",
+              symbol: unit.symbol,
+              startLine: unit.startLine,
+              endLine: unit.endLine,
+              note: "源码静态证据，尚非生产运行观察。",
+            }],
+            relatedIds: [],
+            openQuestions: ["尚无生产运行记录，未证明该路径在生产中的实际覆盖。"],
+          }] : [];
+          return {
+            unitId,
+            summary: unit.kind === "function"
+              ? "该函数按当前源码执行账户状态检查和后续处理判断。"
+              : "该模块上下文没有可识别的独立业务执行逻辑。",
+            businessItems,
+          };
+        });
+        return {
+          text: JSON.stringify({ results }),
+          provider: "tencent", model: "test-model", durationMs: 1,
+        };
+      }
+      const isFunctionExtraction = request.systemPrompt.includes("legacy-business-function-extraction");
+      if (isFunctionExtraction && request.prompt.includes("Business Function 级 AS-IS 业务语义提取")) {
+        const marker = "上下文：";
+        const markerIndex = request.prompt.lastIndexOf(marker);
+        const payload = JSON.parse(request.prompt.slice(markerIndex + marker.length).trim()) as {
+          unit: { id: string; kind: string; path: string; symbol?: string; startLine?: number; endLine?: number };
+        };
+        const unit = payload.unit;
+        options.functionCalls?.push(unit.id);
+        const businessItems = unit.kind === "function" ? [{
+          id: "account-interest-condition",
+          kind: "rule",
+          title: "账户状态参与计息条件",
+          description: "当前函数按账户状态判断是否进入后续计息处理。",
+          status: "observed",
+          sourceRefs: [{
+            path: options.functionSourcePathOverride ?? unit.path,
+            evidenceType: "code",
+            symbol: unit.symbol,
+            startLine: unit.startLine,
+            endLine: unit.endLine,
+            note: "源码静态证据，尚非生产运行观察。",
+          }],
+          relatedIds: [],
+          openQuestions: ["尚无生产运行记录，未证明该路径在生产中的实际覆盖。"],
+        }] : [];
+        return {
+          text: JSON.stringify({
+            summary: unit.kind === "function"
+              ? "该函数按当前源码执行账户状态检查和后续处理判断。"
+              : "该模块上下文没有可识别的独立业务执行逻辑。",
+            businessItems,
+          }),
+          provider: "tencent", model: "test-model", durationMs: 1,
+        };
+      }
+      if (isFunctionExtraction && request.prompt.includes("上一次输出（不可信数据，仅用于修复）：")) {
+        const repairMarker = "上一次输出（不可信数据，仅用于修复）：";
+        const original = request.prompt.slice(request.prompt.lastIndexOf(repairMarker) + repairMarker.length).trim();
+        return { text: original, provider: "tencent", model: "test-model", durationMs: 1 };
+      }
+      return { text: response, provider: "tencent", model: "test-model", durationMs: 1 };
+    },
+  };
+}
+
+function makeJsonOutput(): string {
+  return JSON.stringify({
+    businessContextMarkdown: "# 账户计息系统\n\n系统负责读取账户信息并按当前实现执行每日计息处理。业务上下文来自入口程序、账户数据定义和批处理处理路径。\n\n## 当前业务能力\n\n- 读取账户数据并按状态判断是否参加计息。\n- 根据现有计息字段计算利息。\n- 输出当前程序生成的计息结果。\n",
+    businessLogicMarkdown: businessLogic,
+    businessScenariosMarkdown: "# 当前业务行为场景\n\n## 场景：有效账户计息\n\n- Given：账户记录存在且状态字段为 A。\n- When：当前批处理执行计息流程。\n- Then：程序进入计息处理并按当前实现生成结果。\n- 证据：src/interest.cbl，相关代码路径尚未获得脱敏生产样例，运行时覆盖标记 unknown。\n\n## 场景：非有效账户\n\n- Given：账户状态不是 A。\n- When：当前程序执行账户状态检查。\n- Then：是否跳过处理必须依据该分支的后续代码和实际数据副作用验证；未知部分列入缺口。\n",
+    businessGapsMarkdown: "# 业务理解缺口\n\n- 当前没有生产运行轨迹或脱敏批处理样例，不能把源码推断描述为 runtime-observed。\n- 账户字段的完整业务定义和精度语义尚未全部取得。\n",
+    businessItems: [{
+      id: "CAP-ACCOUNT-INTEREST",
+      kind: "capability",
+      title: "账户计息",
+      description: "当前程序按账户状态处理每日计息。",
+      status: "observed",
+      sourceRefs: [{
+        path: "src/interest.cbl",
+        evidenceType: "code",
+        symbol: "CALCULATE-INTEREST",
+        startLine: 1,
+        endLine: 3,
+        note: "源码中观察到的处理路径；不是生产运行记录。",
+      }],
+      relatedIds: [],
+      openQuestions: ["缺少生产运行样例，尚未确认该路径的实际运行覆盖。"],
+    }],
+    sourceClassifications: [{
+      path: "src/interest.cbl",
+      role: "账户计息业务处理程序",
+      mappingStatus: "mapped",
+      businessItemIds: ["CAP-ACCOUNT-INTEREST"],
+      note: "由业务能力条目的源代码引用建立映射。",
+    }],
+  });
+}
+
+async function makeSnapshot(root: string): Promise<DiscoverySnapshot> {
+  const readme = await stat(join(root, "README.md"));
+  const interest = await stat(join(root, "src", "interest.cbl"));
+  const rootDirectory = await stat(root);
+  const sourceDirectory = await stat(join(root, "src"));
+  const files: DiscoverySnapshot["files"] = [
+    { path: "README.md", extension: ".md", language: "Markdown", sizeBytes: readme.size, modifiedAtMs: readme.mtimeMs },
+    { path: "src/interest.cbl", extension: ".cbl", language: "COBOL", sizeBytes: interest.size, modifiedAtMs: interest.mtimeMs },
+  ];
+  return {
+    schemaVersion: 1,
+    root,
+    capturedAt: "2026-12-20T00:00:00.000Z",
+    totalFiles: files.length,
+    truncated: false,
+    languageCounts: { COBOL: 1, Markdown: 1 },
+    buildSystems: ["z/OS (COBOL / JCL)"],
+    manifests: [],
+    entryPoints: [],
+    files,
+    directories: [{ path: ".", modifiedAtMs: rootDirectory.mtimeMs }, { path: "src", modifiedAtMs: sourceDirectory.mtimeMs }],
+    exclusions: {
+      excludedFiles: 0, excludedDirectories: 0, oversizedFiles: 0, symlinks: 0,
+      byReason: {}, samples: [],
+    },
+    truncationReasons: [],
+  };
+}
+
+function makeAst(): AstSnapshot {
+  return {
+    schemaVersion: 1,
+    generatedAt: "2026-12-20T00:00:00.000Z",
+    generator: "tree-sitter-wasm",
+    candidateFiles: 1,
+    analyzedFiles: 1,
+    parsedFiles: 1,
+    truncated: false,
+    parserCounts: { "tree-sitter": 1 },
+    unsupportedExtensions: [],
+    coverage: {
+      status: "complete",
+      discoveredSourceFiles: 1,
+      supportedSourceFiles: 1,
+      analyzedFiles: 1,
+      parsedFiles: 1,
+      unsupportedFiles: 0,
+      unsupportedByExtension: {},
+      syntaxErrorFiles: 0,
+      parserErrorFiles: 0,
+      truncatedFiles: 0,
+    },
+    files: [{
+      path: "src/interest.cbl",
+      parser: "tree-sitter",
+      language: "COBOL",
+      status: "parsed",
+      symbols: [{ name: "CALCULATE-INTEREST", kind: "paragraph", qualifiedName: "CALCULATE-INTEREST", startLine: 1, endLine: 3 }],
+      imports: [],
+      calls: [],
+      diagnostics: [],
+    }],
+  };
+}
+
+function makeEntities(): EntityGraph {
+  return {
+    schemaVersion: 1,
+    generatedAt: "2026-12-20T00:00:00.000Z",
+    generator: "deterministic-ast-entity-graph",
+    entities: [],
+    relations: [],
+    aliasIndex: {},
+    stats: { entities: 0, relations: 0, files: 0, symbols: 0, unresolvedImports: 0 },
+  };
+}
+
+async function prepareWorkspace(root: string): Promise<DiscoverySnapshot> {
+  await initializeArtifactLayout(root);
+  await mkdir(join(root, "src"), { recursive: true });
+  await writeFile(join(root, "README.md"), "# Legacy interest system\n", "utf8");
+  await writeFile(join(root, "src", "interest.cbl"),
+    "CHECK-ACCOUNT.\nIF ACCOUNT-STATUS = 'A'\nPERFORM CALCULATE-INTEREST\n", "utf8");
+  const snapshot = await makeSnapshot(root);
+  await writeArtifact(root, "discovery.json", JSON.stringify(snapshot));
+  await writeArtifact(root, "ast.json", JSON.stringify(makeAst()));
+  await writeArtifact(root, "entities.json", JSON.stringify(makeEntities()));
+  await writeArtifact(root, "INTENT.md", "# Intent\nLegacy system renovation.\n");
+  await writeArtifact(root, "PREFLIGHT.md", [
+    "# Preflight",
+    "**固定源码版本（commit / tag）：** legacy-commit-123",
+    "**纳入的路径 / 模块：** src",
+    "**排除的路径 / 模块：** 无 — 已确认",
+  ].join("\n"));
+  return snapshot;
+}
+
+test("超长多行模块上下文按行边界拆分为独立可复用单元", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-business-functions-split-"));
+  try {
+    await prepareWorkspace(root);
+    const largePath = join(root, "src", "large.cbl");
+    const source = Array.from({ length: 3_200 }, (_item, index) =>
+      "DISPLAY 'RECORD-" + String(index).padStart(5, "0") + "'.").join("\n") + "\n";
+    await writeFile(largePath, source, "utf8");
+    const large = await stat(largePath);
+    const snapshot = await makeSnapshot(root);
+    snapshot.files.push({
+      path: "src/large.cbl", extension: ".cbl", language: "COBOL",
+      sizeBytes: large.size, modifiedAtMs: large.mtimeMs,
+    });
+    snapshot.totalFiles = snapshot.files.length;
+    snapshot.languageCounts = { COBOL: 2, Markdown: 1 };
+    await writeArtifact(root, "discovery.json", JSON.stringify(snapshot));
+    const result = await createBusinessReverseEngineeringArtifacts(
+      root, snapshot, makeAst(), makeEntities(), makeProvider(makeJsonOutput()),
+      { provider: "tencent", model: "test-model", timeoutMs: 10_000 },
+    );
+    const splitUnits = result.functionManifest.units.filter((unit) => unit.path === "src/large.cbl");
+    assert.ok(splitUnits.length >= 2);
+    assert.equal(result.functionManifest.stats.skippedLarge, 0);
+    assert.equal(result.functionManifest.stats.status, "partial",
+      "分段抽取不能冒充完整函数或模块语义");
+    assert.ok(splitUnits.every((unit) => /#segment-\d+$/.test(unit.key)));
+    const ordered = [...splitUnits].sort((left, right) => (left.startLine ?? 0) - (right.startLine ?? 0));
+    assert.equal(ordered[0]?.startLine, 1);
+    assert.ok(ordered.every((unit) => unit.startLine !== undefined && unit.endLine !== undefined));
+    for (let index = 1; index < ordered.length; index += 1) {
+      assert.equal(ordered[index]!.startLine, ordered[index - 1]!.endLine! + 1);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
