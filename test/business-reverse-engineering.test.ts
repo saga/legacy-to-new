@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +11,10 @@ import type { EntityGraph } from "../src/discovery/entity-graph.js";
 import type { DiscoverySnapshot } from "../src/discovery/scanner.js";
 import { createBusinessReverseEngineeringArtifacts, verifyBusinessArtifacts } from "../src/modernization/business-reverse-engineering.js";
 import { initializeArtifactLayout, writeArtifact } from "../src/storage/artifacts.js";
+
+function testStableUnitId(key: string): string {
+  return "BF-" + createHash("sha256").update(key).digest("hex").slice(0, 18);
+}
 
 const businessLogic = [
   "## @logic account-interest",
@@ -661,8 +666,8 @@ test("函数级 GraphEvidence 使用行范围索引且保留跨函数父级实�
       };
       return [item.id, evidence];
     }));
-    const check = byName.get(makeStableTestUnitId("src/interest.cbl#function:CHECK-ACCOUNT:paragraph:2-10"));
-    const calculate = byName.get(makeStableTestUnitId("src/interest.cbl#function:CALCULATE-INTEREST:paragraph:20-28"));
+    const check = byName.get(testStableUnitId("src/interest.cbl#CHECK-ACCOUNT#paragraph#0"));
+    const calculate = byName.get(testStableUnitId("src/interest.cbl#CALCULATE-INTEREST#paragraph#0"));
     assert.ok(check);
     assert.ok(calculate);
     assert.ok(check.entityNodes.some((item) => item.name === "INTEREST-PROGRAM"),
