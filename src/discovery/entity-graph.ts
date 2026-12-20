@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { dirname, posix } from "node:path";
 import type { AstSnapshot } from "./ast.js";
-import type { DiscoverySnapshot } from "./scanner.js";
+import type { DiscoverySnapshot, ScannedFile } from "./scanner.js";
 
 export interface KnowledgeEntity {
   id: string;
