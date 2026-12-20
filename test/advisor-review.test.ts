@@ -135,7 +135,7 @@ test("Advisor 对 HTTP 429 执行有限重试，并记录请求模型与服务�
       "critical-reviewer": ["actual-critical-reviewer"],
     });
     assert.deepEqual(Object.fromEntries(attempts), {
-      domain: 2, architect: 2, "critical-reviewer": 2,
+      domain: 3, architect: 3, "critical-reviewer": 3,
     });
   } finally {
     globalThis.fetch = originalFetch;
@@ -185,6 +185,86 @@ test("Advisor 达到批次数硬上限时保留人工决策门禁并记录未提
     assert.equal(record.contextChunks.submitted, 1);
     assert.equal(record.decisionRequired, true);
     assert.ok(record.decisionReasons.some((reason) => reason.includes("上下文受到字符预算限制")));
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const key of envKeys) {
+      const value = previous[key];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
+test("Advisor 全部源批次完成后执行跨批综合，并保留局部高风险结论", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-advisor-cross-batch-"));
+  const envKeys = [
+    "ADVISOR_REVIEW_MODE", "ADVISOR_SERVICE_URL", "ADVISOR_SERVICE_TOKEN",
+    "ADVISOR_WORKER_MODEL", "ADVISOR_REVIEW_TIMEOUT_MS", "ADVISOR_REVIEW_MAX_CHUNKS",
+  ] as const;
+  const previous = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  const originalFetch = globalThis.fetch;
+  const calls = new Map<string, number>();
+  let synthesisCalls = 0;
+  try {
+    await initializeArtifactLayout(root);
+    process.env.ADVISOR_REVIEW_MODE = "required";
+    process.env.ADVISOR_SERVICE_URL = "http://127.0.0.1:43123";
+    process.env.ADVISOR_SERVICE_TOKEN = "test-token";
+    process.env.ADVISOR_WORKER_MODEL = "cross-batch-model";
+    process.env.ADVISOR_REVIEW_TIMEOUT_MS = "1000";
+    process.env.ADVISOR_REVIEW_MAX_CHUNKS = "20";
+    globalThis.fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        profile: string; traceId: string; question: string;
+      };
+      calls.set(body.profile, (calls.get(body.profile) ?? 0) + 1);
+      if (body.question.includes("跨批次挑战与综合")) synthesisCalls += 1;
+      const isFirstEvidenceBatch = body.traceId.endsWith(":chunk-1");
+      return new Response(JSON.stringify({
+        status: "completed",
+        model: "actual-" + body.profile,
+        response: {
+          recommendation: isFirstEvidenceBatch ? "reject" : "accept",
+          executiveSummary: body.question.includes("跨批次挑战与综合")
+            ? "跨批综合发现多个局部证据共同指向同一系统性风险。"
+            : "本批证据审查完成。",
+          findings: isFirstEvidenceBatch ? [{
+            severity: "critical",
+            issue: "关键批次发现账务状态转换缺少保护。",
+            impact: "可能造成关键状态错误。",
+            recommendation: "先补充完整交易证据并阻断无证据转换。",
+            evidence: ["chunk-1/source.cbl:10-20"],
+          }] : [],
+          unresolvedQuestions: [],
+          confidence: 0.92,
+        },
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    const record = await runAdvisorMultiEyesReview(
+      root, "workspace-cross-batch", "business", "cross-batch-model",
+      [{ path: ".legacy-modernization/BUSINESS_FUNCTIONS.json", content: "accounting-evidence\n".repeat(3_500) }],
+    );
+    assert.equal(record.status, "completed");
+    assert.equal(record.contextChunks.total, 2);
+    assert.deepEqual(record.contextChunks.completedByProfile, {
+      domain: 2, architect: 2, "critical-reviewer": 2,
+    });
+    assert.equal(record.synthesisChunks.total, 1);
+    assert.deepEqual(record.synthesisChunks.completedByProfile, {
+      domain: 1, architect: 1, "critical-reviewer": 1,
+    });
+    assert.equal(synthesisCalls, 3);
+    assert.deepEqual(Object.fromEntries(calls), { domain: 3, architect: 3, "critical-reviewer": 3 });
+    for (const review of record.reviews) {
+      assert.equal(review.result?.response?.recommendation, "reject",
+        "跨批综合不能把某个源批次的 reject 降级为 accept");
+      assert.ok(review.result?.response?.findings?.some((finding) =>
+        finding.issue === "关键批次发现账务状态转换缺少保护。"));
+      assert.ok(review.result?.response?.executiveSummary?.includes("跨批综合"));
+    }
+    assert.equal(record.decisionRequired, true);
   } finally {
     globalThis.fetch = originalFetch;
     for (const key of envKeys) {
