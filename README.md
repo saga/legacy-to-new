@@ -121,7 +121,7 @@ C++ 工程如有 compile_commands.json，可先运行 npm run dev -- cpp-semanti
 
 同一工作区的 CLI 写操作通过本机文件系统 run lock 串行化，避免多个进程同时覆盖扫描、语义图、业务 artifacts 或转换结果。任务状态使用带 revision 的 `workspace-state.json` 原子快照，并通过 PID/host/token lease 与 heartbeat 表示长阶段所有权。评估和计划内部仍会按 `maxParallelAgents` 并行运行隔离专家；多个 CLI 不应同时修改同一工作区。此锁只适用于单机本地文件系统，不是分布式锁。
 
-business、assessment、plan、transform 会尝试通过 `@saga/advisor-service` 执行多视角独立审查。配置 `ADVISOR_SERVICE_URL`、`ADVISOR_SERVICE_TOKEN`、`ADVISOR_WORKER_MODEL` 和 `ADVISOR_REVIEW_MODE=auto|required|off`。默认 auto：三个角色 profile 以独立请求并行审查（客户端使用同一 `ADVISOR_WORKER_MODEL`；不同模型/供应方需要在 Advisor 服务端按 profile 配置）。若服务未配置、审查不可用、存在 critical/high findings、结论不是 accept、存在未决问题、置信度不足或上下文被裁剪，必须通过 `approve advisor` 记录人工处置，然后才能执行对应的业务 / 评估 / 计划审批。Advisor 不能替代人工批准或行为等价测试。
+business、assessment、plan、transform 会尝试通过 `@saga/advisor-service` 执行多视角独立审查。配置 `ADVISOR_SERVICE_URL`、`ADVISOR_SERVICE_TOKEN`、`ADVISOR_WORKER_MODEL` 和 `ADVISOR_REVIEW_MODE=auto|required|off`。默认 auto：三个角色 profile 以独立请求并行审查，长输入按每批最多 50,000 字符、单项最多 18,000 字符分批；默认每个 profile 最多 300 批，超限会记录覆盖缺口并要求人工处置。可通过 `ADVISOR_WORKER_MODEL_DOMAIN`、`ADVISOR_WORKER_MODEL_ARCHITECT`、`ADVISOR_WORKER_MODEL_SECURITY`、`ADVISOR_WORKER_MODEL_CRITICAL_REVIEWER`、`ADVISOR_WORKER_MODEL_ENGINEERING` 分别覆盖各 profile 的请求模型，未设置时回退到 `ADVISOR_WORKER_MODEL`。审查记录同时保存请求模型和服务端实际返回模型；若服务未返回模型 ID，不会把请求值冒充实际执行值。Advisor 对 429/部分 5xx 和瞬时网络故障执行有限重试。若服务未配置、审查不可用、存在 critical/high findings、结论不是 accept、存在未决问题、置信度不足或上下文未完整覆盖，必须通过 `approve advisor` 记录人工处置，然后才能执行对应的业务 / 评估 / 计划审批。Advisor 不能替代人工批准或行为等价测试。
 
 风险和不确定性状态通过 `decision risk|uncertainty` 更新，每次决策追加到 history。当前 CLI actor 是自报值，不是经过身份认证的企业身份。
 
