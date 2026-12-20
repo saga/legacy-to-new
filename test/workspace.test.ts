@@ -119,6 +119,15 @@ test("重新分析会撤销所有下游审批并删除旧产物", async () => {
     await writeWorkspaceArtifact(state, "semantic-graph.json", "{}\\n");
 
     await approveTask(state, "preflight-review", "已完成人工预检");
+    await startTask(state, "business-reverse-engineering");
+    for (const checkId of [
+      "business-context-written", "business-logic-written", "business-traceability-written",
+      "business-scenarios-written", "business-gaps-written",
+    ]) {
+      await markCheckDone(state, "business-reverse-engineering", checkId, [checkId]);
+    }
+    await completeTask(state, "business-reverse-engineering");
+    await approveTask(state, "business-reverse-engineering-review", "已审核 AS-IS 业务行为和覆盖范围");
     await startTask(state, "assessment");
     await markCheckDone(state, "assessment", "assessment-written", ["ASSESSMENT.md"]);
     await completeTask(state, "assessment");
