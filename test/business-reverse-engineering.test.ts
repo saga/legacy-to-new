@@ -688,3 +688,45 @@ test("函数级 GraphEvidence 使用行范围索引且保留跨函数父级实�
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+test("Business Function 达到单元安全上限时在创建后续源码单元前停止", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-business-unit-limit-"));
+  try {
+    await prepareWorkspace(root);
+    const maxUnits = 10_000;
+    const source = Array.from({ length: maxUnits + 1 }, (_item, index) =>
+      "DISPLAY 'LINE-" + String(index + 1).padStart(5, "0") + "'.").join("\n") + "\n";
+    const sourcePath = join(root, "src", "interest.cbl");
+    await writeFile(sourcePath, source, "utf8");
+
+    const snapshot = await makeSnapshot(root);
+    await writeArtifact(root, "discovery.json", JSON.stringify(snapshot));
+    const ast = makeAst();
+    ast.files[0]!.symbols = Array.from({ length: maxUnits + 1 }, (_item, index) => ({
+      name: "PARAGRAPH-" + String(index + 1).padStart(5, "0"),
+      kind: "paragraph",
+      qualifiedName: "PARAGRAPH-" + String(index + 1).padStart(5, "0"),
+      startLine: index + 1,
+      endLine: index + 1,
+    }));
+    await writeArtifact(root, "ast.json", JSON.stringify(ast));
+    const entities = makeEntities();
+    await writeArtifact(root, "entities.json", JSON.stringify(entities));
+
+    const batchSizes: number[] = [];
+    const functionCalls: string[] = [];
+    const provider = makeProvider(makeJsonOutput(), { batchSizes, functionCalls });
+    await assert.rejects(
+      createBusinessReverseEngineeringArtifacts(
+        root, snapshot, ast, entities, provider,
+        { provider: "tencent", model: "test-model", timeoutMs: 10_000 },
+      ),
+      /已在继续创建单元前停止规划/,
+    );
+    assert.deepEqual(batchSizes, [], "达到规划安全上限前不应发起模型请求");
+    assert.deepEqual(functionCalls, [], "失败的规划不应留下部分 Business Function 模型调用");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
