@@ -131,20 +131,24 @@ export async function generateViaLocalWorkBuddy(
     let requestId = response.headers.get("x-request-id")?.trim() ||
       response.headers.get("request-id")?.trim() || undefined;
     let usage: AgentUsage | undefined;
+    let eventId: string | undefined;
+    let eventData: string[] = [];
 
-    const consumeLine = (line: string): void => {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith("data:")) return;
-      const payload = trimmed.slice(5).trim();
-      if (!payload || payload === "[DONE]") {
-        if (payload === "[DONE]") finished = true;
+    const dispatchEvent = (): void => {
+      if (eventId && !requestId) requestId = eventId;
+      const payload = eventData.join("\n");
+      eventId = undefined;
+      eventData = [];
+      if (!payload) return;
+      if (payload.trim() === "[DONE]") {
+        finished = true;
         return;
       }
       let chunk: StreamChunk;
       try {
         chunk = JSON.parse(payload) as StreamChunk;
       } catch {
-        return;
+        throw new Error("WorkBuddy 本地模型代理返回了无效的 SSE JSON 事件");
       }
       if (chunk.error || (chunk.code !== undefined && chunk.msg)) {
         throw new Error(
@@ -160,20 +164,39 @@ export async function generateViaLocalWorkBuddy(
       if (typeof delta === "string" && delta) content += delta;
     };
 
+    const consumeLine = (rawLine: string): void => {
+      const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+      if (line === "") {
+        dispatchEvent();
+        return;
+      }
+      if (line.startsWith(":")) return;
+      const separator = line.indexOf(":");
+      const field = separator < 0 ? line : line.slice(0, separator);
+      let value = separator < 0 ? "" : line.slice(separator + 1);
+      if (value.startsWith(" ")) value = value.slice(1);
+      if (field === "id" && !value.includes("\0")) {
+        eventId = value;
+        if (value && !requestId) requestId = value;
+      } else if (field === "data") {
+        eventData.push(value);
+      }
+    };
+
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       let newline = buffer.indexOf("\n");
       while (newline >= 0) {
-        const line = buffer.slice(0, newline);
+        consumeLine(buffer.slice(0, newline));
         buffer = buffer.slice(newline + 1);
-        consumeLine(line);
         newline = buffer.indexOf("\n");
       }
     }
     buffer += decoder.decode();
-    if (buffer.trim()) consumeLine(buffer);
+    if (buffer.length) consumeLine(buffer);
+    dispatchEvent();
     if (!finished && !content.trim()) {
       throw new Error("WorkBuddy 本地模型代理流提前结束且未返回文本");
     }
