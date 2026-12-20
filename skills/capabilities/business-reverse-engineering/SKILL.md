@@ -135,3 +135,10 @@ metadata:
 ## 当前实现状态
 
 本 Skill 已接入 CLI 的 business 阶段。命令生成五项 artifacts、校验 BUSINESS_LOGIC.md 的 Enhanced Markdown 结构、校验来源路径 / 行号，并为源文件及五项 artifacts 生成 SHA-256 manifest。approve business 绑定审批摘要；assess、plan 和 transform 都会核验业务产物、输入指纹和审批新鲜度。当前模型上下文仍有固定摘录和记录数量上限，大型系统需要继续增强按业务分片的增量提取与完整覆盖验证；不能把单次模型输出称为全量业务理解。
+
+
+## 文档与注释漂移
+
+- 逐项核对源码注释、README、设计/接口文档、数据字典和 runbook 与当前实现；冲突必须同时引用双方路径和行号。
+- 历史文档常会滞后，但不能假设源码自动正确。缺少生产/测试证据时标记 conflict / unknown。
+- 只登记 documentation-drift candidate，不自动改写注释和文档。
