@@ -444,7 +444,7 @@ function parseTemplateParameters(node: TreeSitterNode): string[] {
 }
 
 function parseBaseTypes(node: TreeSitterNode, declarationKind: "class" | "struct", name: string): string[] {
-  const clause = node.namedChildren.find((child) => child.type === "base_class_clause");
+  const clause = findDescendant(node, "base_class_clause");
   if (!clause) return [];
   return clause.namedChildren.filter((child) => child.type === "base_class_specifier").map((base) => {
     const text = base.text.trim();

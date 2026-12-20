@@ -75,8 +75,9 @@ function renderJavaStatements(
         lines.push(...renderJavaStatements(statement.body, indent + "    ", memberNames, shadowedNames, catchName));
         lines.push(indent + "}");
         for (const clause of statement.catchClauses) {
-          if (!clause.type || !clause.name) throw new Error("Java catch 子句必须声明异常类型和变量");
-          lines.push(indent + "catch (" + clause.type + " " + clause.name + ") {");
+          const exceptionType = clause.targetType ?? clause.type;
+          if (!exceptionType || !clause.name) throw new Error("Java catch 子句必须声明异常类型和变量");
+          lines.push(indent + "catch (" + exceptionType + " " + clause.name + ") {");
           lines.push(...renderJavaStatements(clause.body, indent + "    ", memberNames, shadowedNames, clause.name));
           lines.push(indent + "}");
         }

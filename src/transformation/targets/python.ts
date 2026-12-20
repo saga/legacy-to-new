@@ -89,7 +89,8 @@ function renderPythonStatements(
         const tryLines = renderPythonStatements(statement.body, indent + "    ", memberNames, shadowedNames, catchName);
         lines.push(...(tryLines.length ? tryLines : [indent + "    pass"]));
         for (const clause of statement.catchClauses) {
-          lines.push(indent + "except" + (clause.type ? " " + clause.type : "") +
+          const exceptionType = clause.targetType ?? clause.type;
+          lines.push(indent + "except" + (exceptionType ? " " + exceptionType : "") +
             (clause.name ? " as " + clause.name : "") + ":");
           const catchLines = renderPythonStatements(clause.body, indent + "    ", memberNames, shadowedNames, clause.name);
           lines.push(...(catchLines.length ? catchLines : [indent + "    pass"]));
