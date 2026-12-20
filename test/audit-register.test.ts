@@ -255,7 +255,7 @@ test("批量风险处置先验证全部 ID，并逐项追加 history 与审计�
     assert.ok(updated.entries.every((entry) => entry.status === "accepted" &&
       entry.decisionBy === "architect" && entry.history.at(-1)?.event === "human-batch-disposition"));
     const audit = await readArtifact(root, "AUDIT_TRAIL.jsonl");
-    assert.equal((audit ?? "").trim().split("\\n").length, 2);
+    assert.equal((audit ?? "").trim().split("\n").length, 2);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -1,0 +1,116 @@
+# Legacy-to-new：静态分析、代码知识图谱与低成本语义预分析 Action List
+
+- 基准分支：`main`
+- 基准提交：`ce5d63fff4f047b00ab4283d22a7dfef1d36f5fc`
+- 建立日期：2026-12-20
+- 目标：在任何高成本 LLM 业务分析之前，尽可能通过确定性分析建立可追踪的代码事实与关系；仅将静态分析无法解决的语义问题交给低成本模型；强模型处理跨模块业务理解和高风险决策。
+- 实现约束：**不依赖 Graphify 运行时、包或服务**。研究其公开实现所采用的 AST、关系图、索引和检索方法，在本项目内部实现等价能力；复用现有 Tree-sitter、SQLGlot、Clang 和 SemanticGraph，不为追随工具而推倒重写。复用代码时遵守原项目许可证并保留必要归属。
+
+## 状态定义
+
+- [x] **Done**：代码已实现，并有针对性测试或可验证运行证据。
+- [~] **Partial**：已有部分实现，但覆盖、集成、规模或正确性仍有明确缺口。
+- [ ] **Open**：尚未实现，或只有设计/文档，没有可执行代码证据。
+- [!] **Blocked**：依赖外部环境、数据或权限；当前无法完成验证。
+
+不能仅因 README、ADR 或架构图写有某能力就标记 Done。每个 Done 必须有代码入口、测试或真实运行产物。
+
+## A. 现状基线核对
+
+- [x] A-01 文件清点、排除项、截断与覆盖信息：Scanner 已实现。
+- [x] A-02 分片 AST、缓存指纹、checkpoint 和失败 drain：Shard / Tree-sitter 已实现。
+- [x] A-03 AST 解析文件、符号、导入和语法调用点：已实现；语法调用点不等于解析器/编译器确认的真实调用。
+- [x] A-04 EntityGraph：已实现文件、符号、包/外部引用、contains/imports/depends_on/calls 关系及别名索引。
+- [~] A-05 SemanticGraph：已有 COBOL/JCL、SQL、编译器/LSP/运行时等证据导入能力，但它是独立证据图，覆盖受外部证据和可选 semantic 命令限制。
+- [x] A-06 Legacy Hazard Audit：business 在模型业务反向工程之前执行；已有宏条件、有限 dead-code/dead-module 候选、文档结构漂移、TODO/FIXME、重复源码、高耦合、共享表和覆盖缺口检查。
+- [~] A-07 风险候选与证据治理：已有稳定 ID、证据位置、置信度、保留策略和风险登记；但动态可达性、全构建矩阵和生产行为仍不完整。
+- [~] A-08 Business Function 规划使用预建图/路径索引，且按函数范围查询局部证据；但模型上下文仍有采样预算，不能等同全仓库语义覆盖。
+- [x] A-09 Business Function 单元缓存、输入指纹、逐单元 checkpoint 和有界批量请求：已实现。
+- [x] A-10 Advisor 分批、覆盖记录和跨批综合：已实现；其输入是已构造的审查材料，不等于独立构建完整代码知识图谱。
+
+## B. 统一代码证据图（Graphify 方法的项目内实现）
+
+- [~] B-01 统一 EntityGraph 与 SemanticGraph 的实体身份、关系类型、证据来源和查询接口。当前两套 schema 并存，存在重复表达和实体映射缺口。
+- [ ] B-02 建立统一节点模型：repository、module/package、file、symbol、type、function、variable、table、column、job、program、copybook、queue、API、external dependency。
+- [ ] B-03 建立统一边模型：contains、defines、references、calls、imports、inherits、implements、reads、writes、publishes、subscribes、schedules、triggers、data-flow、controls、configured-by。
+- [ ] B-04 每条边必须保存 provenance：source path、行列范围、解析器/规则/外部来源、源码 revision/hash、confidence、evidence class；明确区分 EXTRACTED、RESOLVED、INFERRED、RUNTIME_OBSERVED、UNKNOWN。
+- [ ] B-05 为符号定义/引用、调用目标、模块、文件、数据实体建立可查询索引；支持正向/反向邻居、路径查询、模块子图、影响范围和跨模块追踪。
+- [ ] B-06 改进调用解析：同文件/跨文件符号绑定、命名空间/作用域、重载、宏、函数指针、虚调用、动态注册和外部入口分别记录解析状态；不能把 unresolved target 伪装成已解析调用。
+- [ ] B-07 改进数据流关系：变量定义-使用、参数/返回值传播、SQL 读写表字段、Copybook 数据结构、文件/消息/队列读写；无法确定时保留 unresolved。
+- [ ] B-08 生成可读、可机器查询的 graph artifact，并提供查询 CLI/API；输出稳定排序和 schema version，保证同一源码与解析器版本生成确定性内容。
+- [ ] B-09 支持增量图更新：以文件内容 hash、解析器版本和配置指纹为输入，只重建变更文件及受影响边；删除文件时清理孤立节点/边。
+- [ ] B-10 支持分片图持久化/合并，避免百万行仓库每次都把全量实体和关系一次性物化在单个 Node.js 进程。当前 AST shard 可复用，但 EntityGraph 全局仍整体重建。
+- [ ] B-11 明确禁止依赖 Graphify 包、CLI、服务或运行时；Graphify 仅作为实现研究参考，建立许可证/来源归属清单。
+
+## C. 确定性前置分析与遗留风险考古
+
+- [~] C-01 Dead code / dead module：已有有限范围静态候选；补充导出符号、链接器 map、构建入口、插件注册、函数指针、反射、JCL/调度器、跨仓库和运行时入口证据。
+- [~] C-02 条件编译：已有 compile_commands 宏候选；补充多 profile/平台/客户构建矩阵与预处理结果。单一 compile_commands 不得代表所有生产配置。
+- [ ] C-03 控制流与路径条件：提取分支、循环、异常/返回路径、状态转换和关键条件；对不可判定表达式标记 unknown，不强行求值。
+- [ ] C-04 变量/字段级数据流：追踪输入、转换、计算、持久化和输出；尤其处理 COBOL PIC/USAGE、REDEFINES、88-level、packed decimal、EBCDIC 和 SQL 字段映射。
+- [~] C-05 文档漂移：已有链接/符号结构检查和模型对已提供摘录的定性核对；扩展为独立的全量文档索引与逐项 source/doc 双边证据，不将正则检查称为语义验证。
+- [~] C-06 SQL/数据存储：已有 SQLGlot/语义证据入口；补齐表/列级 lineage、存储过程、触发器、动态 SQL、权限和跨程序读写聚合。
+- [ ] C-07 重复业务规则候选：从控制流、表达式、字段读写和常量组合产生候选；相似代码只能作为候选，需保留差异和来源。
+- [ ] C-08 架构耦合分析：模块依赖环、扇入/扇出、变更共现、共享状态、跨层调用和数据耦合；区分结构事实与风险判断。
+- [ ] C-09 运行时证据接入：导入脱敏 OpenTelemetry/trace、批处理调度、数据库审计、消息和文件事件；把观察窗口与覆盖范围作为证据属性。
+- [ ] C-10 建立分析 Coverage Ledger：按仓库/模块/文件/语言/符号/关系类型记录 discovered、parsed、resolved、unresolved、excluded、truncated 数量及原因；所有报告都引用同一覆盖账本。
+
+## D. Haiku 语义预分析与模型路由
+
+- [ ] D-01 定义静态分析无法解决的问题队列：未解析调用、模块归属、业务规则分类、重复规则语义、文档/代码语义冲突、业务流程候选。
+- [ ] D-02 为每个候选构建最小 evidence packet：局部子图、源码精确片段、行号、关联数据/调用边、静态规则结果、unknowns；禁止把整个模块或仓库无差别送入模型。
+- [ ] D-03 增加 Haiku/economy semantic pre-analysis provider profile：只执行分类、命名、候选分组、摘要和待确认问题；输出严格结构化 schema。
+- [ ] D-04 对模型结果做证据引用校验：引用必须指向已存在节点/边/源码行；不允许模型新增伪造源码事实。
+- [ ] D-05 置信度与升级路由：高置信度低风险候选可进入待审队列；低置信度、跨模块冲突、高风险或证据不足升级 strong model / Advisor。
+- [ ] D-06 建立去重与缓存：缓存 key 绑定 evidence packet hash、prompt/schema version、provider/model；输入未变不重复调用。
+- [ ] D-07 失败回退：模型不可用、输出 schema 不合法、引用不成立时保留 deterministic evidence 和 unknown，不阻断无关模块。
+- [ ] D-08 明确模型分工：Haiku 不复述 AST、不重做静态检查、不批准业务事实；强模型只处理跨模块综合、业务语义解释、现代化方案和复杂风险挑战。
+- [ ] D-09 允许按项目配置禁用语义预分析；禁用后工作流仍可运行，只是保留更多 unknown，并记录未处理队列。
+
+## E. Token 与模型成本治理
+
+- [ ] E-01 所有模型调用统一记录输入/输出 token（若 provider 返回）、字符数估算、模型、任务类型、重试次数、缓存命中、费用估算和 evidence packet hash。
+- [ ] E-02 Business Function 抽取按图子集和局部源码上下文构建 prompt；比较优化前后输入 token/function、请求数/function、输出 token/function。
+- [ ] E-03 Semantic pre-analysis 先批处理同类短任务，设置每批 token/字符预算和单任务上限。
+- [ ] E-04 强模型升级必须记录原因：cross-module、low-confidence、conflict、high-risk、unsupported-language 或 reviewer challenge。
+- [ ] E-05 通过相同固定语料进行 A/B：现有流程 vs 静态图+Haiku；比较 Claim precision/recall、未解析率、人工修正量、输入/输出 token、总成本和耗时。
+- [ ] E-06 报告节省比例必须来自真实 provider usage 或明确标注的 token 估算；不得仅用字符数减少推断真实节省。
+
+## F. 大仓库与多语言能力验证
+
+- [~] F-01 提供 100k/500k/1M LOC 合成基准脚本与手动 workflow；脚本存在，但尚无本次 main 的归档基准结果。
+- [ ] F-02 执行并归档 100k、500k、1M LOC 冷缓存/热缓存基准：吞吐、峰值 RSS、实体数、关系数、缓存复用率。
+- [ ] F-03 增加真实 C/C++ 语料：compile_commands、多 TU、宏 profile、重载、模板、虚调用、函数指针、插件和链接器 map。
+- [ ] F-04 增加真实 COBOL/Mainframe 语料：COPY/REPLACING、CALL 静态/动态、PERFORM THRU、JCL PROC/符号参数、DB2/CICS/VSAM/MQ、调度依赖。
+- [ ] F-05 增加关系图规模测试：百万级节点/千万级边的内存、查询延迟、增量重建和缓存回放。
+- [ ] F-06 增加长任务恢复测试：进程中断、provider 429、部分 shard 失败、checkpoint 恢复、重复执行幂等性。
+- [ ] F-07 对真实项目输出 coverage ledger 和 unknown list；没有完成覆盖核验前不得标记 complete。
+
+## G. 治理与验收
+
+- [x] G-01 模型产物与确定性证据分离；LLM 输出不能自动把 Claim 标记为 confirmed。
+- [x] G-02 风险候选默认 preserve-until-verified，不自动删除或修改遗留代码。
+- [~] G-03 Advisor 多视角审查和跨批综合已有实现；后续应基于图分组和 coverage ledger 生成 review batches。
+- [ ] G-04 为 graph schema、解析器版本、规则版本、模型 prompt/schema 版本建立可追踪的分析 manifest。
+- [ ] G-05 建立端到端验收：静态分析先运行；Haiku 只处理 unresolved/semantic queue；strong model 输入显著减少；证据引用可验证；所有 unknown 和 coverage gap 可审计。
+- [ ] G-06 文档、CLI help、架构图、ADR 和实际实现同步；任何能力变更都更新本 Action List 的状态和证据。
+
+## H. 本轮执行与验证
+
+- [x] H-01 检查 main 的 README、ADR-0014、ADR-0017、风险清单、架构图、EntityGraph、SemanticGraph、Business Function 和 Advisor 实现。
+- [x] H-02 确认已有确定性扫描、AST、两类关系图、前置 Legacy Hazard Audit 和局部证据索引。
+- [x] H-03 确认当前没有独立的 Haiku semantic pre-analysis 阶段；README 的 model profile routing 不能替代该能力。
+- [x] H-04 确认 EntityGraph 与 SemanticGraph 仍为不同 schema；EntityGraph 目前不包含完整变量/字段级 data-flow graph。
+- [x] H-05 检查 main CI run 50628755106：build 成功，测试 71 项中 69 项通过、2 项失败；失败为 Advisor transform snapshot 测试 JSON fixture 换行错误，以及 batch audit 测试把字面反斜杠-n 当作换行分隔符。
+- [x] H-06 修复上述两个测试 fixture（仅修正测试中的换行字面量，不改变生产逻辑）。
+- [ ] H-07 本 Action List 与测试修复提交到 main。
+- [ ] H-08 修复提交后的 CI 通过；CLI smoke test 通过。
+- [ ] H-09 真实仓库运行静态分析+Haiku 前置分析 A/B，量化 token/成本与业务识别质量。
+
+## 本轮审计结论
+
+当前可以确认的已实现基础：Scanner、AST shards、EntityGraph、SemanticGraph（可选证据层）、Legacy Hazard Audit、Business Function 局部图索引/增量抽取、风险登记、Advisor 分批审查。
+
+当前不能宣称完成：统一 Graphify-style Code Property Graph、完整跨语言符号解析、变量/字段级数据流、图分片持久化增量合并、Haiku 语义预分析、模型 token 成本对比、百万 LOC 容量验证、完整运行时/调度器/构建矩阵覆盖。
+
+**完成标准不是“加一个图模块”或“加一个 Haiku 调用”，而是能证明：模型收到的是由静态分析筛选出的最小证据；模型只解决静态分析不能解决的问题；结果可回溯、可缓存、可增量更新；同一固定语料上 token 和质量都有可比较的数据。**

@@ -325,7 +325,7 @@ test("transform Advisor 可以读取原输入快照重审，但拒绝已经变�
     const runKey = taskId.slice("transform-".length);
     const inputPath = ".legacy-modernization/transformation/runs/" + runKey + "/spec.json";
     const snapshotPath = "transformation/runs/" + runKey + "/advisor-review-inputs.json";
-    const content = JSON.stringify({ targetLanguage: "java", sourceLanguage: "cobol" }, null, 2) + "\\n";
+    const content = JSON.stringify({ targetLanguage: "java", sourceLanguage: "cobol" }, null, 2) + "\n";
     await writeWorkspaceFile(root, "transformation/runs/" + runKey + "/spec.json", content);
     await writeWorkspaceFile(root, snapshotPath, JSON.stringify({
       schemaVersion: 1,
@@ -333,7 +333,7 @@ test("transform Advisor 可以读取原输入快照重审，但拒绝已经变�
       sourceDigests: {
         [inputPath]: createHash("sha256").update(content).digest("hex"),
       },
-    }, null, 2) + "\\n");
+    }, null, 2) + "\n");
     const inputs = await loadAdvisorReviewSnapshot(root, snapshotPath, taskId);
     assert.equal(inputs.length, 1);
     assert.equal(inputs[0]?.content, content);
