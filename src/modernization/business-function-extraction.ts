@@ -577,13 +577,24 @@ async function runPool<T>(
 ): Promise<void> {
   let next = 0;
   const count = Math.max(1, Math.min(concurrency, values.length || 1));
+  let failed = false;
+  let failure: unknown;
   await Promise.all(Array.from({ length: count }, async () => {
-    while (true) {
+    while (!failed) {
       const index = next++;
       if (index >= values.length) return;
-      await worker(values[index]!);
+      try {
+        await worker(values[index]!);
+      } catch (error) {
+        if (!failed) {
+          failed = true;
+          failure = error;
+        }
+        return;
+      }
     }
   }));
+  if (failed) throw failure;
 }
 
 function previousUnits(raw: string | undefined): UnitManifestEntry[] {
@@ -721,7 +732,6 @@ export async function extractBusinessFunctions(
     ],
   };
   const manifestText = JSON.stringify(manifest, null, 2) + "\n";
-  await writeWorkspaceFile(rootPath, CACHE_DIRECTORY + "/manifest.json", manifestText);
   return { items, synthesisEvidence, manifest, manifestText };
 }
 
@@ -813,4 +823,9 @@ export function renderBusinessFunctionReviewBrief(
     "- 本摘要只用于定位审查重点。任何审批都必须验证完整 BUSINESS_FUNCTIONS.json 的 SHA-256 与 BUSINESS_ARTIFACTS.json manifest。",
   );
   return lines.join("\n") + "\n";
+}
+
+
+export async function persistBusinessFunctionManifest(rootPath: string, manifestText: string): Promise<void> {
+  await writeWorkspaceFile(rootPath, CACHE_DIRECTORY + "/manifest.json", manifestText);
 }
