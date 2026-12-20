@@ -181,46 +181,101 @@ export const TransformationConfigSchema = z.object({
 });
 export type TransformationConfig = z.infer<typeof TransformationConfigSchema>;
 
-// 跨语言 IR 只描述声明、成员、类型映射和来源位置，不携带某一种源语言的语法字段。
+// 共享 IR 只描述语言无关的类型、语句、表达式和来源关系，不携带某一种源语言的语法字段。
+export interface ProgramTypeRefIR {
+  kind: "builtin" | "named" | "generic" | "array" | "pointer" | "reference" | "optional" | "unknown";
+  name: string;
+  arguments: ProgramTypeRefIR[];
+  qualifiers: string[];
+}
+export const ProgramTypeRefIRSchema: z.ZodType<ProgramTypeRefIR> = z.object({
+  kind: z.enum(["builtin", "named", "generic", "array", "pointer", "reference", "optional", "unknown"]),
+  name: z.string().min(1),
+  arguments: z.array(z.lazy((): z.ZodType<ProgramTypeRefIR> => ProgramTypeRefIRSchema)).default([]),
+  qualifiers: z.array(z.string()).default([]),
+});
+
 export const ProgramFieldIRSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   sourceType: z.string().min(1),
   targetType: z.string().min(1),
+  typeRef: ProgramTypeRefIRSchema.optional(),
   visibility: z.enum(["public", "protected", "private"]).optional(),
   source: SourceLocationSchema,
 });
 export type ProgramFieldIR = z.infer<typeof ProgramFieldIRSchema>;
+
 export interface ProgramExpressionIR {
-  kind: "identifier" | "literal" | "binary" | "unary" | "member" | "call" | "parenthesized" | "unsupported";
+  kind: "identifier" | "literal" | "binary" | "unary" | "update" | "assignment" | "conditional" |
+    "member" | "call" | "subscript" | "parenthesized" | "unsupported";
   value?: string | undefined;
   operator?: string | undefined;
   children: ProgramExpressionIR[];
 }
 export const ProgramExpressionIRSchema: z.ZodType<ProgramExpressionIR> = z.object({
-  kind: z.enum(["identifier", "literal", "binary", "unary", "member", "call", "parenthesized", "unsupported"]),
+  kind: z.enum(["identifier", "literal", "binary", "unary", "update", "assignment", "conditional",
+    "member", "call", "subscript", "parenthesized", "unsupported"]),
   value: z.string().optional(),
   operator: z.string().optional(),
   children: z.array(z.lazy((): z.ZodType<ProgramExpressionIR> => ProgramExpressionIRSchema)).default([]),
 });
 
-export const ProgramStatementIRSchema = z.object({
-  kind: z.enum(["return", "expression", "if", "for", "while", "switch", "throw", "break", "continue", "other"]),
+export interface ProgramCatchClauseIR {
+  type?: string | undefined;
+  name?: string | undefined;
+  body: ProgramStatementIR[];
+}
+export interface ProgramStatementIR {
+  kind: "block" | "return" | "expression" | "variable" | "if" | "for" | "while" | "do" |
+    "switch" | "try" | "throw" | "break" | "continue" | "other";
+  expression?: ProgramExpressionIR | undefined;
+  condition?: ProgramExpressionIR | undefined;
+  update?: ProgramExpressionIR | undefined;
+  initializer?: ProgramStatementIR | undefined;
+  name?: string | undefined;
+  sourceType?: string | undefined;
+  targetType?: string | undefined;
+  body: ProgramStatementIR[];
+  alternateBody: ProgramStatementIR[];
+  catchClauses: ProgramCatchClauseIR[];
+  source: { path: string; startLine: number; endLine: number };
+}
+const ProgramCatchClauseIRSchema: z.ZodType<ProgramCatchClauseIR> = z.object({
+  type: z.string().optional(),
+  name: z.string().optional(),
+  body: z.array(z.lazy((): z.ZodType<ProgramStatementIR> => ProgramStatementIRSchema)).default([]),
+});
+export const ProgramStatementIRSchema: z.ZodType<ProgramStatementIR> = z.object({
+  kind: z.enum(["block", "return", "expression", "variable", "if", "for", "while", "do",
+    "switch", "try", "throw", "break", "continue", "other"]),
   expression: ProgramExpressionIRSchema.optional(),
+  condition: ProgramExpressionIRSchema.optional(),
+  update: ProgramExpressionIRSchema.optional(),
+  initializer: z.lazy((): z.ZodType<ProgramStatementIR> => ProgramStatementIRSchema).optional(),
+  name: z.string().optional(),
+  sourceType: z.string().optional(),
+  targetType: z.string().optional(),
+  body: z.array(z.lazy((): z.ZodType<ProgramStatementIR> => ProgramStatementIRSchema)).default([]),
+  alternateBody: z.array(z.lazy((): z.ZodType<ProgramStatementIR> => ProgramStatementIRSchema)).default([]),
+  catchClauses: z.array(ProgramCatchClauseIRSchema).default([]),
   source: SourceLocationSchema,
 });
-export type ProgramStatementIR = z.infer<typeof ProgramStatementIRSchema>;
+export type ProgramCatchClause = ProgramCatchClauseIR;
 
 export const ProgramParameterIRSchema = z.object({
   name: z.string().min(1),
   sourceType: z.string().min(1),
   targetType: z.string().min(1),
+  typeRef: ProgramTypeRefIRSchema.optional(),
 });
+export type ProgramParameterIR = z.infer<typeof ProgramParameterIRSchema>;
 export const ProgramMethodIRSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   sourceReturnType: z.string().min(1),
   targetReturnType: z.string().min(1),
+  returnTypeRef: ProgramTypeRefIRSchema.optional(),
   visibility: z.enum(["public", "protected", "private"]),
   parameters: z.array(ProgramParameterIRSchema),
   hasBody: z.boolean(),
@@ -240,10 +295,20 @@ export const ProgramDependencyIRSchema = z.object({
 });
 export type ProgramDependencyIR = z.infer<typeof ProgramDependencyIRSchema>;
 
+export const ProgramTypeRelationshipIRSchema = z.object({
+  fromDeclaration: z.string().min(1),
+  targetType: z.string().min(1),
+  kind: z.enum(["extends", "field", "parameter", "return"]),
+  source: SourceLocationSchema,
+});
+export type ProgramTypeRelationshipIR = z.infer<typeof ProgramTypeRelationshipIRSchema>;
+
 export const ProgramDeclarationIRSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   kind: z.enum(["class", "struct", "record", "interface", "enum"]),
+  typeParameters: z.array(z.string().min(1)).default([]),
+  baseTypes: z.array(z.string().min(1)).default([]),
   source: SourceLocationSchema,
   fields: z.array(ProgramFieldIRSchema),
   methods: z.array(ProgramMethodIRSchema).default([]),
@@ -255,6 +320,7 @@ export const ProgramIRSchema = z.object({
   sourceLanguage: z.string().min(1),
   sourceFiles: z.array(z.string().min(1)),
   dependencies: z.array(ProgramDependencyIRSchema).default([]),
+  typeRelationships: z.array(ProgramTypeRelationshipIRSchema).default([]),
   declarations: z.array(ProgramDeclarationIRSchema),
 });
 export type ProgramIR = z.infer<typeof ProgramIRSchema>;
