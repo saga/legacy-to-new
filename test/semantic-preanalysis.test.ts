@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { buildCodeEvidenceGraph } from "../src/discovery/evidence-graph.js";
 import { buildSemanticAnalysisQueue } from "../src/discovery/semantic-queue.js";
-import { runSemanticPreAnalysis } from "../src/modernization/semantic-preanalysis.js";
+import { renderSemanticPreAnalysisReview, runSemanticPreAnalysis } from "../src/modernization/semantic-preanalysis.js";
 import type { AgentProvider, AgentSelection, TextGenerationRequest, TextGenerationResult } from "../src/agents/types.js";
 import type { EntityGraph } from "../src/discovery/entity-graph.js";
 
@@ -70,6 +70,9 @@ test("semantic pre-analysis validates evidence references and reuses packet cach
     assert.equal(first.coverage.completedPackets, 1);
     assert.equal(first.coverage.escalationCandidates, 0);
     assert.equal(first.usage.inputTokens, 120);
+    const review = renderSemanticPreAnalysisReview(queue, first);
+    assert.match(review, /需要强模型 \/ Advisor 复核/);
+    assert.match(review, /当前没有已分类的升级候选/);
     const second = await runSemanticPreAnalysis(root, queue, provider, selection);
     assert.equal(calls, 1);
     assert.equal(second.coverage.cacheHits, 1);

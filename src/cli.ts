@@ -672,7 +672,7 @@ async function runBusinessReverseEngineering(
     const advisorInputs = await loadAdvisorInputs(root, [
       "BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
       "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json",
-      "semantic-pre-analysis.json", "SEMANTIC_PREANALYSIS_REVIEW.md", "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json", "LEGACY_HAZARDS.json",
+      "SEMANTIC_PREANALYSIS_REVIEW.md", "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json", "LEGACY_HAZARDS.json",
     ]);
     const advisor = await runAdvisorMultiEyesReview(
       root, state.context.workspaceId, "business", stageConfig.model, advisorInputs,
