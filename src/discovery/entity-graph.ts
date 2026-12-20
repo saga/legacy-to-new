@@ -65,6 +65,16 @@ function resolveRelativeImport(fromPath: string, specifier: string, paths: Set<s
   return undefined;
 }
 
+function resolveQuotedInclude(fromPath: string, specifier: string, paths: Set<string>): string | undefined {
+  const candidate = posix.normalize(posix.join(dirname(fromPath), specifier));
+  const suffixes = ["", ".h", ".hh", ".hpp", ".hxx", ".inc"];
+  for (const suffix of suffixes) {
+    const resolved = candidate + suffix;
+    if (paths.has(resolved)) return resolved;
+  }
+  return undefined;
+}
+
 /**
  * Resolve only conservative, statically defensible call bindings.
  * Same-file unique names are resolved; a unique symbol in a directly imported file
@@ -231,18 +241,32 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
         type: "contains", evidence: { path: parsed.path, line: symbol.startLine }, confidence: "high" });
     }
     for (const item of parsed.imports) {
-      const resolvedPath = parsed.language === "cobol"
+      const isCobolCopy = parsed.language === "cobol" || item.kind === "copy";
+      const isQuotedInclude = item.kind === "quoted-include";
+      const resolvedPath = isCobolCopy
         ? resolveCopybook(parsed.path, item.specifier, paths)
-        : resolveRelativeImport(parsed.path, item.specifier, paths);
+        : isQuotedInclude
+          ? resolveQuotedInclude(parsed.path, item.specifier, paths)
+          : resolveRelativeImport(parsed.path, item.specifier, paths);
       if (resolvedPath) {
         const targetId = ensureFileEntity(resolvedPath);
         if (targetId) addRelation({ id: stableId("rel", sourceId + ":imports:" + targetId + ":" + item.line),
           source: sourceId, target: targetId, type: "imports",
-          evidence: { path: parsed.path, line: item.line }, confidence: "high" });
+          evidence: {
+            path: parsed.path, line: item.line,
+            ...(isCobolCopy ? {
+              resolution: "inferred" as const,
+              detail: "COPY target matched the repository inventory; compiler SYSLIB search order and REPLACING semantics were not evaluated.",
+            } : { resolution: "resolved" as const, detail: isQuotedInclude
+              ? "Quoted C/C++ include resolved against the including file directory."
+              : "Relative source import resolved against the repository inventory." }),
+          },
+          confidence: isCobolCopy ? "medium" : "high" });
       } else {
         const unresolvedRelative = item.specifier.startsWith(".");
-        const unresolvedCopybook = parsed.language === "cobol";
-        const type = unresolvedRelative || unresolvedCopybook ? "external_reference" : "package";
+        const unresolvedCopybook = isCobolCopy;
+        const unresolvedQuoteInclude = isQuotedInclude;
+        const type = unresolvedRelative || unresolvedCopybook || unresolvedQuoteInclude ? "external_reference" : "package";
         const targetId = stableId(type, item.specifier);
         if (!entities.has(targetId)) addEntity({ id: targetId, type, name: item.specifier,
           aliases: packageName(item.specifier) === item.specifier ? [] : [packageName(item.specifier)],
@@ -254,12 +278,12 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
           source: sourceId, target: targetId, type: "depends_on",
           evidence: {
             path: parsed.path, line: item.line,
-            resolution: unresolvedRelative || unresolvedCopybook ? "unresolved" : "syntactic",
-            detail: unresolvedRelative || unresolvedCopybook
+            resolution: unresolvedRelative || unresolvedCopybook || unresolvedQuoteInclude ? "unresolved" : "syntactic",
+            detail: unresolvedRelative || unresolvedCopybook || unresolvedQuoteInclude
               ? "Import target is absent from the scanned source inventory."
-              : "External package or module name was extracted from a source import; installation/linkage was not verified.",
+              : "External package, module, or system header was extracted from a source import; installation/linkage was not verified.",
           },
-          confidence: unresolvedRelative || unresolvedCopybook ? "low" : "medium" });
+          confidence: unresolvedRelative || unresolvedCopybook || unresolvedQuoteInclude ? "low" : "medium" });
       }
     }
     for (const call of parsed.calls) {

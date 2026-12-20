@@ -399,7 +399,10 @@ function parseImports(root: SyntaxNode, grammar: string): AstImport[] {
       const specifiers = extractImportSpecifiers(node.text, grammar, node.type);
       for (const specifier of specifiers) {
         const line = node.startPosition.row + 1;
-        const kind = node.type === "export_statement" ? "re-export" : "import";
+        const kind = node.type === "export_statement" ? "re-export"
+          : grammar === "c" || grammar === "cpp"
+            ? (/^\s*#\s*include\s*"/.test(node.text) ? "quoted-include" : "system-include")
+            : grammar === "cobol" ? "copy" : "import";
         const key = [specifier, kind, line].join(":");
         if (!seen.has(key)) {
           seen.add(key);

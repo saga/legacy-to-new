@@ -28,7 +28,9 @@ test("Tree-sitter parses multiple languages and builds a provenance-backed entit
       "    return str(value)",
       "",
     ].join("\n"));
+    await writeFile(join(root, "CustomerLocal.hpp"), "struct CustomerLocal { int id; };\n");
     await writeFile(join(root, "Customer.hpp"), [
+      '#include "CustomerLocal.hpp"',
       "#include <string>",
       "struct Customer {",
       "  std::string name;",
@@ -46,9 +48,9 @@ test("Tree-sitter parses multiple languages and builds a provenance-backed entit
 
     const snapshot = await scanRepository(root);
     const ast = await analyzeRepositoryAst(root, snapshot);
-    assert.equal(ast.candidateFiles, 5);
-    assert.equal(ast.analyzedFiles, 5);
-    assert.equal(ast.parsedFiles, 5);
+    assert.equal(ast.candidateFiles, 6);
+    assert.equal(ast.analyzedFiles, 6);
+    assert.equal(ast.parsedFiles, 6);
     assert.equal(ast.generator, "tree-sitter-wasm");
 
     const typescript = ast.files.find((file) => file.path === "src/main.ts");
@@ -77,6 +79,12 @@ test("Tree-sitter parses multiple languages and builds a provenance-backed entit
     assert.ok(graph.entities.some((entity) => entity.type === "symbol" && entity.name === "Worker"));
     assert.ok(graph.relations.some((relation) => relation.type === "contains"));
     assert.ok(graph.relations.some((relation) => relation.type === "imports"));
+    const cppSource = graph.entities.find((entity) => entity.name === "Customer.hpp");
+    const cppHeader = graph.entities.find((entity) => entity.name === "CustomerLocal.hpp");
+    assert.ok(cppSource && cppHeader);
+    assert.ok(graph.relations.some((relation) => relation.type === "imports" &&
+      relation.source === cppSource.id && relation.target === cppHeader.id &&
+      relation.evidence.resolution === "resolved"));
     const importedNormalize = graph.entities.find((entity) =>
       entity.type === "symbol" && entity.name === "normalize" && entity.source?.path === "src/util.ts");
     const localHelper = graph.entities.find((entity) =>
