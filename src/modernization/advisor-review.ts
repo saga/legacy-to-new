@@ -296,15 +296,34 @@ async function synthesizeAcrossBatches(
   chunkOutcomes: AdvisorReviewOutcome[],
 ): Promise<AdvisorReviewOutcome> {
   const digestGroups = groupCrossBatchDigests(chunkOutcomes);
+  const plannedCalls = digestGroups.length > 1 ? digestGroups.length + 1 : 1;
   const groupOutcomes: AdvisorReviewOutcome[] = [];
   if (digestGroups.length > 1) {
     for (let index = 0; index < digestGroups.length; index += 1) {
-      const result = await consult(
-        endpoint, token, timeoutMs, workerModel, stage, profile, workspaceId,
-        digestGroups[index]!, sha256(inputDigest + ":group:" + index), chunkOutcomes.length + index,
-        synthesisQuestion(stage, profile, "group"),
-      );
-      groupOutcomes.push(result);
+      try {
+        const result = await consult(
+          endpoint, token, timeoutMs, workerModel, stage, profile, workspaceId,
+          digestGroups[index]!, sha256(inputDigest + ":group:" + index), chunkOutcomes.length + index,
+          synthesisQuestion(stage, profile, "group"),
+        );
+        groupOutcomes.push(result);
+        if (result.status !== "completed") {
+          return {
+            ...mergeChunkOutcomes(groupOutcomes, plannedCalls),
+            status: "advice_unavailable",
+            reason: "Cross-batch group synthesis " + (index + 1) + " did not complete.",
+            synthesisCoverage: { total: plannedCalls, completed: groupOutcomes.filter((item) => item.status === "completed").length },
+          };
+        }
+      } catch (error) {
+        return {
+          status: "advice_unavailable",
+          reason: "Cross-batch group synthesis " + (index + 1) + " failed: " +
+            (error instanceof Error ? error.message : String(error)),
+          chunkCoverage: { total: plannedCalls, completed: groupOutcomes.length },
+          synthesisCoverage: { total: plannedCalls, completed: groupOutcomes.length },
+        };
+      }
     }
   }
   const finalInputs = digestGroups.length === 1
@@ -313,14 +332,29 @@ async function synthesizeAcrossBatches(
       path: "advisor-cross-batch/group-summary-" + (index + 1),
       content: JSON.stringify(compactChunkReview(outcome, index)),
     }));
-  const finalOutcome = await consult(
-    endpoint, token, timeoutMs, workerModel, stage, profile, workspaceId,
-    finalInputs, sha256(inputDigest + ":final-synthesis"), chunkOutcomes.length + digestGroups.length,
-    synthesisQuestion(stage, profile, "final"),
-  );
-  return mergeChunkOutcomes([...groupOutcomes, finalOutcome], groupOutcomes.length + 1);
+  try {
+    const finalOutcome = await consult(
+      endpoint, token, timeoutMs, workerModel, stage, profile, workspaceId,
+      finalInputs, sha256(inputDigest + ":final-synthesis"), chunkOutcomes.length + digestGroups.length,
+      synthesisQuestion(stage, profile, "final"),
+    );
+    const merged = mergeChunkOutcomes([...groupOutcomes, finalOutcome], plannedCalls);
+    const completed = [...groupOutcomes, finalOutcome].filter((item) => item.status === "completed").length;
+    return {
+      ...merged,
+      synthesisCoverage: { total: plannedCalls, completed },
+    };
+  } catch (error) {
+    const completed = groupOutcomes.filter((item) => item.status === "completed").length;
+    return {
+      status: "advice_unavailable",
+      reason: "Final cross-batch synthesis failed: " +
+        (error instanceof Error ? error.message : String(error)),
+      chunkCoverage: { total: plannedCalls, completed: groupOutcomes.length },
+      synthesisCoverage: { total: plannedCalls, completed },
+    };
+  }
 }
-
 function reviewQuestion(stage: AdvisorReviewStage, profile: string): string {
   return [
     "你是独立于实现 Agent 的审查者。请从 " + profile + " 视角审查 " + stage + " 阶段证据。",
@@ -593,8 +627,7 @@ export async function runAdvisorMultiEyesReview(
         endpoint, token, timeoutValue, profileWorkerModel, stage, profile,
         workspaceId, inputDigest, chunkOutcomes,
       );
-      const completedSynthesis = synthesisResult.status === "completed"
-        ? plannedSynthesisCalls : (synthesisResult.chunkCoverage?.completed ?? 0);
+      const completedSynthesis = synthesisResult.synthesisCoverage?.completed ?? 0;
       const combined = combineChunkAndSynthesis(chunkResult, {
         ...synthesisResult,
         synthesisCoverage: { total: plannedSynthesisCalls, completed: completedSynthesis },
