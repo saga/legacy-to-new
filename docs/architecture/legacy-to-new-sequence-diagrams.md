@@ -241,8 +241,22 @@ sequenceDiagram
       end
     end
     Review->>Review: 合并 findings / assumptions / alternatives / unresolved questions
-    Review->>Review: 保守聚合 recommendation；核对每个 profile 的批次完成率
-    Review->>Store: 保存 source digests、请求模型、实际模型、批次覆盖和 decisionRequired
+    alt 源批次全部完成且未触及硬上限
+      Review->>Review: 每 20 个批次构建一个压缩 digest group
+      opt digest group 数量大于 1
+        loop 每个 digest group
+          Review->>Service: POST /v1/consult(profile, group synthesis)
+          Service-->>Review: group-level synthesis
+        end
+      end
+      Review->>Service: POST /v1/consult(profile, final cross-batch synthesis)
+      Service-->>Review: overall patterns / conflicts / systemic findings
+      Review->>Review: 保留源批次全部 findings；recommendation 取更保守结论
+    else 源批次有失败或达到硬上限
+      Review->>Review: 不执行完整综合；保留 incomplete coverage 和人工决策门禁
+    end
+    Review->>Review: 核对 source batch 与 synthesis batch 完成率
+    Review->>Store: 保存 source digests、请求模型、实际模型、两类批次覆盖和 decisionRequired
   end
 
   Human->>CLI: approve advisor <stage> --actor --comment
@@ -251,4 +265,4 @@ sequenceDiagram
   Review->>Store: 追加审批历史 + 当前 approval
 ```
 
-**Advisor 上下文不是无限的：** 当前客户端按单项 18,000 字符、单批 50,000 字符切分输入；每个 profile 默认最多处理 300 批。超过硬上限会标记 `contextTruncated=true` 并要求人工处置。各 profile 可用 `ADVISOR_WORKER_MODEL_<PROFILE>` 配置不同请求模型，服务端响应的实际模型另行记录；服务端仍需真实执行并返回 model ID 才能证明模型分工。当前跨批仅合并已有 findings 和状态，没有最终 cross-batch challenge/synthesis，也没有按交易族自动建立语义批次。
+**Advisor 上下文不是无限的：** 当前客户端按单项 18,000 字符、单批 50,000 字符切分输入；每个 profile 默认最多处理 300 批。超过硬上限会标记 `contextTruncated=true` 并要求人工处置。各 profile 可用 `ADVISOR_WORKER_MODEL_<PROFILE>` 配置不同请求模型，服务端响应的实际模型另行记录；服务端仍需真实执行并返回 model ID 才能证明模型分工。当前会对每个 profile 的批次摘要进行分组综合，并在最后执行一次跨组综合；源批次 findings 原样保留，最终 recommendation 不得降低已有 reject / insufficient_information / revise。当前仍没有按交易族自动建立语义批次，也不等于运行时业务覆盖。
