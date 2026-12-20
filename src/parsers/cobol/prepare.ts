@@ -29,7 +29,7 @@ async function main(): Promise<void> {
     reportDiagnostics: true,
   });
   const diagnostics = transpiled.diagnostics ?? [];
-  if (diagnostics.length) throw new Error("COBOL 语法 TypeScript 转译失败：" + diagnostics.map((item) => String(item.messageText)).join("\n"));
+  if (diagnostics.length) throw new Error("COBOL 语法 TypeScript 转译失败：" + JSON.stringify(diagnostics));
   await writeFile(grammarFile, transpiled.outputText, "utf8");
   try {
     const [grammarInfo, metadataInfo, wasmInfo] = await Promise.all([

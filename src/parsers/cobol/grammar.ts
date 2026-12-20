@@ -2,6 +2,10 @@ export {};
 declare function grammar(definition: { name: string; word?: (symbols: any) => any; extras?: (symbols: any) => any[]; rules: Record<string, (symbols: any) => any> }): any;
 declare function token(value: any): any;
 declare function prec(...args: any[]): any;
+declare namespace prec {
+  function right(...args: any[]): any;
+  function left(...args: any[]): any;
+}
 declare function seq(...args: any[]): any;
 declare function choice(...args: any[]): any;
 declare function repeat(value: any): any;
