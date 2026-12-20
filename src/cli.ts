@@ -222,7 +222,7 @@ async function runDiscovery(root: string): Promise<void> {
   const state = await initializeWorkspace(root, workflow);
   await invalidateTasksFrom(state, "preflight-review",
     "源码清点、AST 或关系图重新生成，必须重新填写并批准预检。",
-    ["semantic-graph.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
+    ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_ARTIFACTS.json", "semantic-graph.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
   const logger = new RunLogger(root, { command: "discover", workflowVersion: workflow.version });
   try {
     await logger.emit("run.started", { command: "discover", workflowVersion: workflow.version });
@@ -261,7 +261,7 @@ async function runShardedDiscovery(root: string, parsed: ParsedArgs): Promise<vo
   const state = await initializeWorkspace(root, workflow);
   await invalidateTasksFrom(state, "preflight-review",
     "源码清点、AST 或关系图重新生成，必须重新填写并批准预检。",
-    ["semantic-graph.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
+    ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_ARTIFACTS.json", "semantic-graph.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
   const logger = new RunLogger(root, { command: "shard", workflowVersion: workflow.version });
   try {
     await logger.emit("run.started", {
@@ -358,9 +358,11 @@ async function runSemantic(root: string): Promise<void> {
     const output = JSON.stringify(graph, null, 2) + "\n";
     const artifact = ".legacy-modernization/semantic-graph.json";
     // 新语义证据成功构建后才撤销依赖旧证据的下游审批与产物，避免失败时丢失旧评估。
-    await invalidateTasksFrom(state, "assessment",
-      "语义证据重新生成，必须重新生成并批准评估和计划。",
-      ["ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
+    await invalidateTasksFrom(state, "business-reverse-engineering",
+      "语义证据重新生成；业务 Claim 和来源追踪依赖的输入已变化，必须重新执行并审批业务反向工程。",
+      ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
+        "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_ARTIFACTS.json",
+        "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
     await writeWorkspaceArtifact(state, "semantic-graph.json", output);
     await logger.emit("artifact.written", {
       artifact, nodes: graph.stats.nodes, edges: graph.stats.edges,
