@@ -568,7 +568,7 @@ async function runBusinessReverseEngineering(
     }, hazards.summary.findings ? "warn" : "info");
     console.log("正在从固定版本的源码、静态图、遗留风险审计和可用语义证据恢复 AS-IS 业务行为...");
     const result = await createBusinessReverseEngineeringArtifacts(
-      root, snapshot, ast, entities, execution.provider, stageConfig, semanticGraph,
+      root, snapshot, ast, entities, execution.provider, stageConfig, semanticGraph, routing.maxParallelAgents,
     );
     await writeWorkspaceArtifact(state, "BUSINESS_FUNCTIONS.json", result.functionManifestText);
     await writeWorkspaceArtifact(state, "BUSINESS_FUNCTIONS_REVIEW.md", result.functionReviewText);
