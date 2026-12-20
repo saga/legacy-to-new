@@ -119,6 +119,10 @@ export async function importBehaviorRun(
       if (existing.sourceRevision !== parsed.sourceRevision) {
         throw new Error("源码版本变化；不能覆盖既有基线。请建立新的基线版本。");
       }
+      if (canonical(existing) !== canonical(stored)) {
+        throw new Error("行为基线已存在且内容不同；基线不可覆盖。请使用独立工作区或新增基线版本。");
+      }
+      return;
     }
     await writeArtifact(root, artifactName(phase), JSON.stringify(stored, null, 2) + "\n");
   });
