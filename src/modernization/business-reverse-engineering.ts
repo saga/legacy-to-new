@@ -7,7 +7,7 @@ import type { AgentProvider } from "../agents/types.js";
 import type { AppConfig } from "../config.js";
 import { parseAndValidateBusinessLogic } from "../business-logic/index.js";
 import type { AstSnapshot } from "../discovery/ast.js";
-import { collectContextFiles, redactSensitiveValues, type DiscoverySnapshot } from "../discovery/scanner.js";
+import { assertDiscoveryFresh, collectContextFiles, redactSensitiveValues, type DiscoverySnapshot } from "../discovery/scanner.js";
 import type { EntityGraph } from "../discovery/entity-graph.js";
 import type { SemanticGraph } from "../semantic/graph.js";
 import { readArtifact, readWorkspaceFile } from "../storage/artifacts.js";
@@ -75,6 +75,7 @@ const artifactManifestSchema = z.object({
     entities: z.string().regex(/^[a-f0-9]{64}$/),
     semanticGraph: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
   }),
+  sourceFileDigests: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
   artifactDigests: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
 }).strict();
 
@@ -216,6 +217,33 @@ async function validateSourceReference(
   }
 }
 
+async function digestDiscoveredFiles(
+  rootPath: string,
+  snapshot: DiscoverySnapshot,
+): Promise<Record<string, string>> {
+  const root = await realpath(resolve(rootPath));
+  const digests: Record<string, string> = {};
+  for (const file of [...snapshot.files].sort((left, right) => left.path.localeCompare(right.path))) {
+    const absolute = resolve(root, file.path);
+    const relativePath = relative(root, absolute);
+    if (isAbsolute(relativePath) || relativePath === ".." || relativePath.startsWith(".." + sep)) {
+      throw new Error("清点文件路径越过仓库根目录：" + file.path);
+    }
+    const info = await lstat(absolute);
+    if (info.isSymbolicLink() || !info.isFile()) {
+      throw new Error("业务反向工程输入必须是清点时的普通文件：" + file.path);
+    }
+    const canonical = await realpath(absolute);
+    const canonicalRelative = relative(root, canonical);
+    if (isAbsolute(canonicalRelative) || canonicalRelative === ".." || canonicalRelative.startsWith(".." + sep)) {
+      throw new Error("清点文件真实路径越过仓库根目录：" + file.path);
+    }
+    const bytes = await readFile(absolute);
+    digests[file.path] = createHash("sha256").update(bytes).digest("hex");
+  }
+  return digests;
+}
+
 function parsePreflightPathList(preflight: string | undefined, label: string): string[] {
   if (!preflight) return [];
   const line = preflight.split(/\r?\n/).find((item) => item.includes(label));
@@ -324,6 +352,7 @@ export async function createBusinessReverseEngineeringArtifacts(
     semanticGraph: semanticRaw ? sha256(semanticRaw) : null,
   };
   const analysisFingerprint = sha256(JSON.stringify(inputFingerprints));
+  const sourceFileDigests = await digestDiscoveredFiles(rootPath, snapshot);
   const sourceRevision = parseSourceRevision(preflight);
   const inventory = snapshot.files.map((file) => ({
     path: file.path,
@@ -356,6 +385,7 @@ export async function createBusinessReverseEngineeringArtifacts(
     entityGraph: compactEntities(entities),
     semanticGraph: compactSemantic(semanticGraph),
     shardPortfolio: portfolio ? JSON.parse(portfolio) : { supplied: false },
+    sourceFileDigests,
     sourceExcerpts: excerpts,
     coverageWarning: "上下文摘录和图数据均有上限。未提供的条目是 unknown，不是不存在；不得声称完整读取了仓库。",
   };
@@ -459,6 +489,7 @@ export async function createBusinessReverseEngineeringArtifacts(
     sourceRevision,
     analysisFingerprint,
     inputFingerprints,
+    sourceFileDigests,
     artifactDigests: Object.fromEntries(artifactNames.map((name) => [name, sha256(artifacts[name])])),
   });
   return { artifacts, manifest };
@@ -479,6 +510,34 @@ export async function verifyBusinessArtifacts(rootPath: string): Promise<{
       (error instanceof Error ? error.message : String(error)));
   }
   const manifest = artifactManifestSchema.parse(parsedManifest);
+  const [rawDiscovery, rawAst, rawEntities, rawSemantic, preflight] = await Promise.all([
+    readArtifact(rootPath, "discovery.json"),
+    readArtifact(rootPath, "ast.json"),
+    readArtifact(rootPath, "entities.json"),
+    readArtifact(rootPath, "semantic-graph.json"),
+    readArtifact(rootPath, "PREFLIGHT.md"),
+  ]);
+  if (!rawDiscovery || !rawAst || !rawEntities) {
+    throw new Error("业务 artifacts 缺少原始 discovery / AST / EntityGraph 输入；请重新执行 shard 和 business。");
+  }
+  const currentInputFingerprints = {
+    discovery: sha256(rawDiscovery),
+    ast: sha256(rawAst),
+    entities: sha256(rawEntities),
+    semanticGraph: rawSemantic ? sha256(rawSemantic) : null,
+  };
+  if (JSON.stringify(currentInputFingerprints) !== JSON.stringify(manifest.inputFingerprints)) {
+    throw new Error("业务反向工程的 discovery / AST / 关系图证据已变化；必须重新执行 business 并重新审批。");
+  }
+  if (parseSourceRevision(preflight) !== manifest.sourceRevision) {
+    throw new Error("PREFLIGHT.md 中的固定源码版本已变化；必须重新执行 business 并重新审批。");
+  }
+  const snapshot = JSON.parse(rawDiscovery) as DiscoverySnapshot;
+  await assertDiscoveryFresh(rootPath, snapshot);
+  const currentSourceDigests = await digestDiscoveredFiles(rootPath, snapshot);
+  if (JSON.stringify(currentSourceDigests) !== JSON.stringify(manifest.sourceFileDigests)) {
+    throw new Error("源码内容哈希与业务反向工程 manifest 不一致；必须重新执行 business 并重新审批。");
+  }
   const actualDigests: Record<string, string> = {};
   for (const name of artifactNames) {
     const content = await readArtifact(rootPath, name);
