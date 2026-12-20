@@ -12,9 +12,9 @@
 
 要区分三个层次：
 
-1. **源码清点与 AST 静态分析：具备扩展基础。** shard 路径默认清点 100,000 个文件、目录深度 24，每片 500 个 AST 源文件、4 个并发分片；可配置到 1,000,000 个文件、最大 8 个分片并发。分片具有输入哈希、解析器指纹、输出哈希和 checkpoint。
-2. **Business Function 级业务语义抽取：有增量机制，但尚未达到百万行项目的可扩展门槛。** 每个函数/模块独立 checkpoint 是正确方向；但最多 10,000 个单元、每个单元最多 48,000 字符、固定 3 个模型请求并发，而且规划阶段存在重复扫描全局关系图的复杂度问题。
-3. **Assessment / Advisor：适合作为有界的独立挑战者，不是全仓库审查器。** Specialist 只看到按角色采样和裁剪的证据；Advisor 证据总预算 60,000 字符，超预算只会标记需要人工处置，并不会自动继续分批审查。
+1. **源码清点与 AST 静态分析：具备扩展基础，但容量未经压测。** shard 路径默认清点 100,000 个文件、目录深度 24，每片 500 个 AST 源文件、4 个并发分片；可配置到 1,000,000 个文件、最大 8 个分片并发。分片具有输入哈希、解析器指纹、输出哈希和 checkpoint；首次失败后停止领取新分片并 drain 已启动 worker。
+2. **Business Function 级业务语义抽取：已具备索引规划、有界批量调用和单元 checkpoint。** 规划阶段改为预建 EntityGraph / SemanticGraph / 文件路径索引；模型请求最多 4 个单元一批，仍逐单元校验和持久化；Business Function 并发跟随 routing 配置。10,000 单元硬上限仍在；超长单元按物理行切片，分段结果标为 partial，单行超限仍 skipped-large。
+3. **Assessment / Advisor：具备有界 Specialist 与分批 Advisor 审查。** Specialist memo 的字段、数组和摘要均有预算；Advisor 每批最多 50,000 字符、单项最多 18,000 字符，默认每个 profile 最多 300 批，记录批次覆盖、请求模型与服务端实际返回模型。它仍不是全仓库语义审查器，也没有跨批次最终 challenge synthesis。
 
 因此，几十万行代码可以作为受控试点开始；百万行项目可以执行 shard / AST 这一层的结构分析，但在 Business Function 和 Advisor 两层完成扩展前，不应把结果称为全量业务理解或完整架构审查。代码行数不是唯一负载指标，函数数、文件数、符号数、关系边数、最大单元大小和模型供应方 token / RPM 限制更直接决定工作量。
 
@@ -30,11 +30,12 @@
 | AST 单次文件上限 | 2,000 | 固定 | shard 默认分片 500；直接 discover 不是大仓库路径 |
 | Business Function 单元数 | 无外部默认 | 10,000 hard limit | 超过即停止，需要拆范围 |
 | Business Function 单元字符数 | 48,000 chars | 固定 | 超长单元标记 skipped-large，不自动拆子单元 |
-| Business Function LLM 并发 | 3 | 当前代码固定 | 不跟随 agent-routing.json 的 maxParallelAgents |
+| Business Function LLM 并发 | routing.maxParallelAgents | 默认 3，最大 8 | 批次 worker pool 受 workspace routing 控制；无全局跨 workspace RPM/TPM 预算 |
+| Business Function 批量 | 最多 4 units / request | 估算批次字符上限 72,000 | 单元级来源校验与 checkpoint；明确合同错误回退单元请求 |
 | Assessment Specialist | 4 roles | maxParallelAgents 默认 3，最大 8 | 最多 3 个同时请求；第 4 个等待空位 |
 | Planning Specialist | 3 roles | 同上 | 默认 3 个并发 |
-| Specialist 摘要长度 | 配置 12,000 chars | 1,000–20,000 | 结构化 memo 当前绕过该截断预算，配置效果不完整 |
-| Advisor 多视角 | 3 profiles / stage | 每份最多 20,000 chars，总计 60,000 chars | 大型索引不可能整体送审 |
+| Specialist 摘要长度 | 配置 12,000 chars | 1,000–20,000 | 结构化 memo 有 schema 限额，并应用字符预算 |
+| Advisor 多视角 | 3 profiles / stage | 每批最多 50,000 chars；单项最多 18,000；最多 300 批/profile | 记录批次完成率；硬上限之外仍是 partial / decision required |
 | Agent 单次 timeout | 180 sec | 1,000–1,800,000 ms | 单次请求超时，不是整阶段执行预算 |
 | Advisor timeout | 180 sec | 1,000–1,800,000 ms | 同样是每次咨询超时 |
 | 并发写工作区 | 1 个 mutating CLI | 本机文件系统锁 | 多进程同工作区安全；不支持多主机共享目录的分布式执行 |
@@ -76,11 +77,11 @@ O(U × (E_entity + E_semantic + M_semantic × N_semantic))
 
 ### P0 — 10,000 单元硬上限与“一单元一次模型请求”不适合无界增长
 
-当前每个发现文件都可能形成 module-context 单元；AST 还会额外提供函数/方法/paragraph 单元。单元数并非文件数，也不等于 LOC。达到 10,000 时会明确停止；超长单元超过 48,000 字符会被标记为 skipped-large。
+当前每个发现文件都可能形成 module-context 单元；AST 还会额外提供函数/方法/paragraph 单元。单元数并非文件数，也不等于 LOC。达到 10,000 时会明确停止。
 
-每个待处理单元单独请求模型，默认只有 3 个并发。对于大量 COBOL paragraph、C++ 小函数或细粒度 Java 方法，这可能形成数千到上万次网络调用。当前没有批量 Claim 抽取、请求速率预算、整阶段 token / 成本预算或分布式 worker queue。checkpoint 解决的是失败恢复和增量复用，不等于吞吐量扩展。
+待处理单元现在按最多 4 个单元一组提交模型请求，估算批次输入不超过 72,000 字符，并按单元独立校验、写入 checkpoint。对超过 48,000 字符的函数或模块，按物理行边界生成独立片段 ID、指纹和来源行范围；只要存在片段单元，整个 Business Function manifest 保持 partial。单行本身超过限制时仍是 skipped-large。这样减少小函数场景中的请求数量，但分段抽取不等于 AST 语句块拆分，也不还原片段之间的完整控制流。
 
-建议保留“单元独立指纹和 checkpoint”，但把执行粒度提升为**有界批次**：按模块/业务功能批量提交一组单元，结果仍按单元拆分、验证和落 checkpoint；对超长函数做 AST 子节点/代码块切片，并保留父子来源关系。并发应受 provider RPM、TPM、429 和成本预算动态控制。
+Business Function 并发数现在跟随 agent-routing.json.maxParallelAgents（1..8）；结构化 Provider 请求对明确的 429/瞬时网络/部分服务端错误有限重试。当前仍没有跨 workspace 的全局 RPM / TPM / token / 成本预算，也没有分布式 worker queue。
 
 ### P1 — Shard 能复用 AST，但全局图仍然整体重建
 
@@ -94,33 +95,25 @@ runShardedAnalysis() 能复用 AST shard checkpoint。完成后它仍会把所�
 
 对几百万符号、千万级关系的项目，应引入按 shard 分区的图存储或可增量合并的持久化索引，避免每次完整物化在一个 Node.js 进程中。
 
-### P1 — 分片任务出错后，未 drain 其他 worker
+### 已修复 — shard worker 失败后的 drain
 
-src/discovery/shards.ts 的 runWithConcurrency() 使用 Promise.all(workers)。其中一个 worker 失败时，调用方会立即收到 reject，但其他 worker 不一定停止；它们仍可能继续写 AST、EntityGraph 和 checkpoint。
+src/discovery/shards.ts 的 worker pool 现在在首个异常后停止领取新分片，等待所有已经启动的 worker 收敛，再向调用方抛出首个错误。这样避免调用方进入失败清理时仍有后台 shard 写入。整轮失败后可重新运行，并通过输入指纹校验已有 shard cache。
 
-Business Function 的并发池已经采用“首错后停止领取新任务、等待在途任务结束”的做法；Shard 并发池还没有相同的 drain 语义。长时间大仓库分析失败时，可能出现命令已回到失败状态、其他 shard 仍在写盘的窗口。应统一并发池取消、drain、失败聚合和 checkpoint 原子提交语义。
+### P1 — Advisor 已支持分批，但缺少跨批次最终综合
 
-### P1 — Advisor 的 60,000 字符预算是“按输入顺序前缀裁剪”
+Advisor 输入现在先脱敏，再切成单项最多 18,000 字符、每批最多 50,000 字符；每个 profile 按顺序审查所有批次，默认最多 300 批。review record 记录总批次数、实际提交数、每个 profile 完成批次数、输入 digest 和请求/实际 worker model。超过硬上限时设置 contextTruncated 并要求人工处置，不会静默通过。
 
-Advisor 收到的输入先脱敏，然后按输入列表依次分配总计 60,000 字符预算，每项最多 20,000 字符。超过时会设置 contextTruncated 并要求人工处置，这是 fail-closed 保护；但它不会：
-- 自动拆分 BUSINESS_FUNCTIONS.json；
-- 根据 critical / high 风险优先选择内容；
-- 按模块或交易族多轮审查；
-- 汇总每个分片的 review coverage，证明全量索引已经被审查。
+当前的聚合只是合并各批 findings、assumptions、alternatives、unresolved questions，并采用保守 recommendation；它还没有针对所有批次的结果再发起一次独立 cross-batch challenge / synthesis，也没有将 Claim 关系、业务交易族和依赖图自动构造成 review batch。因此“Advisor 已完成批次”不等于“完整业务行为已被理解”，尤其不能把静态 Claim 列表等同于运行时覆盖。
 
-所以“Advisor 已运行”不等于“Advisor 看完了全项目”。当前 business Advisor 更适合挑战摘要中的重点，不应被理解为对完整函数索引逐条审查。
+### P1 — Advisor 模型多样性可按角色配置，但仍取决于服务端
 
-### P1 — 三个 Advisor profile 不保证三个独立模型
+客户端现在可以分别设置 ADVISOR_WORKER_MODEL_DOMAIN、ADVISOR_WORKER_MODEL_ARCHITECT、ADVISOR_WORKER_MODEL_SECURITY、ADVISOR_WORKER_MODEL_CRITICAL_REVIEWER 和 ADVISOR_WORKER_MODEL_ENGINEERING。未配置时回退到全局 ADVISOR_WORKER_MODEL。review record 分别保存 requestedWorkerModels 和服务响应中的 actualWorkerModels。
 
-客户端对 business 传 domain、architect、critical-reviewer；assessment / plan 传 architect、security、critical-reviewer，并发执行三个独立请求。但同一阶段使用同一个 ADVISOR_WORKER_MODEL 作为 workerModel。profile 会改变角色提示和服务端 profile 路由，但客户端配置不保证不同 provider、不同模型家族或独立供应方。
-
-要获得真正的模型多样性，需要 Advisor 服务端明确 profile→model/provider 映射、记录各 profile 实际使用的模型 ID，并把该信息写回 review record。否则应称为“多视角 / 多角色审查”，而不是已经保证了模型独立性的 Multiple Independent Models。
+客户端只负责传递 profile 和 workerModel；具体 provider、模型家族、模型版本及供应商隔离仍由 Advisor service 实际实现决定。若服务端没有返回实际 model ID，客户端会记录为空，不会把请求模型当成实际模型证据。
 
 ### P1 — Specialist 的 maxSummaryChars 当前不能约束结构化 Memo
 
-service.ts 的 generateForPurpose() 对带 output schema 的响应直接返回完整 JSON；boundedSummary() 只用于非结构化输出。Assessment / Planning 的 Specialist 都使用 SpecialistMemoSchema，而该 schema 没有 findings / risks / unknowns 的数组上限。因此 routing 中的 maxSummaryChars 对这些结构化 memo 不构成有效的硬预算。
-
-应给 schema 增加可验证的条目数和字段长度上限，并在综合前使用 token/byte budget 做 memo 裁剪，同时保留被省略的数量和内容 digest。
+SpecialistMemoSchema 现在对 summary、findings、risks、evidence 条数、字段长度、unknowns 和 followUpEvidence 都设置了 schema 上限；generateForPurpose() 对结构化和非结构化输出统一应用 maxSummaryChars。这样避免无限长 memo，但当前字符预算是在结构化结果序列化后执行，若预算截断落在 JSON 中间，综合 Agent 看到的是带 truncated 标记的文本片段，而不是可再次解析的完整 JSON。下一步可改成按完整 finding 边界裁剪并显式记录 omitted counts / digest。
 
 ### P1 — 当前工作流仍缺少完整端到端现代化闭环
 
@@ -136,17 +129,17 @@ Workflow 中以下重要步骤仍是 disabled：
 
 ### P2 — 测试数量不是容量测试
 
-当前 CI 的 107 个测试全部通过，说明类型、单元、工作区并发、COBOL 语料和相关流程回归通过；没有看到 100k / 500k / 1M LOC 的合成仓库压力测试、百万函数单元性能测试、千万关系边内存测试、长时间 Provider 限流/恢复测试或 Advisor 大输入覆盖率测试。当前没有测得的 throughput / peak RSS / cost-per-function 指标，不能根据 107 个单测通过推断百万行吞吐能力。
+截至本次加固提交，CI 的 116 个测试通过；覆盖类型、单元、workspace 并发、COBOL 语料、分段来源行范围、批量 Business Function checkpoint、Advisor 分批 / 429 retry / profile 模型选择和硬上限 fail-closed。仍没有 100k / 500k / 1M LOC 合成仓库压力测试、百万函数单元性能测试、千万关系边内存测试、长时间 Provider 限流/恢复测试或真实 Advisor 大输入覆盖率测试。当前没有测得的 throughput / peak RSS / cost-per-function 指标，不能根据 116 个单测通过推断百万行吞吐能力。
 
 ## 4. Sub-agent 与 Advisor 的能力判断
 
 | 机制 | 当前表现 | 能否承担百万行全项目审查 |
 |---|---|---|
 | AST shard workers | 4 并发、每片 500 文件、checkpoint | 可承担分片静态解析；需压力测试图合并与 worker 失败恢复 |
-| Business Function unit workers | 每单元独立模型请求、并发 3、checkpoint | 不建议直接用于百万行全量；先修 planner 复杂度、批处理和请求预算 |
+| Business Function unit workers | 每批最多 4 units、routing 并发、逐单元 checkpoint、瞬时错误重试 | 具备有界增量抽取基础；10k 单元硬上限和单行超限仍需覆盖核对，容量未经压测 |
 | Assessment Specialists | 4 个角色、最大并发 3、独立 prompt / evidence pack | 可提供有界独立分析，不是完整源码审阅 |
 | Planning Specialists | 3 个角色、最大并发 3、独立 prompt / evidence pack | 可做迁移波次、验证和运维挑战；证据来自采样 |
-| Advisor Multiple-Eyes | 3 个 profile 并行、60k 字符预算、输入哈希和人工处置 | 可审查摘要和重点 Claim；需要分片/Claim 级 review coverage 后才能扩大覆盖 |
+| Advisor Multiple-Eyes | 3 个 profile 并行、最多 300 批/profile、覆盖记录、请求/实际模型记录 | 可覆盖有界输入；缺跨批最终综合，超限仍 fail closed |
 | Workspace Task / Lease | 任务心跳、短事务锁、单机 run lock | 同一工作区单机安全；不是多主机分布式 Agent Scheduler |
 
 **当前 Sub-agent 架构的优点**是角色隔离、独立请求、有限并发、结构化输出、失败传播和综合阶段明确区分 deterministic evidence 与模型备忘录。它避免了多个 Agent 共用长对话历史、互相污染上下文的问题。
@@ -158,11 +151,11 @@ Workflow 中以下重要步骤仍是 disabled：
 | 项目规模/阶段 | 当前判断 | 前置条件 |
 |---|---|---|
 | 几十万 LOC：discovery / shard / AST | 可作为试点 | 使用 shard；核对文件数量、AST coverage、排除项和语法支持 |
-| 几十万 LOC：Business Function | 有条件可用 | 单元数低于 10,000；无大量超长单元；先修 O(U×E) 扫描并监控 Provider 限流 |
+| 几十万 LOC：Business Function | 有条件可用 | 单元数低于 10,000；检查 partial 单元和 Claim coverage；监控模型成本与限流 |
 | 百万 LOC：discovery / shard / AST | 技术上有入口，未证明吞吐 | 分片、内存、全局图重建、运行时间和缓存命中需基准测试 |
-| 百万 LOC：Business Function | 当前不应承诺全量完成 | 先做批量抽取、子单元拆分、持久化任务队列、provider budget 和跨分片聚合 |
+| 百万 LOC：Business Function | 当前不应承诺全量完成 | 仍受 10k units 限制；分段只提供局部语义；需压力测试和更强图/任务持久化 |
 | Assessment / Planning | 可做 preliminary / hypothesis | 使用系统/模块/交易族摘要，不应将抽样综合标为 complete |
-| Advisor | 当前只能做摘要级 multiple-eyes | 分片/Claim 级 review coverage、模型差异和缺口汇总尚需补齐 |
+| Advisor | 可对有界、分批输入进行 multiple-eyes | 300 批硬上限、跨批最终综合和服务端实际模型可验证性仍需持续核对 |
 
 “几十万/百万行”不能作为唯一压测输入。基准数据至少要记录：扫描文件数、解析源码文件数、函数/过程数、module-context 数、AST symbols、calls、imports、EntityGraph nodes/edges、SemanticGraph nodes/edges、超长单元数量、业务 Claim 数、模型请求数、prompt/output tokens、缓存命中率、总耗时和峰值 RSS。
 
@@ -170,19 +163,19 @@ Workflow 中以下重要步骤仍是 disabled：
 
 ### P0：进入大型项目试点之前
 
-1. **修复 Business Function planner 的重复全图扫描。** 建立 path→EntityGraph relations、path→SemanticGraph edges、nodeId→node 的全局索引，规划阶段不得对每个单元重新遍历全局关系数组。
-2. **把抽取执行从“每单元一次请求”改成“有界批次 + 单元级 checkpoint”。** 模型批次失败可重试，批次内每个单元仍分别校验、持久化、保留稳定 ID。
-3. **超长单元递归拆分。** 以 AST 子函数、段落和语句块为依据拆分，不能只把大于 48,000 字符的函数记为 skipped-large。
-4. **修复 shard 并发池失败后的 drain。** 首错停止领取新 shard，等待在途任务结束，再统一报告失败。
-5. **增加可复现性能基准。** 至少覆盖 100k / 500k / 1M LOC 三个等级，并额外覆盖高函数密度、超大关系图和主机语言项目。
+1. **已完成：修复 Business Function planner 的重复全图扫描。** 预建 path→EntityGraph relations、path→SemanticGraph edges、nodeId→node 和 import suffix index。
+2. **已完成：有界批次 + 单元级 checkpoint。** 每批最多 4 个单元；逐单元来源校验、稳定 ID、缓存指纹和 checkpoint 保留；结构化 Provider 瞬时失败有限重试。
+3. **部分完成：超长单元切分。** 已按物理行边界切分并保留来源行；这不是 AST 子节点切分，跨片段控制流不完整，整体保持 partial。
+4. **已完成：修复 shard 并发池失败后的 drain。** 首错停止新领取，等待已启动 worker 收敛。
+5. **未完成：性能基准。** 仍需 100k / 500k / 1M LOC 三等级测试，覆盖高函数密度、超大关系图和主机语言项目。
 
 ### P1：让多个 Agent 和 Advisor 真正适合大规模工作
 
-1. Business Function worker 并发改为可配置，并增加 provider RPM / TPM、429、成本与整阶段预算控制；不只是把固定 3 改成 8。
+1. Business Function 并发已跟随 maxParallelAgents，并支持有限退避重试；**provider-wide RPM/TPM、token 和成本预算仍未实现**，需要明确跨 workspace 的预算协调方式。
 2. 为 shard、Business Function、module/transaction family 建立持久化任务队列、可恢复 lease 和 fencing token；本机工作区锁继续保留为单机保护，但不能承担多机协调。
-3. Advisor 按模块 / 交易族 / Claim 批次审查；每批记录输入 digest、审查覆盖和遗漏项，最终做跨批次 challenge / synthesis。
-4. Advisor profile 与实际模型绑定，review record 记录实际 provider/model/version，避免同一 workerModel 被误解为模型独立性。
-5. 给 SpecialistMemo 增加 schema 数量上限，并让 maxSummaryChars / token budget 真正约束结构化 memo。
+3. Advisor 已按字符预算分批并记录 coverage；仍需模块/交易族语义分组、遗漏项追踪，以及跨批次 challenge / synthesis。
+4. Advisor 支持 role-specific requested worker model，并记录实际返回模型；provider/model family/version 的真实隔离与证明仍依赖 Advisor service。
+5. SpecialistMemo 已增加 schema 数量/字段上限并应用 maxSummaryChars；下一步应按完整 finding 边界裁剪，保留 omitted counts / digest。
 6. 开启并实现 system mapping、baseline capture、characterization tests 和 independent verification；完整现代化路径必须有旧系统行为证据，而不只是静态源码结构。
 
 ### P2：图和语言适配能力
@@ -198,10 +191,10 @@ Workflow 中以下重要步骤仍是 disabled：
 
 - 不能据此声称百万行项目已经跑通；
 - 不能推算真实运行成本、tokens/second 或总时间；
-- 不能验证 Advisor 服务端 profile 是否会选择独立模型；客户端没有提供这一保证；
+- 不能验证 Advisor 服务端是否真正按请求 profile/model 路由到独立 provider 或模型家族；客户端只记录请求模型和服务端返回的 actual model；
 - 不能把 AST / SemanticGraph 候选边当作生产调用、数据流或运行时血缘事实。
 
-**最终判断：** 当前版本适合作为大型遗留系统的只读发现与分片静态分析起点；Business Function 增量机制是必要基础，但 planner 复杂度、批量抽取和 Advisor 分片审查是进入百万行生产级现代化工作流前必须解决的门槛。
+**最终判断：** 当前版本已补上大仓库分析中的 planner 重复扫描、有界批量抽取、长单元局部切分、shard worker drain、结构化输出预算和 Advisor 分批审查等工程缺口；但 10k 单元硬上限、整图内存物化、无分布式任务队列、无 provider-wide RPM/TPM/成本预算，以及未完成的端到端行为基线/验证流程仍然存在。百万 LOC 的可扩展性必须以容量基准和真实主机项目验证为依据，不能仅凭单元测试宣称完成。
 
 
 ## 2026-12-20 加固实施状态
