@@ -26,6 +26,8 @@ interface AdvisorReviewOutcome {
   };
   usage?: unknown;
   metadata?: unknown;
+  models?: string[];
+  chunkCoverage?: { total: number; completed: number };
 }
 
 function sha256(value: string): string {
@@ -60,6 +62,96 @@ function profilesFor(stage: AdvisorReviewStage): string[] {
     case "plan": return ["architect", "security", "critical-reviewer"];
     case "transform": return ["engineering", "security", "critical-reviewer"];
   }
+}
+
+/**
+ * Split review evidence without dropping sections. Every generated batch is bounded
+ * and every original character is retained exactly once. Any configured chunk ceiling
+ * is recorded by the caller as incomplete review coverage.
+ */
+export function chunkAdvisorInputs(
+  inputs: AdvisorReviewInput[],
+  maxBatchChars = 50_000,
+  maxItemChars = 18_000,
+): AdvisorReviewInput[][] {
+  if (!Number.isInteger(maxBatchChars) || maxBatchChars < 1 ||
+      !Number.isInteger(maxItemChars) || maxItemChars < 1 || maxItemChars > maxBatchChars) {
+    throw new Error("Advisor chunk budgets must be positive integers; item budget cannot exceed batch budget.");
+  }
+  const segments: AdvisorReviewInput[] = [];
+  for (const input of inputs) {
+    const safe = redactSensitiveValues(input.content);
+    const parts: string[] = [];
+    let offset = 0;
+    while (offset < safe.length) {
+      let end = Math.min(offset + maxItemChars, safe.length);
+      if (end < safe.length) {
+        const boundary = safe.lastIndexOf("\n", end);
+        if (boundary > offset + Math.floor(maxItemChars * 0.6)) end = boundary + 1;
+      }
+      parts.push(safe.slice(offset, end));
+      offset = end;
+    }
+    if (!parts.length) parts.push("");
+    parts.forEach((content, index) => segments.push({
+      path: parts.length === 1 ? input.path : input.path + "#part-" + (index + 1) + "-of-" + parts.length,
+      content,
+    }));
+  }
+  const batches: AdvisorReviewInput[][] = [];
+  let current: AdvisorReviewInput[] = [];
+  let currentChars = 0;
+  for (const segment of segments) {
+    if (current.length && currentChars + segment.content.length > maxBatchChars) {
+      batches.push(current);
+      current = [];
+      currentChars = 0;
+    }
+    current.push(segment);
+    currentChars += segment.content.length;
+  }
+  if (current.length) batches.push(current);
+  return batches.length ? batches : [[]];
+}
+
+function mergeChunkOutcomes(outcomes: AdvisorReviewOutcome[], totalChunks: number): AdvisorReviewOutcome {
+  const completed = outcomes.filter((item) => item.status === "completed");
+  const responses = completed.map((item) => item.response)
+    .filter((value): value is NonNullable<AdvisorReviewOutcome["response"]> => Boolean(value));
+  const recommendations = responses.map((item) => item.recommendation)
+    .filter((value): value is string => Boolean(value));
+  const recommendation = recommendations.includes("reject") ? "reject"
+    : recommendations.includes("insufficient_information") ? "insufficient_information"
+    : recommendations.includes("revise") ? "revise"
+    : recommendations.length ? "accept" : undefined;
+  const models = [...new Set(completed.flatMap((item) => item.models ?? (item.model ? [item.model] : [])))];
+  const unique = (values: Array<string | undefined>): string[] =>
+    [...new Set(values.filter((value): value is string => Boolean(value)))];
+  const mergedResponse = responses.length ? {
+    recommendation,
+    executiveSummary: responses.map((item) => item.executiveSummary).filter(Boolean).join("\n\n"),
+    findings: responses.flatMap((item) => item.findings ?? []),
+    alternatives: unique(responses.flatMap((item) => item.alternatives ?? [])),
+    assumptions: unique(responses.flatMap((item) => item.assumptions ?? [])),
+    unresolvedQuestions: unique(responses.flatMap((item) => item.unresolvedQuestions ?? [])),
+    confidence: Math.min(...responses.map((item) => item.confidence ?? 0)),
+  } : undefined;
+  return {
+    status: completed.length === totalChunks && totalChunks > 0 ? "completed" : "advice_unavailable",
+    ...(outcomes.some((item) => item.consultationId)
+      ? { consultationId: outcomes.map((item) => item.consultationId).filter(Boolean).join(",") } : {}),
+    ...(outcomes.some((item) => item.profileId)
+      ? { profileId: outcomes.find((item) => item.profileId)?.profileId } : {}),
+    ...(outcomes.some((item) => item.profileName)
+      ? { profileName: outcomes.find((item) => item.profileName)?.profileName } : {}),
+    ...(models.length ? { model: models.join(", "), models } : {}),
+    ...(mergedResponse ? { response: mergedResponse } : {}),
+    usage: completed.map((item) => item.usage).filter(Boolean),
+    metadata: { chunkCount: totalChunks, completedChunkCount: completed.length },
+    reason: outcomes.filter((item) => item.status !== "completed")
+      .map((item) => item.reason ?? "Advisor returned " + item.status).join("; "),
+    chunkCoverage: { total: totalChunks, completed: completed.length },
+  };
 }
 
 function reviewQuestion(stage: AdvisorReviewStage, profile: string): string {
@@ -132,6 +224,7 @@ async function consult(
   workspaceId: string,
   evidence: AdvisorReviewInput[],
   inputDigest: string,
+  chunkIndex: number,
 ): Promise<AdvisorReviewOutcome> {
   const response = await fetch(endpoint, {
     method: "POST",
@@ -147,7 +240,8 @@ async function consult(
       currentDecision: currentDecision(stage),
       alternatives: reviewAlternatives(stage),
       profile,
-      traceId: "legacy-to-new:" + workspaceId + ":" + stage + ":" + inputDigest.slice(0, 16),
+      traceId: "legacy-to-new:" + workspaceId + ":" + stage + ":" + inputDigest.slice(0, 16) +
+         ":" + profile + ":chunk-" + (chunkIndex + 1),
       timeoutMs,
       context: {
         objective: "对遗留系统现代化的 " + stage + " 产物执行独立 multiple-eyes review。",
@@ -183,7 +277,9 @@ export interface AdvisorReviewRecord {
   workspaceId: string;
   workerModel: string;
   profiles: string[];
+  actualWorkerModels: Record<string, string[]>;
   sourceDigests: Record<string, string>;
+  contextChunks: { total: number; submitted: number; completedByProfile: Record<string, number> };
   contextTruncated: boolean;
   decisionRequired: boolean;
   decisionReasons: string[];
@@ -206,7 +302,8 @@ export async function runAdvisorMultiEyesReview(
   if (mode === "off") {
     const disabled: AdvisorReviewRecord = {
       schemaVersion: 1, reviewId: randomUUID(), stage, status: "disabled", createdAt, workspaceId,
-      workerModel, profiles: profileList, sourceDigests, contextTruncated: false,
+      workerModel, profiles: profileList, actualWorkerModels: {}, sourceDigests,
+      contextChunks: { total: 0, submitted: 0, completedByProfile: {} }, contextTruncated: false,
       decisionRequired: true,
       decisionReasons: ["ADVISOR_REVIEW_MODE=off：高风险审查被显式禁用；必须由人工记录例外处置。"],
       reviews: [],
@@ -221,7 +318,8 @@ export async function runAdvisorMultiEyesReview(
   if (!urlRaw || !token) {
     const unavailable: AdvisorReviewRecord = {
       schemaVersion: 1, reviewId: randomUUID(), stage, status: "unavailable", createdAt, workspaceId,
-      workerModel: configuredWorkerModel, profiles: profileList, sourceDigests, contextTruncated: false,
+      workerModel: configuredWorkerModel, profiles: profileList, actualWorkerModels: {}, sourceDigests,
+      contextChunks: { total: 0, submitted: 0, completedByProfile: {} }, contextTruncated: false,
       decisionRequired: true,
       decisionReasons: [!urlRaw ? "ADVISOR_SERVICE_URL 未配置。" : "ADVISOR_SERVICE_TOKEN 未配置。"],
       reviews: [],
@@ -239,26 +337,29 @@ export async function runAdvisorMultiEyesReview(
     throw new Error("ADVISOR_REVIEW_TIMEOUT_MS 必须是 1000 到 1800000 之间的整数。");
   }
 
-  let remaining = 60_000;
-  let contextTruncated = false;
-  const evidence = inputs.map((item) => {
-    const safe = redactSensitiveValues(item.content);
-    const allowance = Math.min(safe.length, 20_000, remaining);
-    if (allowance < safe.length) contextTruncated = true;
-    remaining = Math.max(0, remaining - allowance);
-    return { path: item.path, content: safe.slice(0, allowance) };
-  });
+  const allBatches = chunkAdvisorInputs(inputs);
+  const maxChunks = Number(process.env.ADVISOR_REVIEW_MAX_CHUNKS ?? 300);
+  if (!Number.isInteger(maxChunks) || maxChunks < 1 || maxChunks > 5_000) {
+    throw new Error("ADVISOR_REVIEW_MAX_CHUNKS 必须是 1 到 5000 之间的整数。");
+  }
+  const contextTruncated = allBatches.length > maxChunks;
+  const batches = allBatches.slice(0, maxChunks);
   const outcomes = await Promise.all(profileList.map(async (profile) => {
-    try {
-      const result = await consult(endpoint, token, timeoutValue, configuredWorkerModel,
-        stage, profile, workspaceId, evidence, inputDigest);
-      return { profile, status: result.status, result } as const;
-    } catch (error) {
-      return {
-        profile, status: "advice_unavailable" as const,
-        error: error instanceof Error ? error.message : String(error),
-      } as const;
+    const chunkOutcomes: AdvisorReviewOutcome[] = [];
+    for (let chunkIndex = 0; chunkIndex < batches.length; chunkIndex += 1) {
+      try {
+        const result = await consult(endpoint, token, timeoutValue, configuredWorkerModel,
+          stage, profile, workspaceId, batches[chunkIndex]!, inputDigest, chunkIndex);
+        chunkOutcomes.push(result);
+      } catch (error) {
+        chunkOutcomes.push({
+          status: "advice_unavailable",
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
+    const result = mergeChunkOutcomes(chunkOutcomes, batches.length);
+    return { profile, status: result.status, result } as const;
   }));
 
   const decisionReasons: string[] = [];
@@ -295,7 +396,17 @@ export async function runAdvisorMultiEyesReview(
     workspaceId,
     workerModel: configuredWorkerModel,
     profiles: profileList,
+    actualWorkerModels: Object.fromEntries(outcomes.map((item) => [
+      item.profile, item.result?.models ?? (item.result?.model ? [item.result.model] : []),
+    ])),
     sourceDigests,
+    contextChunks: {
+      total: allBatches.length,
+      submitted: batches.length,
+      completedByProfile: Object.fromEntries(outcomes.map((item) => [
+        item.profile, item.result?.chunkCoverage?.completed ?? 0,
+      ])),
+    },
     contextTruncated,
     decisionRequired: decisionReasons.length > 0,
     decisionReasons: [...new Set(decisionReasons)],
