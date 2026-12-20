@@ -265,7 +265,8 @@ function parseMethod(
 async function parseCppFile(unit: CppSourceUnit): Promise<ParsedCppFile> {
   return withCppSyntaxTree(unit.source, (root) => {
     for (const topLevel of root.namedChildren) {
-      if (topLevel.type === "comment" || topLevel.type === "preproc_include") continue;
+      if (topLevel.type === "comment" || topLevel.type === "preproc_include" ||
+        topLevel.type === "class_specifier" || topLevel.type === "struct_specifier") continue;
       if (topLevel.type === "using_declaration" && /^using\s+namespace\s+std\s*;?$/.test(topLevel.text.trim())) continue;
       if (topLevel.type === "declaration" &&
         (findDescendant(topLevel, "class_specifier") || findDescendant(topLevel, "struct_specifier"))) continue;
