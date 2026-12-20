@@ -75,7 +75,7 @@ export interface CodeEvidenceGraph {
 function hashId(kind: string, value: string): string {
   return kind + "_" + createHash("sha256").update(kind + ":" + value).digest("hex").slice(0, 24);
 }
-function normalizedName(value: string): string { return value.trim().replace(/\\\\/g, "/"); }
+function normalizedName(value: string): string { return value.trim().replace(/\\/g, "/"); }
 function canonicalKind(kind: string): EvidenceNodeKind {
   if (kind === "external_reference" || kind === "external") return "external";
   if (kind === "symbol" || kind === "function") return "symbol";

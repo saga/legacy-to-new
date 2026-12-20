@@ -62,7 +62,15 @@ function parseArgs(args: string[]): ParsedArgs {
       if (!value || value.startsWith("--")) throw new Error("缺少参数值：" + name);
       index += 1; return value;
     };
-    if (current === "--direction") {\n      const value = readValue(current);\n      if (value !== "incoming" && value !== "outgoing" && value !== "both") throw new Error("--direction 必须是 incoming、outgoing 或 both");\n      parsed.direction = value;\n    } else if (current.startsWith("--direction=")) {\n      const value = current.slice("--direction=".length);\n      if (value !== "incoming" && value !== "outgoing" && value !== "both") throw new Error("--direction 必须是 incoming、outgoing 或 both");\n      parsed.direction = value;\n    } else if (current === "--target") parsed.target = readValue(current);
+    if (current === "--direction") {
+      const value = readValue(current);
+      if (value !== "incoming" && value !== "outgoing" && value !== "both") throw new Error("--direction 必须是 incoming、outgoing 或 both");
+      parsed.direction = value;
+    } else if (current.startsWith("--direction=")) {
+      const value = current.slice("--direction=".length);
+      if (value !== "incoming" && value !== "outgoing" && value !== "both") throw new Error("--direction 必须是 incoming、outgoing 或 both");
+      parsed.direction = value;
+    } else if (current === "--target") parsed.target = readValue(current);
     else if (current.startsWith("--target=")) parsed.target = current.slice("--target=".length);
     else if (current === "--provider") parsed.provider = readValue(current);
     else if (current.startsWith("--provider=")) parsed.provider = current.slice("--provider=".length);
