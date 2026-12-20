@@ -335,6 +335,12 @@ function renderEvidenceSections(sections: EvidenceSection[]): string {
 }
 function evidenceSourceRefs(section: EvidenceSection): string[] {
   const title = section.title.toLowerCase();
+  if (title.includes("business context")) return [".legacy-modernization/BUSINESS_CONTEXT.md"];
+  if (title.includes("business logic")) return [".legacy-modernization/BUSINESS_LOGIC.md"];
+  if (title.includes("business traceability")) return [".legacy-modernization/BUSINESS_TRACEABILITY.json"];
+  if (title.includes("business scenarios")) return [".legacy-modernization/BUSINESS_SCENARIOS.md"];
+  if (title.includes("business gaps")) return [".legacy-modernization/BUSINESS_GAPS.md"];
+  if (title.includes("business manifest")) return [".legacy-modernization/BUSINESS_ARTIFACTS.json"];
   if (title.includes("suppliedartifacts")) {
     const value = section.value as { semanticGraph?: { supplied?: boolean } };
     return [
@@ -622,9 +628,54 @@ export async function createAssessment(
   options?: AgentRunOptions,
 ): Promise<string> {
   const contextFiles = await collectContextFiles(rootPath, snapshot);
-  const [intent, preflight] = await Promise.all([
-    readArtifact(rootPath, "INTENT.md"), readArtifact(rootPath, "PREFLIGHT.md"),
+  const [
+    intent, preflight, businessContext, businessLogic, businessTraceabilityRaw,
+    businessScenarios, businessGaps, businessManifestRaw,
+  ] = await Promise.all([
+    readArtifact(rootPath, "INTENT.md"),
+    readArtifact(rootPath, "PREFLIGHT.md"),
+    readArtifact(rootPath, "BUSINESS_CONTEXT.md"),
+    readArtifact(rootPath, "BUSINESS_LOGIC.md"),
+    readArtifact(rootPath, "BUSINESS_TRACEABILITY.json"),
+    readArtifact(rootPath, "BUSINESS_SCENARIOS.md"),
+    readArtifact(rootPath, "BUSINESS_GAPS.md"),
+    readArtifact(rootPath, "BUSINESS_ARTIFACTS.json"),
   ]);
+  if (!businessContext || !businessLogic || !businessTraceabilityRaw ||
+      !businessScenarios || !businessGaps || !businessManifestRaw) {
+    throw new Error("最终评估缺少五项已批准业务 artifacts；必须先执行 business 并 approve business。");
+  }
+  const businessManifest = JSON.parse(businessManifestRaw) as {
+    coverage?: { status?: string; [key: string]: unknown };
+  };
+  const businessTraceability = JSON.parse(businessTraceabilityRaw) as {
+    sourceRevision?: string;
+    inventory?: unknown;
+    businessItems?: unknown[];
+    sourceFiles?: unknown[];
+    unmappedSourcePaths?: string[];
+    unknownSourcePaths?: string[];
+    unresolvedBusinessItemIds?: string[];
+    limitations?: string[];
+  };
+  const businessTraceabilitySummary = {
+    sourceRevision: businessTraceability.sourceRevision,
+    inventory: businessTraceability.inventory,
+    businessItems: (businessTraceability.businessItems ?? []).slice(0, 100),
+    sourceFiles: (businessTraceability.sourceFiles ?? []).slice(0, 120),
+    unmappedSourcePaths: businessTraceability.unmappedSourcePaths ?? [],
+    unknownSourcePaths: businessTraceability.unknownSourcePaths ?? [],
+    unresolvedBusinessItemIds: businessTraceability.unresolvedBusinessItemIds ?? [],
+    limitations: businessTraceability.limitations ?? [],
+  };
+  const businessSections = [
+    evidenceSection("business manifest and coverage", businessManifest, 2_500),
+    evidenceSection("approved BUSINESS_CONTEXT.md", redactSensitiveValues(businessContext), 4_000),
+    evidenceSection("approved BUSINESS_LOGIC.md", redactSensitiveValues(businessLogic), 9_000),
+    evidenceSection("approved BUSINESS_TRACEABILITY.json", businessTraceabilitySummary, 7_000),
+    evidenceSection("approved BUSINESS_SCENARIOS.md", redactSensitiveValues(businessScenarios), 6_000),
+    evidenceSection("approved BUSINESS_GAPS.md", redactSensitiveValues(businessGaps), 5_000),
+  ];
   const inventory = compactDiscovery(snapshot, 40), astPack = compactAst(ast), graphPack = compactEntities(entities);
   const semanticGraph = options?.semanticGraph;
   const coverage = coverageFacts(snapshot, ast, entities, contextFiles.length);
@@ -655,6 +706,8 @@ export async function createAssessment(
       instructions: "Identify systems, packages, likely entry points, module boundaries, and architectural risks. Do not infer runtime topology from source alone.",
       evidence: [
         ...sharedSections(50),
+        ...businessSections.filter((section) => section.title.includes("BUSINESS_CONTEXT") ||
+          section.title.includes("BUSINESS_TRACEABILITY") || section.title.includes("manifest")),
         evidenceSection("ast declarations and languages", {
           parserCounts: ast.parserCounts, languageCounts: astPack.languageCounts,
           unsupportedExtensions: astPack.unsupportedExtensions,
@@ -672,6 +725,8 @@ export async function createAssessment(
       instructions: "Assess imports/calls, dependency clusters, unresolved references, cross-module risks, and missing compiler/runtime evidence. Separate syntax from semantic resolution.",
       evidence: [
         ...sharedSections(40),
+        ...businessSections.filter((section) => section.title.includes("BUSINESS_LOGIC") ||
+          section.title.includes("BUSINESS_TRACEABILITY") || section.title.includes("BUSINESS_SCENARIOS")),
         evidenceSection("ast imports and calls", {
           imports: astPack.imports.slice(0, 100), calls: astPack.calls.slice(0, 120),
         }, 8_000),
@@ -686,6 +741,7 @@ export async function createAssessment(
       instructions: "Identify candidate business journeys, data objects, invariants, shared-data risks, transaction/job behaviour, and questions requiring owner input. Treat these as hypotheses.",
       evidence: [
         ...sharedSections(40),
+        ...businessSections,
         semanticSection({ nodes: 0, edges: 0, cobolFindings: 35, unresolved: 0 }, 8_000),
         semanticSection({ nodes: 0, edges: 40, cobolFindings: 0, unresolved: 0 }, 7_000),
         evidenceSection("source excerpts (redacted, bounded)", businessExcerpts, 7_000),
@@ -696,6 +752,8 @@ export async function createAssessment(
       instructions: "Independently challenge likely architecture and migration assumptions. Focus on unsupported languages, missing tests, implicit coupling, data compatibility, security, operations, and unknowns.",
       evidence: [
         ...sharedSections(40),
+        ...businessSections.filter((section) => section.title.includes("BUSINESS_GAPS") ||
+          section.title.includes("BUSINESS_SCENARIOS") || section.title.includes("manifest")),
         semanticSection({ nodes: 0, edges: 0, cobolFindings: 0, unresolved: 20 }, 4_000),
         evidenceSection("ast diagnostics and unparsed source", {
           diagnostics: astPack.diagnostics, unsupportedExtensions: astPack.unsupportedExtensions,
@@ -711,6 +769,9 @@ export async function createAssessment(
     ".legacy-modernization/entities.json",
     ...(semanticGraph ? [".legacy-modernization/semantic-graph.json"] : []),
     ".legacy-modernization/INTENT.md", ".legacy-modernization/PREFLIGHT.md",
+    ".legacy-modernization/BUSINESS_CONTEXT.md", ".legacy-modernization/BUSINESS_LOGIC.md",
+    ".legacy-modernization/BUSINESS_TRACEABILITY.json", ".legacy-modernization/BUSINESS_SCENARIOS.md",
+    ".legacy-modernization/BUSINESS_GAPS.md", ".legacy-modernization/BUSINESS_ARTIFACTS.json",
     ...contextFiles.map((item) => item.path),
   ];
   await options?.logger?.emit("stage.subagents.started", {
@@ -743,6 +804,7 @@ export async function createAssessment(
       generator: entities.generator, stats: entities.stats, truncated: graphPack.truncated,
     }, 2_000),
     evidenceSection("semantic evidence summary", semanticSummary(semanticGraph), 4_000),
+    ...businessSections,
   ];
   const prompt = [
     "Synthesize the isolated specialist memos into one evidence-based modernization assessment.",
@@ -760,7 +822,12 @@ export async function createAssessment(
     provider, config, options, {
       stage: "assessment", cwd: rootPath, inputRefs: assessmentInputRefs, parentSpanId,
     }, AssessmentOutputSchema);
-  return renderAssessmentDocument(final.value) + "\n";
+  const assessed = AssessmentOutputSchema.parse(final.value);
+  if (businessManifest.coverage?.status === "partial" || snapshot.truncated ||
+      ast.coverage?.status === "partial" || ast.truncated || graphPack.truncated) {
+    assessed.completeness = "preliminary";
+  }
+  return renderAssessmentDocument(assessed) + "\n";
 }
 
 export async function createMigrationPlan(
@@ -768,10 +835,52 @@ export async function createMigrationPlan(
   assessment: string, workflowInstructions: string, planningSkill: string,
   provider: AgentProvider, config: AppConfig, options?: AgentRunOptions,
 ): Promise<string> {
-  const [intent, preflight, portfolio] = await Promise.all([
+  const [intent, preflight, portfolio, businessContext, businessLogic, businessTraceabilityRaw,
+    businessScenarios, businessGaps, businessManifestRaw] = await Promise.all([
     readArtifact(rootPath, "INTENT.md"), readArtifact(rootPath, "PREFLIGHT.md"),
     readWorkspaceFile(rootPath, "shards/portfolio.json"),
+    readArtifact(rootPath, "BUSINESS_CONTEXT.md"),
+    readArtifact(rootPath, "BUSINESS_LOGIC.md"),
+    readArtifact(rootPath, "BUSINESS_TRACEABILITY.json"),
+    readArtifact(rootPath, "BUSINESS_SCENARIOS.md"),
+    readArtifact(rootPath, "BUSINESS_GAPS.md"),
+    readArtifact(rootPath, "BUSINESS_ARTIFACTS.json"),
   ]);
+  if (!businessContext || !businessLogic || !businessTraceabilityRaw ||
+      !businessScenarios || !businessGaps || !businessManifestRaw) {
+    throw new Error("迁移计划缺少五项业务 artifacts；必须先完成 business 并 approve business。");
+  }
+  const businessManifest = JSON.parse(businessManifestRaw) as {
+    coverage?: { status?: string; [key: string]: unknown };
+  };
+  const businessTraceability = JSON.parse(businessTraceabilityRaw) as {
+    sourceRevision?: string;
+    inventory?: unknown;
+    businessItems?: unknown[];
+    sourceFiles?: unknown[];
+    unmappedSourcePaths?: string[];
+    unknownSourcePaths?: string[];
+    unresolvedBusinessItemIds?: string[];
+    limitations?: string[];
+  };
+  const businessTraceabilitySummary = {
+    sourceRevision: businessTraceability.sourceRevision,
+    inventory: businessTraceability.inventory,
+    businessItems: (businessTraceability.businessItems ?? []).slice(0, 140),
+    sourceFiles: (businessTraceability.sourceFiles ?? []).slice(0, 140),
+    unmappedSourcePaths: businessTraceability.unmappedSourcePaths ?? [],
+    unknownSourcePaths: businessTraceability.unknownSourcePaths ?? [],
+    unresolvedBusinessItemIds: businessTraceability.unresolvedBusinessItemIds ?? [],
+    limitations: businessTraceability.limitations ?? [],
+  };
+  const businessSections = [
+    evidenceSection("business manifest and coverage", businessManifest, 2_500),
+    evidenceSection("approved BUSINESS_CONTEXT.md", redactSensitiveValues(businessContext), 4_000),
+    evidenceSection("approved BUSINESS_LOGIC.md", redactSensitiveValues(businessLogic), 8_000),
+    evidenceSection("approved BUSINESS_TRACEABILITY.json", businessTraceabilitySummary, 7_000),
+    evidenceSection("approved BUSINESS_SCENARIOS.md", redactSensitiveValues(businessScenarios), 5_000),
+    evidenceSection("approved BUSINESS_GAPS.md", redactSensitiveValues(businessGaps), 5_000),
+  ];
   const astPack = compactAst(ast), graphPack = compactEntities(entities);
   const semanticGraph = options?.semanticGraph;
   const coverage = coverageFacts(snapshot, ast, entities, 0);
@@ -795,6 +904,7 @@ export async function createMigrationPlan(
   ];
   const sharedSections: EvidenceSection[] = [
     ...sharedSummarySections,
+    ...businessSections,
     evidenceSection("approved assessment", assessment, 8_000),
   ];
   const semanticSection = (limits: SemanticSampleLimits, maxChars: number): EvidenceSection =>
@@ -837,6 +947,9 @@ export async function createMigrationPlan(
     ".legacy-modernization/ASSESSMENT.md", ".legacy-modernization/discovery.json",
     ".legacy-modernization/ast.json", ".legacy-modernization/entities.json",
     ".legacy-modernization/INTENT.md", ".legacy-modernization/PREFLIGHT.md",
+    ".legacy-modernization/BUSINESS_CONTEXT.md", ".legacy-modernization/BUSINESS_LOGIC.md",
+    ".legacy-modernization/BUSINESS_TRACEABILITY.json", ".legacy-modernization/BUSINESS_SCENARIOS.md",
+    ".legacy-modernization/BUSINESS_GAPS.md", ".legacy-modernization/BUSINESS_ARTIFACTS.json",
     ".legacy-modernization/shards/portfolio.json",
     ...(semanticGraph ? [".legacy-modernization/semantic-graph.json"] : []),
   ];
