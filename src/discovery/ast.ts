@@ -236,6 +236,8 @@ async function getParserBundle(grammar: string): Promise<ParserBundle> {
 
 
 /** 在已有 C++ Tree-sitter WASM 语法上执行一次 AST 访问，调用方不得在回调外保留节点。 */
+export type TreeSitterNode = SyntaxNode;
+
 export async function withCppSyntaxTree<T>(
   source: string,
   visitor: (root: SyntaxNode) => T,
