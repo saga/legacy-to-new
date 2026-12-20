@@ -22,3 +22,5 @@
 | [ADR-0013](0013-versioned-behavior-baselines.md) | 版本化、不可覆盖的行为基线与哈希差异比较 | 已接受 |
 | [ADR-0014](0014-legacy-hazard-archaeology.md) | 遗留风险考古：死代码、条件编译、文档漂移和证据化审核 | 已接受 |
 | [ADR-0015](0015-business-function-incremental-extraction.md) | Business Function 级增量提取、checkpoint 和确定性合并 | 已接受 |
+
+- [ADR-0016：大仓库分析的有界规划和审查批次](0016-large-codebase-bounded-planning-and-review.md)
