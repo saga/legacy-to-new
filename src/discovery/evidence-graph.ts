@@ -162,12 +162,13 @@ export function buildCodeEvidenceGraph(entityGraph: EntityGraph, semanticGraph?:
     const key = nodeKey(kind, name, path);
     const id = hashId("evidence_node", key);
     const previous = nodes.get(id);
+    const mergedSource = source ?? previous?.source;
     const provenanceList = previous?.provenance ?? [];
     if (!provenanceList.some((item) => JSON.stringify(item) === JSON.stringify(provenance))) provenanceList.push(provenance);
     nodes.set(id, {
       id, kind, name: previous?.name ?? name,
       aliases: [...new Set([...(previous?.aliases ?? []), ...aliases])].sort(),
-      ...(source ?? previous?.source ? { source: source ?? previous?.source } : {}),
+      ...(mergedSource ? { source: mergedSource } : {}),
       ...(attributes ?? previous?.attributes ? { attributes: { ...(previous?.attributes ?? {}), ...(attributes ?? {}) } } : {}),
       provenance: provenanceList,
     });
