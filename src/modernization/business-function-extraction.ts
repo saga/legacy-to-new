@@ -205,9 +205,11 @@ function scopedGraphEvidence(path: string, kind: UnitKind, startLine: number | u
   index: GraphEvidenceIndex, semanticSupplied: boolean): Record<string, unknown> {
   const inRange = (line: number | undefined): boolean =>
     line === undefined || startLine === undefined || endLine === undefined || (line >= startLine && line <= endLine);
-  const entityNodes = (index.entityNodesByPath.get(path) ?? []).filter((entity) =>
-    (kind === "module" || entity.source.startLine === undefined || entity.source.endLine === undefined ||
-      (entity.source.startLine <= (endLine ?? Number.MAX_SAFE_INTEGER) && entity.source.endLine >= (startLine ?? 1))));
+  const entityNodes = (index.entityNodesByPath.get(path) ?? []).filter((entity) => {
+    const source = entity.source;
+    return kind === "module" || source?.startLine === undefined || source?.endLine === undefined ||
+      (source.startLine <= (endLine ?? Number.MAX_SAFE_INTEGER) && source.endLine >= (startLine ?? 1));
+  });
   const entityRelations = (index.entityRelationsByPath.get(path) ?? []).filter((relation) =>
     (kind === "module" || inRange(relation.evidence.line)));
   const entityIds = new Set(entityNodes.map((item) => item.id));
@@ -228,7 +230,7 @@ function scopedGraphEvidence(path: string, kind: UnitKind, startLine: number | u
     entityNodes: linkedEntities, entityRelations, semanticSupplied: false,
   });
   const semanticNodes = (index.semanticNodesByPath.get(path) ?? []).filter((node) =>
-    (kind === "module" || inRange(node.source.line)));
+    (kind === "module" || inRange(node.source?.line)));
   const semanticEdges = (index.semanticEdgesByPath.get(path) ?? []).filter((edge) =>
     (kind === "module" || inRange(edge.evidence.line)));
   const semanticIds = new Set(semanticNodes.map((item) => item.id));
@@ -384,6 +386,16 @@ async function planUnits(
   }
 
   const moduleFingerprintByPath = moduleFingerprints;
+  const functionsByPath = new Map<string, string[]>();
+  for (const unit of functionUnits) {
+    const list = functionsByPath.get(unit.path) ?? [];
+    list.push(baseFingerprints.get(unit.id)!);
+    functionsByPath.set(unit.path, list);
+  }
+  const fileFingerprint = (path: string): unknown => ({
+    module: moduleFingerprintByPath.get(path) ?? "no-module-context",
+    functions: (functionsByPath.get(path) ?? []).slice().sort(),
+  });
   const fileEntityIds = new Map(entities.entities.filter((entity) => entity.type === "file")
     .map((entity) => [entity.name, entity.id]));
   const fileEntityPaths = new Map(entities.entities.filter((entity) => entity.type === "file")
@@ -413,7 +425,7 @@ async function planUnits(
         .filter((value): value is string => Boolean(value))
       : [];
     const relatedModuleFingerprints = [...new Set([...importedEntityPaths, ...semanticTargetPaths])].sort().map((path) =>
-      [path, moduleFingerprintByPath.get(path) ?? "unavailable"]);
+      [path, fileFingerprint(path)]);
     const inputFingerprint = sha256(JSON.stringify({
       base: baseFingerprints.get(unit.id),
       relatedModuleFingerprints,
