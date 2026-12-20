@@ -53,7 +53,7 @@
 - [ ] C-07 重复业务规则候选：从控制流、表达式、字段读写和常量组合产生候选；相似代码只能作为候选，需保留差异和来源。
 - [ ] C-08 架构耦合分析：模块依赖环、扇入/扇出、变更共现、共享状态、跨层调用和数据耦合；区分结构事实与风险判断。
 - [ ] C-09 运行时证据接入：导入脱敏 OpenTelemetry/trace、批处理调度、数据库审计、消息和文件事件；把观察窗口与覆盖范围作为证据属性。
-- [~] C-10 已新增统一 `coverage-ledger.json` 和 `coverage <repo>` CLI：记录 inventory、排除/截断原因、逐文件 AST 状态、语言/扩展名统计、EntityGraph 节点/关系和 resolution 计数、可选 SemanticGraph 统计及 gap list；semantic 命令会更新同一账本。模块级/符号级/运行时观察窗口、所有业务报告引用同一 manifest 仍待补齐。
+- [~] C-10 已新增统一 `coverage-ledger.json`、`coverage <repo>` 与 `coverage <repo> --files` CLI：记录 inventory、排除/截断原因、逐文件 parsed/syntax_error/parser_error/not_analyzed/unparsed_source/not_ast_source 状态、语言/扩展名统计、EntityGraph 节点/关系和 resolution 计数、可选 SemanticGraph 统计及 gap list；semantic 命令会更新同一账本。模块级/符号级/运行时观察窗口、所有业务报告引用同一 manifest 仍待补齐。实现与回归由 CI #686/#687 通过。
 
 ## D. Haiku 语义预分析与模型路由
 
@@ -97,11 +97,11 @@ SEMANTIC_PREANALYSIS_ENABLED=false
 
 - [~] F-01 提供 100k/500k/1M LOC 合成基准脚本与手动 workflow；脚本存在，但尚无本次 main 的归档基准结果。
 - [ ] F-02 执行并归档 100k、500k、1M LOC 冷缓存/热缓存基准：吞吐、峰值 RSS、实体数、关系数、缓存复用率。
-- [ ] F-03 增加真实 C/C++ 语料：compile_commands、多 TU、宏 profile、重载、模板、虚调用、函数指针、插件和链接器 map。
+- [~] F-03 已修复 C++ 文件 inventory：支持 `.cxx/.hh/.hxx/.ipp/.tpp/.inl/.cppm/.ixx` 与大写 `.C/.H`，并注册对应 C++ Tree-sitter adapter；真实 compile_commands、多 TU、宏 profile、模板、虚调用、函数指针、插件和链接器 map 语料仍未完成。
 - [ ] F-04 增加真实 COBOL/Mainframe 语料：COPY/REPLACING、CALL 静态/动态、PERFORM THRU、JCL PROC/符号参数、DB2/CICS/VSAM/MQ、调度依赖。
 - [ ] F-05 增加关系图规模测试：百万级节点/千万级边的内存、查询延迟、增量重建和缓存回放。
 - [ ] F-06 增加长任务恢复测试：进程中断、provider 429、部分 shard 失败、checkpoint 恢复、重复执行幂等性。
-- [~] F-07 已对静态 inventory / AST / EntityGraph / SemanticGraph 提供 coverage ledger 和 graph unresolved/ambiguous 统计；真实项目 unknown list、模块/符号级覆盖、运行时观察窗口和端到端覆盖核验仍未完成。
+- [~] F-07 已对静态 inventory / AST / EntityGraph / SemanticGraph 提供 Coverage Ledger 和 graph unresolved/ambiguous 统计；`unparsed_source` 与 `not_ast_source` 分开计算。真实项目 unknown list、模块/符号级覆盖、运行时观察窗口和端到端覆盖核验仍未完成。
 
 ## G. 治理与验收
 
@@ -121,8 +121,9 @@ SEMANTIC_PREANALYSIS_ENABLED=false
 - [x] H-05 检查 main CI run 50628755106：build 成功，测试 71 项中 69 项通过、2 项失败；失败为 Advisor transform snapshot 测试 JSON fixture 换行错误，以及 batch audit 测试把字面反斜杠-n 当作换行分隔符。
 - [x] H-06 修复上述两个测试 fixture（仅修正测试中的换行字面量，不改变生产逻辑）。
 - [x] H-07 本 Action List 与测试修复提交到 main（commit `eeeaef081a5466e2d52e174d147b345a0dc4819a`）。
-- [~] H-08 统一图路径/CLI、分片图合并、语义队列、economy pre-analysis、Advisor handoff 和上下文压缩通过 CI #644–#675；缓存指纹分离和图缓存刷新通过 #673；架构文档和 Action List 通过 #674/#675；Skill symlink hardening 通过 #676；统一 Provider 响应上限通过 #677；重载符号独立身份与 ambiguous call regression 通过 #678；统一响应 Contract 默认测试通过 #679。当前文档更新 #680 和审计报告 #681 仍待验收。此前 #669–#672 的失败均已在后续 main 修复。
+- [~] H-08 统一图路径/CLI、分片图合并、语义队列、economy pre-analysis、Advisor handoff 和上下文压缩通过 CI #644–#675；缓存指纹分离和图缓存刷新通过 #673；架构文档/Action List/测试策略/审计报告通过 #674–#682；Coverage Ledger 源码与 `unparsed_source` 分类及默认回归通过 #686/#687；C++ template/module/uppercase extension inventory 通过 #688；Skill symlink hardening 通过 #676；统一 Provider 响应上限通过 #677；重载符号独立身份与 ambiguous call regression 通过 #678；统一响应 Contract 默认测试通过 #679。此前 #669–#685 的部分失败均已由后续 main 修复；旧失败 commit 不代表当前 main 失败。
 - [ ] H-09 真实仓库运行静态分析+Haiku 前置分析 A/B，量化 token/成本与业务识别质量。
+- [x] H-15 修复 C++ inventory 对 `.cxx/.hh/.hxx/.ipp/.tpp/.inl/.cppm/.ixx` 与大写 `.C/.H` 后缀的遗漏；同步注册 C++ parser adapter、unparsed-source fallback 与 AST parser fingerprint，避免将未发现的文件误判为仓库中不存在。回归与完整 CI 由 #688 通过。
 - [x] H-11 已完成全仓库文件清单、第一方主代码路径、默认/扩展测试、CI、Skills、架构/运行手册和主要 ADR 一致性审计；发现项与未完成项见 `docs/project-audit-2026-12-21.md`。第三方研究材料与上游参考镜像按源快照保留，未当作本项目实现代码改写；完整 npm license inventory/SBOM 仍作为后续供应链任务。
 - [x] H-10 已实现 AST / parser、EntityGraph builder、repository resolution 三层缓存指纹，并新增跨 shard unresolved→resolved 与 graph builder version refresh 回归测试；代码与回归测试由 CI #673 验证通过。
 - [~] H-12 已为 Copilot/Tencent/WorkBuddy 建立 4 Mi 字符公共响应上限；Tencent 在流式累积时提前拒绝，Copilot 在返回前拒绝，公共 Zod Contract 最终兜底。公共 Contract 默认测试由 CI #679 通过；WorkBuddy SSE 超限回归位于扩展测试目录，尚未执行完整扩展套件；Copilot SDK 在 `sendAndWait` 返回前仍会物化其响应，不能称为传输层增量截断。

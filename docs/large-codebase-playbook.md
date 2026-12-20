@@ -10,7 +10,7 @@
 npm run dev -- shard /path/to/repository
 ```
 
-工具自动创建工作区并运行有限清点、分片 AST、实体图和跨片导入合并。可选的 `semantic` 命令导入外部规范证据和静态候选关系。
+工具自动创建工作区并运行有限清点、分片 AST、EntityGraph、统一 CodeEvidenceGraph、有界语义候选队列、Coverage Ledger 和跨片导入合并。可选的 `semantic` 命令导入外部规范证据和静态候选关系。
 
 默认清点上限 100,000 个文件、目录深度 24；每片最多 500 个源码文件，并发 4。可调上限：文件数 1–1,000,000、深度 1–64、分片大小 1–2,000、并发 1–8。单文件最多 5 MiB。
 
@@ -22,7 +22,7 @@ npm run dev -- shard /path/to/repository
 
 工具根据清单 / 模块目录分组，再用 SHA-256 路径前缀拆分超大分组。源码输入哈希或解析器指纹变化时重新解析 AST；产物哈希校验失败时丢弃损坏缓存。全仓库文件清单变化只使受影响解析环境的 EntityGraph 重新计算，未变化 shard 的 AST 可复用。合并时重新构建全局实体图并统计跨片导入。完成 shard 后生成统一 `coverage-ledger.json`，逐文件记录 parsed/syntax_error/parser_error/not_analyzed/unparsed_source/not_ast_source 状态及图关系解析状态；semantic 命令执行后补充 SemanticGraph 覆盖数。
 
-可通过 `npm run dev -- coverage <repo>` 输出覆盖率摘要。该账本用于暴露未解析和未支持范围，不会把 not_ast_source 当成解析完成，也不会将语法或推断边计为 resolved。
+可通过 `npm run dev -- coverage <repo>` 输出覆盖率摘要，添加 `--files` 展开逐文件状态。`unparsed_source` 表示已识别但无可用 AST parser 的源码；`not_ast_source` 表示文档/配置等非源码，不应把两者合并。该账本用于暴露未解析和未支持范围，不会把 not_ast_source 当成解析完成，也不会将语法或推断边计为 resolved。
 
 ## 4. 证据层次
 
@@ -43,7 +43,7 @@ COBOL 分析必须考虑程序入口、CALL / PERFORM、COPY / REPLACING、数�
 
 JCL 分析必须考虑 JOB / EXEC / DD、PROC 展开、符号参数、DISP、COND、IF/THEN/ELSE、调度日历、前后置关系、重跑和检查点。
 
-当前内置 COBOL/JCL 检查器是正则候选提取，不是完整语言前端。不会展开 COPY、解析动态 CALL、求值业务条件、解释 EBCDIC / packed decimal 或展开调度器语义。结果必须由熟悉主机系统的人员核验。清点阶段已识别 BMS / CSD / DDL / DCL / PSB / DBD / 汇编 / 调度器等主机文件类型；由于 Tree-sitter 语法包不含主机语言，分片结果通过 `coverage.unparsedSourceFiles` 记录未纳入 AST 的源码，主机仓库需额外执行 `semantic`。
+当前内置 COBOL/JCL 检查器是正则候选提取，不是完整语言前端。不会展开 COPY、解析动态 CALL、求值业务条件、解释 EBCDIC / packed decimal 或展开调度器语义。结果必须由熟悉主机系统的人员核验。清点阶段已识别 BMS / CSD / DDL / DCL / PSB / DBD / 汇编 / 调度器等主机文件类型；C++ inventory 还识别 `.cxx/.hh/.hxx/.ipp/.tpp/.inl/.cppm/.ixx` 和大写 `.C/.H`；由于 Tree-sitter 语法包不含主机语言，分片结果通过 `coverage.unparsedSourceFiles` 记录未纳入 AST 的源码，主机仓库需额外执行 `semantic`。
 
 ## 6. 覆盖与质量门禁
 

@@ -7,14 +7,14 @@
 
 ## 1. 仓库清单
 
-本次 GitHub recursive tree 未截断，清点到 366 个 tracked blobs：
+本次 GitHub recursive tree 未截断，清点到 369 个 tracked blobs：
 
 | 范围 | 文件数 | 审计方式 |
 |---|---:|---|
-| `src/` | 63 | 按模块清点；重点复核 CLI、Provider、Contract、Scanner、AST/EntityGraph/CodeEvidenceGraph、SemanticGraph、分片缓存、业务抽取、Advisor、存储/锁与转换链路 |
-| `test/` | 51 | 检查默认与扩展测试分层、关键缺陷回归和实际 CI 验收状态 |
-| 第一方 Markdown 文档 | 36 | README、架构、现代化流程、运行手册、测试策略、风险和 ADR |
-| 全部 `docs/` Markdown | 113 | 包含研究和参考目录 |
+| `src/` | 64 | 按模块清点；重点复核 CLI、Provider、Contract、Scanner、AST/EntityGraph/CodeEvidenceGraph、SemanticGraph、分片缓存、业务抽取、Advisor、存储/锁与转换链路 |
+| `test/` | 52 | 检查默认与扩展测试分层、关键缺陷回归和实际 CI 验收状态 |
+| 第一方 Markdown 文档 | 37 | README、架构、现代化流程、运行手册、测试策略、风险和 ADR |
+| 全部 `docs/` Markdown | 114 | 包含研究和参考目录 |
 | `docs/reference/` | 119 个文件 | 源仓库、固定版本、镜像与许可边界抽查 |
 | `docs/research/` | 47 个文件 | 作为研究材料保留，不作为产品代码 |
 | `skills/` | 20 | 工作流与能力定义、启用状态和依赖关系 |
@@ -35,6 +35,8 @@
 | P2 | WorkBuddy SSE 行、事件和最终响应可持续增长 | 增加事件/行缓存和最终响应上限，超限时 abort 并取消 reader | 扩展回归测试；在 `test/extended/tencent.test.ts` |
 | P2 | Copilot/Tencent/WorkBuddy Provider 缺少统一公共响应上限 | Contract 统一限制 4 Mi 字符；Tencent 流式累积时提前拒绝，Copilot 在结果返回前拒绝，WorkBuddy 使用同一上限 | Provider cap 代码 CI #677 成功；默认 Contract 回归待新 CI 验收 |
 | P2 | 分片缓存只区分源码、parser 和 resolution，图构建规则升级可能误用旧图缓存 | 新增独立 EntityGraph builder fingerprint；图规则变化时重用 AST、重建 EntityGraph 并刷新 checkpoint | 跨 shard 解析变化和 builder 版本回归；CI #673 成功 |
+| P1 | Coverage Ledger 将不支持 AST 的 JCL/COBOL 源码误标为普通非源码 | 按 unsupported extension 分类为 `unparsed_source`，真正文档/配置才为 `not_ast_source`；加入 `coverage --files`，semantic 命令同步账本 | Coverage Ledger regression；CI #686/#687 成功 |
+| P1 | Scanner 忽略 `.cxx/.hh/.hxx`、C++ 模板/模块扩展和大写 `.C/.H`，可能漏掉 C++ 文件 | 扩展 scanner 白名单、Language Adapter registry、AST unparsed fallback 与 parser fingerprint；`.C/.H` 归一化为 C++ `.cpp/.hpp` | scanner regression；CI #688 成功 |
 | P2 | CLI、架构图、时序图、工作流说明和测试策略没有及时反映统一图、Economy queue、C++ 试点和扩展测试边界 | 更新 README、架构图、时序图、现代化流程、ADR-0003/0004/0008、ADR-0018、测试策略、Action List 和第三方说明 | 文档提交 CI #674/#675 成功 |
 
 ### 修复的能力边界
@@ -52,6 +54,7 @@
 3. COBOL/JCL 仍有重要缺口：COPY REPLACING、动态 CALL、PERFORM THRU、JCL PROC/符号参数、DB2/CICS/VSAM/MQ 与调度器关系需要真实 parser / compiler / scheduler evidence。
 4. C/C++ 的一个 `compile_commands.json` 只代表一个构建数据库，不代表所有平台、宏 profile、客户配置或链接入口。当前 Clang 前端是显式调用的单翻译单元语义快照，不是自动构建矩阵。
 5. C/C++ 插件参数现在 fail-closed，但仍信任显式配置的 `CLANGXX` 可执行文件及其所在环境；若该二进制不可信，参数过滤不能建立工具链信任。
+6. C++ scanner 已支持 `.cxx/.hh/.hxx/.ipp/.tpp/.inl/.cppm/.ixx` 与大写 `.C/.H` 后缀，语言适配器将它们映射到 C++ grammar；这仍不代表模板、模块语义或编译矩阵已完成。
 
 ### 3.2 大型项目规模与长任务
 
@@ -84,6 +87,7 @@
 
 - 默认 `shard` 现在会生成 CodeEvidenceGraph 和 Semantic Analysis Queue，而不只是 AST / EntityGraph。
 - `graph neighbors|impact|path` 是独立查询入口；`semantic` 是可选语义证据增强。
+- `coverage` 命令读取统一 Coverage Ledger，`--files` 可查看逐文件状态；`unparsed_source` 与 `not_ast_source` 明确区分。
 - 当前有 COBOL record 和受限 C++ 转换试点，不应继续写成只有 COBOL 转换命令；两者均不等于完整代码迁移或行为等价。
 - ADR-0003 的默认入口产物、ADR-0004 的 Skill symlink 检查、ADR-0008 的 BusinessLogicDefinition 工作流接入状态、测试默认/扩展分层均已澄清。
 - 文档说明 Copybook、调用绑定、Clang 前端和百万 LOC 支持的实际限制，避免把 schema 支持或有 CLI 入口误写成已完成语义覆盖。
@@ -114,8 +118,10 @@
 - #677：公共 Provider 响应字符上限代码成功。
 - #678：重载符号独立身份与 ambiguous call regression 成功。
 - #679：统一响应 Contract 默认测试成功。
-- #680：测试策略与 ADR 更新的文档 CI 正在执行。
-- #681：本审计报告提交触发的 CI 已排队/待运行。
+- #680：测试策略与 ADR 更新的文档 CI 成功。
+- #681/#682：审计报告与 Action List 更新的 CI 成功。
+- #686/#687：Coverage Ledger 实现、逐文件未解析状态分类和回归测试成功。
+- #688：C++ 文件 inventory 扩展与回归测试成功。
 
 ## 7. 审计结论
 

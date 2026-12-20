@@ -55,6 +55,7 @@ sequenceDiagram
   Merge->>CodeGraph: buildCodeEvidenceGraph(全局 EntityGraph)
   CodeGraph->>Queue: 生成 unresolved / ambiguous / inferred / syntactic 候选
   Merge->>Coverage: 汇总 inventory / AST file status / relation resolution / exclusions / gaps
+  Note over Coverage: coverage --files 可按路径审查逐文件状态
   Merge->>Cache: 写 ast.json、entities.json、code-evidence-graph.json、semantic-queue.json、coverage-ledger.json 与 shard manifest
   Merge-->>CLI: cacheHits / rebuiltShards / graphRefreshes / cross-shard imports / coverage
   CLI->>WS: 更新 task 状态与证据检查项

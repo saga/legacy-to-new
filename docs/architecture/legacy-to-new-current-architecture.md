@@ -110,9 +110,9 @@ flowchart TB
 | 层 | 主要实现 | 当前职责 | 当前限制 |
 |---|---|---|---|
 | CLI / 工作流 | `src/cli.ts`、`skills/workflows/legacy-modernization/SKILL.md` | 串联阶段、校验前置条件、持有工作区写锁 | 一次一个 CLI 写入命令；不负责跨主机调度 |
-| 发现与分片 | `src/discovery/scanner.ts`、`shards.ts` | 清点、分片、增量 AST checkpoint、汇总覆盖 | 依据目录/manifest 与路径哈希切片，不是业务交易切片 |
+| 发现与分片 | `src/discovery/scanner.ts`、`shards.ts` | 清点、分片、增量 AST checkpoint、汇总覆盖 | 依据目录/manifest 与路径哈希切片，不是业务交易切片；C++ 扫描包含 `.cxx/.hh/.hxx/.ipp/.tpp/.inl/.cppm/.ixx` 与大写 `.C/.H` 后缀 |
 | AST / EntityGraph | `src/discovery/ast.ts`、`entity-graph.ts` | 语法声明、相对导入、双引号 C/C++ include、同文件词法作用域调用绑定、直接导入名称候选 | inferred / ambiguous / unresolved 仍保留；不含宏、虚派发、函数指针和完整编译器解析 |
-| 统一证据图 / Coverage Ledger / Economy Queue | `src/discovery/evidence-graph.ts`、`coverage-ledger.ts`、`semantic-queue.ts`、`src/modernization/semantic-preanalysis.ts` | 统一查询、同一覆盖账本、语义候选包与缓存 | 账本按文件、语言和关系解析状态记录静态覆盖；还不是跨模块、运行时观察窗口或完整分析 manifest |
+| 统一证据图 / Coverage Ledger / Economy Queue | `src/discovery/evidence-graph.ts`、`coverage-ledger.ts`、`semantic-queue.ts`、`src/modernization/semantic-preanalysis.ts` | 统一查询、同一覆盖账本、语义候选包与缓存 | 账本按文件、语言和关系解析状态记录静态覆盖；`coverage --files` 可查看每文件状态；还不是跨模块、运行时观察窗口或完整分析 manifest |
 | SemanticGraph | `src/semantic/graph.ts` | 补充主机、SQL、编译器/LSP/运行时等证据 | 当前是可选单次构建，未做全仓库分片持久化；多种外部证据仍需手动导入 |
 | Business Function | `src/modernization/business-function-extraction.ts`、`business-reverse-engineering.ts` | 预建关系索引、有界批量请求、逐单元来源校验与 checkpoint、增量业务综合 | 最多 10,000 个单元；最多 4 units/request；超长单元按行拆片但整体保持 partial；单行超限仍 skipped-large |
 | Specialist Agents | `src/modernization/service.ts` | Assessment 4 角色、Planning 3 角色，各自独立请求后综合 | 输入为有界、按角色采样证据；不是全仓库代码审阅 |

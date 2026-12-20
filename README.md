@@ -49,7 +49,7 @@ COBOL / Copybook 已接入项目自有 Tree-sitter WASM 语法（语法源码为
 |---|---|
 | `npm run dev -- shard <仓库>` | 默认入口：清点、分片、AST 和依赖图 |
 | `npm run dev -- graph neighbors|impact <仓库> <节点 ID>` | 查询统一证据图的有界邻居或影响范围 |
-| `npm run dev -- coverage <仓库>` | 查看同一份 inventory / AST / EntityGraph / SemanticGraph coverage ledger |
+| `npm run dev -- coverage <仓库> [--files]` | 查看同一份 inventory / AST / EntityGraph / SemanticGraph coverage ledger；`--files` 展开逐文件状态 |
 | `npm run dev -- graph path <仓库> <起点 ID> <终点 ID>` | 查询有界最短证据路径，并返回搜索预算 / 截断状态 |
 | `npm run dev -- semantic <仓库>` | 构建可选语义证据图，并合并统一证据图 |
 | `npm run dev -- cpp-semantic <仓库> <翻译单元.cpp...>` | 使用 compile_commands.json 执行 Clang C++ 语义解析 |
@@ -82,9 +82,9 @@ COBOL / Copybook 已接入项目自有 Tree-sitter WASM 语法（语法源码为
 
 ## 统一代码证据图与 Economy 预分析
 
-`shard` 会在 EntityGraph 与可选 SemanticGraph 之上生成项目内 CodeEvidenceGraph，支持节点/路径索引、受限邻居和最短路径查询。语法调用点会尝试做保守绑定：同文件、词法作用域唯一目标可以标记为 resolved；直接导入文件中的唯一名称匹配只标记为 inferred；多候选为 ambiguous；无法确认的保留 unresolved。C/C++ 双引号 include 会按包含文件目录查找；系统头文件、宏、函数指针和虚派发仍需要编译器或更强证据。
+`shard` 会在 EntityGraph 与可选 SemanticGraph 之上生成项目内 CodeEvidenceGraph，支持节点/路径索引、受限邻居和最短路径查询。语法调用点会尝试做保守绑定：同文件、词法作用域唯一目标可以标记为 resolved；直接导入文件中的唯一名称匹配只标记为 inferred；多候选为 ambiguous；无法确认的保留 unresolved。C/C++ 双引号 include 会按包含文件目录查找；扫描器识别 `.c/.cc/.cpp/.cxx/.C`、`.h/.hh/.hpp/.hxx/.H`、`.ipp/.tpp/.inl` 和 `.cppm/.ixx`。系统头文件、宏、函数指针和虚派发仍需要编译器或更强证据。
 
-每次 `shard` 都会生成 `coverage-ledger.json`，记录文件 inventory、AST 每文件状态、EntityGraph 关系解析状态、排除/截断原因及当前语义缺口；`semantic` 执行后会在同一账本上追加 SemanticGraph 覆盖信息。可通过 `npm run dev -- coverage <仓库>` 查看摘要。静态分析会把 unresolved、ambiguous、inferred 和语法调用点整理成有界 evidence packets。只有 `.legacy-modernization/agent-routing.json` 或相应 `<PROVIDER>_MODEL_ECONOMY` 明确配置低成本模型后，Business 阶段才会调用 Economy 预分析；未配置时不会自动调用主模型。模型结果只能作为待复核候选，不能自动确认业务事实。详见 [ADR-0018](docs/adr/0018-deterministic-code-evidence-graph-and-economy-preanalysis.md) 和 [静态分析 Action List](docs/static-analysis-graph-action-list.md)。
+每次 `shard` 都会生成 `coverage-ledger.json`，记录文件 inventory、AST 每文件状态、EntityGraph 关系解析状态、排除/截断原因及当前语义缺口；`semantic` 执行后会在同一账本上追加 SemanticGraph 覆盖信息。可通过 `npm run dev -- coverage <仓库>` 查看摘要，追加 `--files` 可查看逐文件状态。静态分析会把 unresolved、ambiguous、inferred 和语法调用点整理成有界 evidence packets。只有 `.legacy-modernization/agent-routing.json` 或相应 `<PROVIDER>_MODEL_ECONOMY` 明确配置低成本模型后，Business 阶段才会调用 Economy 预分析；未配置时不会自动调用主模型。模型结果只能作为待复核候选，不能自动确认业务事实。详见 [ADR-0018](docs/adr/0018-deterministic-code-evidence-graph-and-economy-preanalysis.md) 和 [静态分析 Action List](docs/static-analysis-graph-action-list.md)。
 
 ## 验证
 
