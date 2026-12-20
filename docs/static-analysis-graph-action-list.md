@@ -30,9 +30,9 @@
 
 ## B. 统一代码证据图（Graphify 方法的项目内实现）
 
-- [~] B-01 统一 EntityGraph 与 SemanticGraph 的实体身份、关系类型、证据来源和查询接口。当前两套 schema 并存，存在重复表达和实体映射缺口。
-- [ ] B-02 建立统一节点模型：repository、module/package、file、symbol、type、function、variable、table、column、job、program、copybook、queue、API、external dependency。
-- [ ] B-03 建立统一边模型：contains、defines、references、calls、imports、inherits、implements、reads、writes、publishes、subscribes、schedules、triggers、data-flow、controls、configured-by。
+- [~] B-01 已新增项目内 CodeEvidenceGraph 适配层，统一 EntityGraph 与 SemanticGraph 的实体身份、关系类型和 provenance，并保留两套原始图作为输入；尚未迁移为单一底层 schema。
+- [~] B-02 已统一 repository/file/symbol/package/external/service/table/database/file_resource/queue/job/program/copybook 等节点类型；module/type/function/variable/column/API 的独立节点提取仍未实现。
+- [~] B-03 已统一 contains/references/calls/imports/depends_on/inherits/implements/reads_data/writes_data/publishes/subscribes/schedules/triggers 等关系类型；defines/data-flow/controls/configured-by 尚缺可靠提取器。
 - [~] B-04 CodeEvidenceGraph 已为节点/边保存来源、解析器/证据类型、路径/行号、置信度及 EXTRACTED/RESOLVED/INFERRED/RUNTIME_OBSERVED 分类；源码 revision/hash 和 UNKNOWN 边的完整覆盖仍待补齐。
 - [~] B-05 已提供按名称/路径/入边/出边索引及有界邻居遍历，可按关系类型过滤；多跳路径、模块子图和影响范围分析仍待补齐。
 - [ ] B-06 改进调用解析：同文件/跨文件符号绑定、命名空间/作用域、重载、宏、函数指针、虚调用、动态注册和外部入口分别记录解析状态；不能把 unresolved target 伪装成已解析调用。
@@ -40,7 +40,7 @@
 - [~] B-08 已生成稳定排序、schema version 固定的 `.legacy-modernization/code-evidence-graph.json`，并导出查询 API；artifact 仍含节点/边来源元数据，尚未提供独立 CLI 查询命令。
 - [ ] B-09 支持增量图更新：以文件内容 hash、解析器版本和配置指纹为输入，只重建变更文件及受影响边；删除文件时清理孤立节点/边。
 - [ ] B-10 支持分片图持久化/合并，避免百万行仓库每次都把全量实体和关系一次性物化在单个 Node.js 进程。当前 AST shard 可复用，但 EntityGraph 全局仍整体重建。
-- [ ] B-11 明确禁止依赖 Graphify 包、CLI、服务或运行时；Graphify 仅作为实现研究参考，建立许可证/来源归属清单。
+- [~] B-11 当前 package.json 未引入 Graphify 包，代码不调用其 CLI/服务；复刻参考代码的许可证与归属审查清单尚待建立。
 
 ## C. 确定性前置分析与遗留风险考古
 
