@@ -121,9 +121,9 @@ SEMANTIC_PREANALYSIS_ENABLED=false
 - [x] H-05 检查 main CI run 50628755106：build 成功，测试 71 项中 69 项通过、2 项失败；失败为 Advisor transform snapshot 测试 JSON fixture 换行错误，以及 batch audit 测试把字面反斜杠-n 当作换行分隔符。
 - [x] H-06 修复上述两个测试 fixture（仅修正测试中的换行字面量，不改变生产逻辑）。
 - [x] H-07 本 Action List 与测试修复提交到 main（commit `eeeaef081a5466e2d52e174d147b345a0dc4819a`）。
-- [~] H-08 前一轮修复提交 `72c48ef` 的 CI run #610 已通过；本轮统一图路径/CLI、分片图合并、缓存指纹、语义队列、economy pre-analysis、Advisor handoff 和上下文压缩已通过连续 CI（#644–#653）。当前代码与 ADR 的 CI #653 已成功；后续 Action List 文档提交触发的 #654 及本次状态更新触发的后续 run 尚待完成。中间提交 #616–#643 的失败均已在后续 main 修复，不作为当前代码失败依据。
+- [~] H-08 前一轮统一图路径/CLI、分片图合并、缓存指纹、语义队列、economy pre-analysis、Advisor handoff 和上下文压缩已通过连续 CI（#644–#655）。本轮缓存策略代码提交 `9d09d32` 的 CI #656 正在执行；Action List 状态提交触发的后续 CI 也待执行。中间提交的失败均已在后续 main 修复，不作为当前代码失败依据。
 - [ ] H-09 真实仓库运行静态分析+Haiku 前置分析 A/B，量化 token/成本与业务识别质量。
-- [x] H-10 修复分片缓存过度失效：跨文件解析环境指纹变化不再强制重新解析未变化 shard 的 AST；缓存 AST 复用后重算 EntityGraph、更新图缓存与 checkpoint，并记录 graphRefreshes。新增回归测试覆盖先 unresolved、后新增目标文件的跨 shard import 解析。
+- [~] H-10 已实现分片缓存的 AST/EntityGraph 两阶段失效策略，并新增跨 shard unresolved→resolved 回归测试；代码提交 `9d09d32` 的 CI #656 正在执行，待通过后验收。
 
 ## 本轮审计结论
 
