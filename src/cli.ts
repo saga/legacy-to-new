@@ -152,7 +152,7 @@ function printHelp(): void {
     "  npm run dev -- migrate <仓库路径>        显式升级现有工作区到当前工作流版本",
     "  npm run dev -- semantic <仓库路径>       可选：叠加编译器、LSP、运行时和主机系统证据",
     "  npm run dev -- cpp-semantic <仓库路径> <翻译单元.cpp...> [--compilation-database 路径] [--clang clang++] [--command-index N] 运行 Clang 语义解析",
-    "  npm run dev -- business <仓库路径>       审计遗留风险并反向工程五项 AS-IS 业务 artifacts",
+    "  npm run dev -- business <仓库路径>       审计风险、增量抽取 Business Function 并合并五项 AS-IS 业务 artifacts",
     "  npm run dev -- baseline import <仓库> phase-a|phase-b <run.json> 导入脱敏、版本固定的行为基线",
     "  npm run dev -- baseline compare <仓库> phase-a|phase-b <candidate.json> 执行新旧行为差异比较",
     "  npm run dev -- review advisor business|assessment|plan <仓库路径> 基于当前 artifacts 重新执行 multiple-eyes review",
@@ -282,7 +282,7 @@ async function runDiscovery(root: string): Promise<void> {
   const state = await initializeWorkspace(root, workflow);
   await invalidateTasksFrom(state, "preflight-review",
     "源码清点、AST 或关系图重新生成，必须重新填写并批准预检。",
-    ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_ARTIFACTS.json", "semantic-graph.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
+    ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_ARTIFACTS.json", "semantic-graph.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
   const logger = new RunLogger(root, { command: "discover", workflowVersion: workflow.version });
   try {
     await logger.emit("run.started", { command: "discover", workflowVersion: workflow.version });
@@ -321,7 +321,7 @@ async function runShardedDiscovery(root: string, parsed: ParsedArgs): Promise<vo
   const state = await initializeWorkspace(root, workflow);
   await invalidateTasksFrom(state, "preflight-review",
     "源码清点、AST 或关系图重新生成，必须重新填写并批准预检。",
-    ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_ARTIFACTS.json", "semantic-graph.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
+    ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_ARTIFACTS.json", "semantic-graph.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
   const logger = new RunLogger(root, { command: "shard", workflowVersion: workflow.version });
   try {
     await logger.emit("run.started", {
@@ -421,7 +421,7 @@ async function runSemantic(root: string): Promise<void> {
     await invalidateTasksFrom(state, "business-reverse-engineering",
       "语义证据重新生成；业务 Claim 和来源追踪依赖的输入已变化，必须重新执行并审批业务反向工程。",
       ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
-        "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_ARTIFACTS.json",
+        "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_ARTIFACTS.json",
         "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
     await writeWorkspaceArtifact(state, "semantic-graph.json", output);
     await logger.emit("artifact.written", {
@@ -478,7 +478,7 @@ async function rerunAdvisorReview(root: string, stage: AdvisorReviewStage): Prom
   const names: Record<AdvisorReviewStage, string[]> = {
     business: [
       "BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
-      "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_ARTIFACTS.json", "LEGACY_HAZARDS.json",
+      "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_ARTIFACTS.json", "LEGACY_HAZARDS.json",
       "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json",
     ],
     assessment: [
@@ -555,7 +555,7 @@ async function runBusinessReverseEngineering(
     await invalidateTasksFrom(state, step.id,
       "业务反向工程产物重新生成；必须重新审核并重新评估现代化路径。",
       ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
-        "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_ARTIFACTS.json",
+        "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_ARTIFACTS.json",
         "LEGACY_HAZARDS.json", "LEGACY_HAZARDS.md",
         "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
     await startTask(state, step.id);
@@ -570,6 +570,7 @@ async function runBusinessReverseEngineering(
     const result = await createBusinessReverseEngineeringArtifacts(
       root, snapshot, ast, entities, execution.provider, stageConfig, semanticGraph,
     );
+    await writeWorkspaceArtifact(state, "BUSINESS_FUNCTIONS.json", result.functionManifestText);
     for (const name of [
       "BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
       "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md",
@@ -580,7 +581,9 @@ async function runBusinessReverseEngineering(
         : name === "BUSINESS_TRACEABILITY.json" ? "business-traceability-written"
         : name === "BUSINESS_SCENARIOS.md" ? "business-scenarios-written"
         : "business-gaps-written";
-      await markCheckDone(state, step.id, checkId, [".legacy-modernization/" + name, skill.path]);
+      const evidence = [".legacy-modernization/" + name, skill.path];
+      if (name === "BUSINESS_TRACEABILITY.json") evidence.push(".legacy-modernization/BUSINESS_FUNCTIONS.json");
+      await markCheckDone(state, step.id, checkId, evidence);
     }
     const manifestText = JSON.stringify(result.manifest, null, 2) + "\n";
     await writeWorkspaceArtifact(state, "BUSINESS_ARTIFACTS.json", manifestText);
@@ -594,7 +597,7 @@ async function runBusinessReverseEngineering(
     await markCheckDone(state, step.id, "uncertainty-register-written", [audit.uncertaintyPath]);
     const advisorInputs = await loadAdvisorInputs(root, [
       "BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
-      "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_ARTIFACTS.json",
+      "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_ARTIFACTS.json",
       "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json", "LEGACY_HAZARDS.json",
     ]);
     const advisor = await runAdvisorMultiEyesReview(
@@ -627,6 +630,10 @@ async function runBusinessReverseEngineering(
     await logger.emit("run.completed", { durationMs: Date.now() - startedAt,
       logPath: ".legacy-modernization/" + logger.path });
     console.log("五项业务 artifacts 已生成并通过结构校验；覆盖状态：" + result.manifest.coverage.status);
+    console.log("Business Function 增量抽取：" + result.functionManifest.stats.units + " 个单元，" +
+      result.functionManifest.stats.generated + " 新抽取，" + result.functionManifest.stats.reused +
+      " 复用，" + result.functionManifest.stats.skippedLarge + " 超长未抽取，" +
+      result.functionManifest.stats.removed + " 删除/重命名候选；索引 BUSINESS_FUNCTIONS.json。");
     if (result.manifest.coverage.status === "partial") {
       console.log("注意：本次模型上下文或静态证据存在抽样限制，不能将结果视为全量业务理解。请先检查 BUSINESS_ARTIFACTS.json 和 BUSINESS_GAPS.md。");
     }
@@ -744,7 +751,8 @@ async function recordApproval(
       await verifyLegacyHazards(root);
       await assertPreservationExceptionsSettled(root);
       const verified = await verifyBusinessArtifacts(root);
-      if (!verified.manifest.artifactDigests["BUSINESS_CONTEXT.md"] ||
+      if (!verified.manifest.artifactDigests["BUSINESS_FUNCTIONS.json"] ||
+          !verified.manifest.artifactDigests["BUSINESS_CONTEXT.md"] ||
           !verified.manifest.artifactDigests["BUSINESS_LOGIC.md"] ||
           !verified.manifest.artifactDigests["BUSINESS_TRACEABILITY.json"] ||
           !verified.manifest.artifactDigests["BUSINESS_SCENARIOS.md"] ||
