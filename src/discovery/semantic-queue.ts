@@ -1,7 +1,5 @@
 import { createHash } from "node:crypto";
-import { realpath } from "node:fs/promises";
 import { createSafeRootFileReader, type SafeRootFileReader } from "../storage/safe-read.js";
-import { resolve } from "node:path";
 import type { CodeEvidenceGraph, CodeEvidenceNode, CodeEvidenceEdge, EvidenceProvenance } from "./evidence-graph.js";
 import { redactSensitiveValues } from "./scanner.js";
 import { writeWorkspaceFile } from "../storage/artifacts.js";
@@ -131,7 +129,6 @@ function collectCandidates(graph: CodeEvidenceGraph): CandidateDraft[] {
 }
 
 async function readExcerpt(
-  rootReal: string,
   path: string,
   line: number,
   cache: Map<string, string[]>,
@@ -166,8 +163,7 @@ export async function buildSemanticAnalysisQueue(
   options: Partial<SemanticQueueLimits> = {},
 ): Promise<SemanticAnalysisQueue> {
   const limits = { ...DEFAULT_LIMITS, ...options };
-  const rootReal = await realpath(resolve(rootPath));
-  const readSource = await createSafeRootFileReader(rootReal);
+  const readSource = await createSafeRootFileReader(rootPath);
   const drafts = collectCandidates(graph);
   const selected = drafts.slice(0, limits.maxCandidates);
   const nodesById = new Map(graph.nodes.map((node) => [node.id, node]));
@@ -200,7 +196,7 @@ export async function buildSemanticAnalysisQueue(
     }
     let sourceExcerpts: SemanticSourceExcerpt[] = [];
     for (const [path, line] of [...excerptRefs.entries()].slice(0, limits.maxExcerptFiles)) {
-      const excerpt = await readExcerpt(rootReal, path, line, excerptCache, limits.maxSourceFilesRead, readSource);
+      const excerpt = await readExcerpt(path, line, excerptCache, limits.maxSourceFilesRead, readSource);
       if (excerpt) sourceExcerpts.push(excerpt);
     }
     let packetProvenance = provenance;
