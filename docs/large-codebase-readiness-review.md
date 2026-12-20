@@ -111,7 +111,7 @@ Advisor 输入现在先脱敏，再切成单项最多 18,000 字符、每批最�
 
 ### P1 — Specialist 摘要预算仍需按完整 finding 边界裁剪
 
-SpecialistMemoSchema 现在对 summary、findings、risks、evidence 条数、字段长度、unknowns 和 followUpEvidence 都设置了 schema 上限；generateForPurpose() 对结构化和非结构化输出统一应用 maxSummaryChars。这样避免无限长 memo，但当前字符预算是在结构化结果序列化后执行，若预算截断落在 JSON 中间，综合 Agent 看到的是带 truncated 标记的文本片段，而不是可再次解析的完整 JSON。下一步可改成按完整 finding 边界裁剪并显式记录 omitted counts / digest。
+SpecialistMemoSchema 现在对 summary、findings、risks、evidence 条数、字段长度、unknowns 和 followUpEvidence 都设置了 schema 上限；generateForPurpose() 对结构化输出使用 boundedStructuredSummary()，优先裁剪 evidence 和低优先级数组，再缩短长字段，保持 JSON 可解析，并通过 _summaryBudget 记录各字段省略数量。输入/输出 digest 仍由 Agent request 日志保存。当前缺少更细的 token 预算和对遗漏内容的独立摘要，但不再从 JSON 中间做字符截断。
 
 ### P1 — 当前工作流仍缺少完整端到端现代化闭环
 
@@ -127,7 +127,7 @@ Workflow 中以下重要步骤仍是 disabled：
 
 ### P2 — 测试数量不是容量测试
 
-截至本次加固提交，CI 的 116 个测试通过；覆盖类型、单元、workspace 并发、COBOL 语料、分段来源行范围、批量 Business Function checkpoint、Advisor 分批 / 429 retry / profile 模型选择和硬上限 fail-closed。仍没有 100k / 500k / 1M LOC 合成仓库压力测试、百万函数单元性能测试、千万关系边内存测试、长时间 Provider 限流/恢复测试或真实 Advisor 大输入覆盖率测试。当前没有测得的 throughput / peak RSS / cost-per-function 指标，不能根据 116 个单测通过推断百万行吞吐能力。
+截至本次加固提交，CI 的 118 个测试通过；覆盖类型、单元、workspace 并发、COBOL 语料、分段来源行范围、批量 Business Function checkpoint、Advisor 分批 / 429 retry / profile 模型选择和硬上限 fail-closed。仍没有 100k / 500k / 1M LOC 合成仓库压力测试、百万函数单元性能测试、千万关系边内存测试、长时间 Provider 限流/恢复测试或真实 Advisor 大输入覆盖率测试。当前没有测得的 throughput / peak RSS / cost-per-function 指标，不能根据 118 个单测通过推断百万行吞吐能力。
 
 ## 4. Sub-agent 与 Advisor 的能力判断
 
@@ -173,7 +173,7 @@ Workflow 中以下重要步骤仍是 disabled：
 2. 为 shard、Business Function、module/transaction family 建立持久化任务队列、可恢复 lease 和 fencing token；本机工作区锁继续保留为单机保护，但不能承担多机协调。
 3. Advisor 已按字符预算分批并记录 coverage；仍需模块/交易族语义分组、遗漏项追踪，以及跨批次 challenge / synthesis。
 4. Advisor 支持 role-specific requested worker model，并记录实际返回模型；provider/model family/version 的真实隔离与证明仍依赖 Advisor service。
-5. SpecialistMemo 已增加 schema 数量/字段上限并应用 maxSummaryChars；下一步应按完整 finding 边界裁剪，保留 omitted counts / digest。
+5. SpecialistMemo 已增加 schema 数量/字段上限，并按结构边界裁剪为合法 JSON；_summaryBudget 记录字段省略数量，仍可增加 token 级预算和遗漏摘要。
 6. 开启并实现 system mapping、baseline capture、characterization tests 和 independent verification；完整现代化路径必须有旧系统行为证据，而不只是静态源码结构。
 
 ### P2：图和语言适配能力
