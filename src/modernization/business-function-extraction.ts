@@ -258,7 +258,7 @@ function makeStableUnitId(key: string): string {
   return "BF-" + sha256(key).slice(0, 18);
 }
 
-async function readDiscoveredFile(rootPath: string, relativePath: string): Promise<Uint8Array> {
+async function readDiscoveredFile(rootPath: string, relativePath: string): Promise<Buffer> {
   const root = await realpath(resolve(rootPath));
   const absolute = resolve(root, relativePath);
   const rel = relative(root, absolute);
