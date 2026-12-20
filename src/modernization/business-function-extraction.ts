@@ -15,25 +15,25 @@ import { readArtifact, readWorkspaceFile, writeWorkspaceFile } from "../storage/
 export const BusinessFunctionItemSchema = z.object({
   id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$/),
   kind: z.enum(["capability", "process", "rule", "calculation", "state", "entity", "scenario", "interface", "data-object", "job"]),
-  title: z.string().min(1),
-  description: z.string().min(1),
+  title: z.string().min(1).max(300),
+  description: z.string().min(1).max(4_000),
   status: z.enum(["observed", "documented", "inferred", "conflict", "unknown"]),
   sourceRefs: z.array(z.object({
-    path: z.string().min(1),
+    path: z.string().min(1).max(500),
     evidenceType: z.enum(["code", "document", "data", "test", "runtime", "interface", "job"]),
-    symbol: z.string().optional(),
+    symbol: z.string().max(500).optional(),
     startLine: z.number().int().positive().optional(),
     endLine: z.number().int().positive().optional(),
-    note: z.string().optional(),
-  }).strict()),
-  relatedIds: z.array(z.string()),
-  openQuestions: z.array(z.string()),
+    note: z.string().max(2_000).optional(),
+  }).strict()).max(20),
+  relatedIds: z.array(z.string().max(128)).max(100),
+  openQuestions: z.array(z.string().max(2_000)).max(80),
 }).strict();
 
 export type BusinessFunctionItem = z.infer<typeof BusinessFunctionItemSchema>;
 
 const extractionSchema = z.object({
-  summary: z.string().min(20),
+  summary: z.string().min(20).max(20_000),
   businessItems: z.array(BusinessFunctionItemSchema).max(40),
 }).strict();
 
@@ -798,9 +798,19 @@ async function extractUnitBatch(
     model: config.model,
     timeoutMs: config.timeoutMs,
   };
-  const generated = await generateStructuredOutput(
-    provider, request, batchExtractionSchema, "legacy-business-function-batch-extraction",
-  );
+  let generated: Awaited<ReturnType<typeof generateStructuredOutput<z.infer<typeof batchExtractionSchema>>>>;
+  try {
+    generated = await generateStructuredOutput(
+      provider, request, batchExtractionSchema, "legacy-business-function-batch-extraction",
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.startsWith("模型输出不是有效 JSON") ||
+        message.startsWith("模型输出不符合结构化 Contract")) {
+      throw new BatchExtractionContractError("批量输出结构无效：" + message);
+    }
+    throw error;
+  }
   const expected = new Map(units.map((unit) => [unit.id, unit]));
   const receivedIds = generated.data.results.map((item) => item.unitId);
   if (receivedIds.length !== units.length || new Set(receivedIds).size !== units.length ||
