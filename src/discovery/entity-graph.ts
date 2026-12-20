@@ -59,11 +59,11 @@ function resolveRelativeImport(fromPath: string, specifier: string, paths: Set<s
   return undefined;
 }
 
-export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot): EntityGraph {
+export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, resolutionFiles: readonly ScannedFile[] = snapshot.files): EntityGraph {
   const entities = new Map<string, KnowledgeEntity>();
   const relations = new Map<string, KnowledgeRelation>();
   const aliasIndex: Record<string, string[]> = {};
-  const paths = new Set(snapshot.files.map((file) => file.path));
+  const paths = new Set(resolutionFiles.map((file) => file.path));
   const fileIds = new Map<string, string>(), symbolIds = new Map<string, string>();
   const addEntity = (entity: KnowledgeEntity): void => {
     entities.set(entity.id, entity);
@@ -83,6 +83,15 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot):
       provenance: { method: "manifest", confidence: "high" } });
   }
 
+  const ensureFileEntity = (path: string): string => {
+    const existing = fileIds.get(path);
+    if (existing) return existing;
+    const id = stableId("file", path);
+    fileIds.set(path, id);
+    addEntity({ id, type: "file", name: path, aliases: [], description: "Referenced source file.",
+      source: { path, parser: "file-inventory" }, provenance: { method: "manifest", confidence: "high" } });
+    return id;
+  };
   for (const parsed of ast.files) {
     const sourceId = fileIds.get(parsed.path);
     if (!sourceId) continue;
@@ -103,7 +112,7 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot):
         ? resolveCopybook(parsed.path, item.specifier, paths)
         : resolveRelativeImport(parsed.path, item.specifier, paths);
       if (resolvedPath) {
-        const targetId = fileIds.get(resolvedPath);
+        const targetId = ensureFileEntity(resolvedPath);
         if (targetId) addRelation({ id: stableId("rel", sourceId + ":imports:" + targetId + ":" + item.line),
           source: sourceId, target: targetId, type: "imports",
           evidence: { path: parsed.path, line: item.line }, confidence: "high" });
@@ -145,4 +154,37 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot):
       symbols: entityList.filter((entity) => entity.type === "symbol").length,
       unresolvedImports: entityList.filter((entity) => entity.type === "external_reference" &&
         entity.description.startsWith("Unresolved")).length } };
+}
+
+
+/** Merge independently cached shard graphs without reparsing unchanged source files. */
+export function mergeEntityGraphs(graphs: readonly EntityGraph[], snapshot: DiscoverySnapshot): EntityGraph {
+  const entities = new Map<string, KnowledgeEntity>();
+  const relations = new Map<string, KnowledgeRelation>();
+  for (const graph of graphs) {
+    for (const entity of graph.entities) entities.set(entity.id, entity);
+    for (const relation of graph.relations) relations.set(relation.id, relation);
+  }
+  const entityList = [...entities.values()].sort((a, b) => a.id.localeCompare(b.id));
+  const relationList = [...relations.values()].sort((a, b) => a.id.localeCompare(b.id));
+  const aliasIndex: Record<string, string[]> = {};
+  for (const entity of entityList) {
+    for (const label of [entity.name, ...entity.aliases]) {
+      const values = aliasIndex[label] ?? [];
+      if (!values.includes(entity.id)) values.push(entity.id);
+      aliasIndex[label] = values;
+    }
+  }
+  for (const values of Object.values(aliasIndex)) values.sort();
+  return {
+    schemaVersion: 1, generatedAt: new Date().toISOString(), generator: "deterministic-ast-entity-graph",
+    entities: entityList, relations: relationList,
+    aliasIndex: Object.fromEntries(Object.entries(aliasIndex).sort(([a], [b]) => a.localeCompare(b))),
+    stats: {
+      entities: entityList.length, relations: relationList.length, files: snapshot.files.length,
+      symbols: entityList.filter((entity) => entity.type === "symbol").length,
+      unresolvedImports: entityList.filter((entity) => entity.type === "external_reference" &&
+        entity.description.startsWith("Unresolved")).length,
+    },
+  };
 }

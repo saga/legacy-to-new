@@ -7,7 +7,7 @@ export { collectContextFiles, scanRepository } from "./discovery/scanner.js";
 export type { ContextFile, DiscoverySnapshot, ScannedFile } from "./discovery/scanner.js";
 export { analyzeRepositoryAst } from "./discovery/ast.js";
 export type { AstSnapshot, AstFileResult, AstSymbol, AstImport, AstCall } from "./discovery/ast.js";
-export { buildEntityGraph } from "./discovery/entity-graph.js";
+export { buildEntityGraph, mergeEntityGraphs } from "./discovery/entity-graph.js";
 export type { EntityGraph, KnowledgeEntity, KnowledgeRelation } from "./discovery/entity-graph.js";
 export { loadCapabilitySkill, loadSkill, loadWorkflowSkill } from "./skills/loader.js";
 export type { AgentSkill } from "./skills/loader.js";

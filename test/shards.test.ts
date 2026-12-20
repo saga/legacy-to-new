@@ -135,3 +135,28 @@ test("分片并发失败后停止领取新任务，并等待已启动 worker 收
   assert.equal(inFlightFinished, true);
   assert.equal(thirdStarted, false);
 });
+
+
+test("cached shard entity graphs merge cross-shard imports without rebuilding unchanged shards", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-shard-graph-merge-"));
+  try {
+    await mkdir(join(root, "src"), { recursive: true });
+    await mkdir(join(root, "lib"), { recursive: true });
+    await writeFile(join(root, "src", "main.ts"),
+      'import { normalize } from "../lib/normalize";\nexport function start(value: string) { return normalize(value); }\n');
+    await writeFile(join(root, "lib", "normalize.ts"),
+      "export function normalize(value: string) { return value.trim(); }\n");
+    const snapshot = await scanRepository(root, 1_000, 24);
+    const first = await runShardedAnalysis(root, snapshot, { maxFilesPerShard: 1, concurrency: 2 });
+    const second = await runShardedAnalysis(root, snapshot, { maxFilesPerShard: 1, concurrency: 2 });
+    assert.equal(second.cacheHits, 2);
+    assert.equal(second.rebuiltShards, 0);
+    const source = second.entities.entities.find((entity) => entity.name === "src/main.ts");
+    const target = second.entities.entities.find((entity) => entity.name === "lib/normalize.ts");
+    assert.ok(source && target);
+    assert.ok(second.entities.relations.some((relation) =>
+      relation.type === "imports" && relation.source === source.id && relation.target === target.id));
+    assert.equal(second.entities.stats.files, 2);
+    assert.equal(first.entities.stats.entities, second.entities.stats.entities);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

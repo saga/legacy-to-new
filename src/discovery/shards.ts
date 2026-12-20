@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { isAstSourceFile, analyzeRepositoryAst, summarizeUnparsedSourceFiles, type AstCoverage, type AstSnapshot } from "./ast.js";
-import { buildEntityGraph, type EntityGraph } from "./entity-graph.js";
+import { buildEntityGraph, mergeEntityGraphs, type EntityGraph } from "./entity-graph.js";
 import { buildCodeEvidenceGraph } from "./evidence-graph.js";
 import type { DiscoverySnapshot, ScannedFile } from "./scanner.js";
 import { readWorkspaceFile, removeWorkspaceDirectory, writeWorkspaceFile } from "../storage/artifacts.js";
@@ -299,6 +299,7 @@ export async function runShardedAnalysis(
   }
 
   const shardAst = new Map<string, AstSnapshot>();
+  const shardGraphs = new Map<string, EntityGraph>();
   let cacheHits = 0;
   let rebuiltShards = 0;
   await logger?.emit("shard.run.started", {
@@ -316,6 +317,7 @@ export async function runShardedAnalysis(
     const cached = await loadCachedShard(root, shard, Boolean(options.force), parserFingerprint);
     if (cached) {
       shardAst.set(shard.id, cached.ast);
+      shardGraphs.set(shard.id, cached.graph);
       cacheHits += 1;
       await logger?.emit("shard.cache_hit", {
         shardId: shard.id, inputHash: shard.inputHash,
@@ -339,7 +341,7 @@ export async function runShardedAnalysis(
     if (postParseInput.hash !== shard.inputHash) {
       throw new Error("Source changed while parsing shard " + shard.id + "; discard this run and repeat shard discovery.");
     }
-    const graph = buildEntityGraph(subSnapshot, ast);
+    const graph = buildEntityGraph(subSnapshot, ast, snapshot.files);
     const astText = JSON.stringify(ast, null, 2) + "\n";
     const graphText = JSON.stringify(graph, null, 2) + "\n";
     const checkpoint: ShardCheckpoint = {
@@ -358,6 +360,7 @@ export async function runShardedAnalysis(
     await writeWorkspaceFile(root, base + "entities.json", graphText);
     await writeWorkspaceFile(root, base + "checkpoint.json", JSON.stringify(checkpoint, null, 2) + "\n");
     shardAst.set(shard.id, ast);
+    shardGraphs.set(shard.id, graph);
     rebuiltShards += 1;
     await logger?.emit("shard.completed", {
       shardId: shard.id, inputHash: shard.inputHash,
@@ -375,7 +378,7 @@ export async function runShardedAnalysis(
   }
 
   const mergedAst = mergeAstSnapshots([...shardAst.values()], shards.reduce((sum, item) => sum + item.files.length, 0), snapshot);
-  const entities = buildEntityGraph(snapshot, mergedAst);
+  const entities = mergeEntityGraphs([...shardGraphs.values()], snapshot);
   const manifestBase = {
     schemaVersion: 1 as const,
     sourceRoot: root,
