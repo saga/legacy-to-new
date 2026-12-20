@@ -104,3 +104,25 @@ test("semantic pre-analysis rejects model references outside the evidence packet
     assert.equal(result.packets[0]?.finding, undefined);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+
+test("disabled semantic pre-analysis leaves candidates pending without escalation or model calls", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-semantic-preanalysis-disabled-"));
+  try {
+    const queue = await buildSemanticAnalysisQueue(root, fixtureGraph());
+    let calls = 0;
+    const provider: AgentProvider = {
+      id: "copilot",
+      async generateText(): Promise<TextGenerationResult> {
+        calls += 1;
+        throw new Error("disabled pre-analysis must not call the provider");
+      },
+    };
+    const result = await runSemanticPreAnalysis(root, queue, provider, selection, { enabled: false });
+    assert.equal(calls, 0);
+    assert.equal(result.status, "disabled");
+    assert.equal(result.coverage.skippedPackets, 1);
+    assert.equal(result.coverage.escalationCandidates, 0);
+    assert.match(renderSemanticPreAnalysisReview(queue, result), /未处理项仍保留/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
