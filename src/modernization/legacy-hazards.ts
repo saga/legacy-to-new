@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { lstat, readFile, realpath } from "node:fs/promises";
-import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, posix, relative, resolve, sep } from "node:path";
 import type { AstSnapshot } from "../discovery/ast.js";
 import type { EntityGraph } from "../discovery/entity-graph.js";
 import type { DiscoverySnapshot, ScannedFile } from "../discovery/scanner.js";
@@ -152,7 +152,8 @@ function evaluate(directive: string, expression: string, defines: Map<string, st
 interface Frame {
   expression: string; start: number; bodyStart: number; condition?: boolean;
   macro?: string; polarity?: boolean; parentImpossible: boolean; branchTaken: boolean;
-  inactive: boolean; rule?: "literal-disabled-branch" | "contradictory-macro-branch";
+  inactive: boolean; configurationDependent: boolean;
+  rule?: "literal-disabled-branch" | "contradictory-macro-branch";
 }
 function scanConditionals(source: Source, profiles: Profile[]): {
   findings: LegacyHazardFinding[]; blocks: number; configBlocks: number;
@@ -160,15 +161,24 @@ function scanConditionals(source: Source, profiles: Profile[]): {
   const lines = source.text.split(/\r?\n/), matching = profiles.filter((p) => p.sourcePath === source.file.path);
   const configs = matching.length ? matching.map((p) => p.definitions) : [new Map<string, string | null>()];
   const merged = new Map<string, { rule: string; start: number; end: number; condition: string; profiles: number }>();
+  const configBranches = new Map<string, { start: number; end: number; condition: string; profiles: number }>();
   let configBlocks = 0;
   for (const defines of configs) {
     const stack: Frame[] = [];
     const finish = (frame: Frame, end: number): void => {
-      if (!frame.inactive || end < frame.bodyStart) return;
-      const key = [frame.rule, frame.start, frame.bodyStart, end, frame.expression].join("|");
-      const item = merged.get(key) ?? { rule: frame.rule ?? "literal-disabled-branch",
-        start: frame.bodyStart, end, condition: frame.expression, profiles: 0 };
-      item.profiles += 1; merged.set(key, item);
+      if (end < frame.bodyStart) return;
+      if (frame.inactive) {
+        const key = [frame.rule, frame.start, frame.bodyStart, end, frame.expression].join("|");
+        const item = merged.get(key) ?? { rule: frame.rule ?? "literal-disabled-branch",
+          start: frame.bodyStart, end, condition: frame.expression, profiles: 0 };
+        item.profiles += 1;
+        merged.set(key, item);
+      } else if (frame.configurationDependent) {
+        const key = [frame.start, frame.bodyStart, end, frame.expression].join("|");
+        const item = configBranches.get(key) ?? { start: frame.bodyStart, end, condition: frame.expression, profiles: 0 };
+        item.profiles += 1;
+        configBranches.set(key, item);
+      }
     };
     for (let i = 0; i < lines.length; i += 1) {
       const lineNo = i + 1, m = (lines[i] ?? "").match(/^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b\s*(.*)$/);
@@ -188,7 +198,9 @@ function scanConditionals(source: Source, profiles: Profile[]): {
           ...(result.value !== undefined ? { condition: result.value } : {}),
           ...(result.macro ? { macro: result.macro } : {}),
           ...(result.polarity !== undefined ? { polarity: result.polarity } : {}),
-          parentImpossible, branchTaken: result.value === true, inactive, ...(rule ? { rule } : {}) });
+          parentImpossible, branchTaken: result.value === true, inactive,
+          configurationDependent: result.value === undefined && Boolean(result.macro),
+          ...(rule ? { rule } : {}) });
         if (directive !== "if" || /defined\s*\(?/.test(expression)) configBlocks += 1;
         continue;
       }
@@ -236,7 +248,23 @@ function scanConditionals(source: Source, profiles: Profile[]): {
       disposition: "preserve-until-verified",
     };
   });
-  return { findings, blocks: (source.text.match(/^\s*#\s*(?:if|ifdef|ifndef)\b/gm) ?? []).length, configBlocks };
+  for (const item of configBranches.values()) {
+    const evidence = [{
+      path: source.file.path, startLine: item.start, endLine: item.end,
+      detail: "条件宏：" + item.condition + "；当前可用构建配置未能确定此分支是否启用。",
+    }];
+    findings.push({
+      id: idFor("configuration-dependent-branch", evidence),
+      category: "conditional-compilation", rule: "configuration-dependent-branch",
+      severity: "low", confidence: "high", status: "candidate",
+      title: "依赖构建宏或配置的代码分支：" + item.condition,
+      description: "该区域的编译结果取决于构建宏或目标配置。没有 compile_commands 或完整配置矩阵时，不应判断它是 dead code；同一仓库可能为不同产品、客户、平台或版本启用不同分支。",
+      evidence,
+      recommendedVerification: "为所有受支持的平台、客户配置、产品 feature、Debug/Release 和版本组合收集 compile_commands / 预处理结果，并检查部署和运行时 feature 设置。",
+      disposition: "preserve-until-verified",
+    });
+  }
+  return { findings, blocks: (source.text.match(/^\\s*#\\s*(?:if|ifdef|ifndef)\\b/gm) ?? []).length, configBlocks: configBranches.size || configBlocks };
 }
 function isComment(line: string, ext: string): boolean {
   const value = line.trim();
@@ -270,12 +298,17 @@ function links(text: string): string[] {
   return result;
 }
 function occurrences(sources: Source[], token: string): number {
-  const escaped = token.replace(/[.*+?^$()|[\]\\]/g, "\\$&");
+  const escaped = token.replace(/[.*+?^$()|[\\]\\\\]/g, "\\\\$&");
   const pattern = new RegExp("(^|[^A-Za-z0-9_])" + escaped + "($|[^A-Za-z0-9_])", "g");
   let count = 0;
-  for (const source of sources) { pattern.lastIndex = 0; count += [...source.text.matchAll(pattern)].length; }
+  for (const source of sources.filter((item) => SOURCE_EXT.has(item.file.extension))) {
+    const code = source.text.split(/\\r?\\n/).filter((line) => !isComment(line, source.file.extension)).join("\\n");
+    pattern.lastIndex = 0;
+    count += [...code.matchAll(pattern)].length;
+  }
   return count;
 }
+
 function countBy(items: string[]): Record<string, number> {
   const result: Record<string, number> = {};
   for (const item of items) result[item] = (result[item] ?? 0) + 1;
@@ -372,7 +405,7 @@ export async function analyzeLegacyHazards(
     for (let i = 0; i < lines.length; i += 1) {
       for (const target of links(lines[i] ?? "")) {
         documentationLinksChecked += 1;
-        const normalized = resolve(dirname(doc.file.path), target).split(sep).join("/").replace(/^\.\//, "");
+        const normalized = posix.normalize(posix.join(posix.dirname(doc.file.path), target)).replace(/^\.\//, "");
         if (!pathSet.has(normalized)) {
           const evidence = [{ path: doc.file.path, startLine: i + 1, detail: "Markdown 本地链接目标未出现在当前清单：" + target }];
           add({
