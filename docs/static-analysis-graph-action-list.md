@@ -38,7 +38,7 @@
 - [ ] B-06 改进调用解析：同文件/跨文件符号绑定、命名空间/作用域、重载、宏、函数指针、虚调用、动态注册和外部入口分别记录解析状态；不能把 unresolved target 伪装成已解析调用。
 - [ ] B-07 改进数据流关系：变量定义-使用、参数/返回值传播、SQL 读写表字段、Copybook 数据结构、文件/消息/队列读写；无法确定时保留 unresolved。
 - [x] B-08 已生成稳定排序、schema version 固定的 `.legacy-modernization/code-evidence-graph.json`，导出邻居/路径/影响范围查询 API，并提供 `graph neighbors|impact|path` CLI 查询命令。
-- [~] B-09 分片缓存现在持久化并复用每个 shard 的 EntityGraph；仅重建变更 shard，合并时重新生成全局索引，删除 shard 时清理其缓存目录。跨 shard imports 通过全仓库文件清单解析。文件清单变化会使图缓存整体失效以清理指向已删除文件的边；模块边界变化/分片重分配也可能触发额外重建，尚未做到单文件级边增量。
+- [~] B-09 分片缓存持久化并复用每个 shard 的 AST/EntityGraph。源码或解析器指纹变化才重建 AST；全仓库文件清单变化时复用未变 shard 的 AST，仅按新解析环境重算其 EntityGraph 并刷新 checkpoint，避免新增/删除文件导致全仓库重复解析。已覆盖新增跨分片 import 目标的回归测试。仍未做到单文件级关系增量与模块边界变化下的最小重分片。
 - [~] B-10 已按 shard 持久化 AST 与 EntityGraph，并在运行时合并缓存图；但最终兼容 artifact 和全局索引仍需在内存物化完整图，尚未达到百万级节点/千万级边的流式查询与持久化验收。
 - [~] B-11 当前 package.json 未引入 Graphify 包，代码不调用其 CLI/服务；复刻参考代码的许可证与归属审查清单尚待建立。
 
@@ -123,11 +123,12 @@ SEMANTIC_PREANALYSIS_ENABLED=false
 - [x] H-07 本 Action List 与测试修复提交到 main（commit `eeeaef081a5466e2d52e174d147b345a0dc4819a`）。
 - [~] H-08 前一轮修复提交 `72c48ef` 的 CI run #610 已通过；本轮统一图路径/CLI、分片图合并、缓存指纹、语义队列、economy pre-analysis、Advisor handoff 和上下文压缩已通过连续 CI（#644–#653）。当前代码与 ADR 的 CI #653 已成功；后续 Action List 文档提交触发的 #654 及本次状态更新触发的后续 run 尚待完成。中间提交 #616–#643 的失败均已在后续 main 修复，不作为当前代码失败依据。
 - [ ] H-09 真实仓库运行静态分析+Haiku 前置分析 A/B，量化 token/成本与业务识别质量。
+- [x] H-10 修复分片缓存过度失效：跨文件解析环境指纹变化不再强制重新解析未变化 shard 的 AST；缓存 AST 复用后重算 EntityGraph、更新图缓存与 checkpoint，并记录 graphRefreshes。新增回归测试覆盖先 unresolved、后新增目标文件的跨 shard import 解析。
 
 ## 本轮审计结论
 
 当前可以确认的已实现基础：Scanner、AST shards、EntityGraph、SemanticGraph（可选证据层）、Legacy Hazard Audit、Business Function 局部图索引/增量抽取、风险登记、Advisor 分批审查。
 
-当前不能宣称完成：统一 Graphify-style Code Property Graph、完整跨语言符号解析、变量/字段级数据流、百万级图的流式持久化、真实 Haiku/Luna 模型质量验证、强模型升级策略、模型 token 成本 A/B、百万 LOC 容量验证、完整运行时/调度器/构建矩阵覆盖。economy semantic pre-analysis 的代码路径已接入 Business 流程，但尚未在真实大型仓库上验证质量与成本。
+当前不能宣称完成：统一 Graphify-style Code Property Graph、完整跨语言符号解析、变量/字段级数据流、百万级图的流式持久化、真实 Haiku/Luna 模型质量验证、强模型升级策略、模型 token 成本 A/B、百万 LOC 容量验证、完整运行时/调度器/构建矩阵覆盖。分片缓存已避免 inventory-only 变化触发 AST 全量重解析，但图合并仍是全量内存操作。economy semantic pre-analysis 的代码路径已接入 Business 流程，但尚未在真实大型仓库上验证质量与成本。
 
 **完成标准不是“加一个图模块”或“加一个 Haiku 调用”，而是能证明：模型收到的是由静态分析筛选出的最小证据；模型只解决静态分析不能解决的问题；结果可回溯、可缓存、可增量更新；同一固定语料上 token 和质量都有可比较的数据。**
