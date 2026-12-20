@@ -1,8 +1,6 @@
 name: Extended Regression Tests
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -29,6 +27,6 @@ jobs:
           ref: 59cc6c2fd7ebd7ef7925cad552a01a4b8b6e4d5e
           path: .tmp/carddemo
       - name: 运行默认与扩展回归
-        run: npm run test:all
+        run: npm run verify:all
         env:
           CARDDEMO_REPOSITORY: .tmp/carddemo
