@@ -58,14 +58,31 @@
 ## D. Haiku 语义预分析与模型路由
 
 - [~] D-01 已建立确定性语义候选队列，收集未解析关系、语法调用、推断关系和 unknown 节点；模块归属、业务规则分类、重复规则语义、文档/代码冲突仍待扩展。
-- [~] D-02 已为候选构建有界 evidence packet，包含局部节点/关系、来源行号、脱敏源码片段和未知项；单包 12k 字符、队列 1.5M 字符上限，token 仅按字符/4 估算，当前尚未接入模型调用，也未纳入完整静态规则报告。
+- [x] D-02 已为候选构建有界 evidence packet，包含局部节点/关系、来源行号、脱敏源码片段和未知项；单包 12k 字符、队列 1.5M 字符上限，并批量送入 economy pre-analysis；尚未纳入完整静态规则报告。
 - [x] D-03 已将 `semantic.pre-analysis` 路由到独立 `economy` profile，可通过 `COPILOT_MODEL_ECONOMY` / `TENCENT_MODEL_ECONOMY` 或 `agent-routing.json` 指定 Haiku/Luna 等低成本模型；使用严格 Zod schema 批量分类候选。
 - [~] D-04 pre-analysis 输出已校验 nodeId/edgeId/source path+line 必须来自对应 packet；非法引用降级为 failed，不写入缓存。Business Artifact Manifest 已绑定 pre-analysis artifact digest；跨 packet 结果和业务 Claim 引用校验仍待完善。
-- [~] D-05 每个 packet 已计算 `requiresStrongReview`；unsupported/ambiguous/conflict/unknown、低置信度、失败和跳过项会进入升级候选，并作为输入交给 Business Advisor。尚未实现独立 strong-model 二次判断和跨模块风险聚合。
+- [~] D-05 每个 packet 已计算 `requiresStrongReview`；unsupported/ambiguous/conflict/unknown、低置信度和失败项会进入升级候选，并以压缩摘要交给 Business Advisor。跳过项保留 pending，不会全部升级。尚未实现独立 strong-model 二次判断和跨模块风险聚合。
 - [~] D-06 已按 packet 内容 hash + prompt version + provider/model 建立持久缓存；重复执行跳过命中 packet。缓存清理策略、跨版本迁移和并发 lease 仍待补齐。
 - [~] D-07 单批模型失败、schema/引用校验失败时记录 failed/unknown，不阻断 business 流程；当前批次内其它 packet 仍独立记录。
 - [~] D-08 pre-analysis prompt 明确只做静态候选分类，不复述 AST、不重做静态检查、不确认生产事实；Business synthesis prompt 明确其输出只是提示。强模型升级策略仍待实现。
-- [~] D-09 `SEMANTIC_PREANALYSIS_ENABLED=false` 可禁用；未配置显式 economy model 时默认跳过，不阻断业务流程并保留静态候选。项目级配置文件开关和完整 skipped reason 报告待补。
+- [~] D-09 `SEMANTIC_PREANALYSIS_ENABLED=false` 可禁用；未配置显式 economy model 时默认跳过，不阻断业务流程并保留静态候选。每个 skipped packet 记录原因；项目级配置文件开关待补。
+
+### Economy model 配置
+
+默认不会擅自调用与 Business 主模型相同的模型。需要显式指定 economy model 后，Business 阶段才会运行语义预分析：
+
+```bash
+# 使用 Copilot provider 支持的 Haiku / 低成本模型 ID
+COPILOT_MODEL_ECONOMY=<model-id>
+
+# 或使用 Tencent provider 支持的低成本模型 ID
+TENCENT_MODEL_ECONOMY=<model-id>
+
+# 显式禁用
+SEMANTIC_PREANALYSIS_ENABLED=false
+```
+
+也可以在 `.legacy-modernization/agent-routing.json` 的 `profiles.economy` 中指定 provider/model。模型 ID 由当前 provider 支持情况决定；不在代码中硬编码某个 Haiku/Luna 版本。
 
 ## E. Token 与模型成本治理
 
@@ -104,13 +121,13 @@
 - [x] H-05 检查 main CI run 50628755106：build 成功，测试 71 项中 69 项通过、2 项失败；失败为 Advisor transform snapshot 测试 JSON fixture 换行错误，以及 batch audit 测试把字面反斜杠-n 当作换行分隔符。
 - [x] H-06 修复上述两个测试 fixture（仅修正测试中的换行字面量，不改变生产逻辑）。
 - [x] H-07 本 Action List 与测试修复提交到 main（commit `eeeaef081a5466e2d52e174d147b345a0dc4819a`）。
-- [~] H-08 前一轮修复提交 `72c48ef` 的 CI run #610 已通过；本轮 evidence graph 路径/CLI、分片图合并及缓存指纹改动正在 CI #623 及后续最新 main run 验证。此前 #616–#622 的失败均由本轮中间提交中的 CLI 转义或类型导入问题导致，已在后续 main 提交修复，不能作为当前 HEAD 的通过证据。
+- [~] H-08 前一轮修复提交 `72c48ef` 的 CI run #610 已通过；本轮统一图路径/CLI、分片图合并、缓存指纹、语义队列和 economy pre-analysis 已有连续 CI 成功（#623–#637）；当前 HEAD `069675b` 对应 run #639 仍在队列中，最终以最新 main run 结果验收。中间提交 #616–#622 的失败已在后续 main 修复，不作为当前代码失败依据。
 - [ ] H-09 真实仓库运行静态分析+Haiku 前置分析 A/B，量化 token/成本与业务识别质量。
 
 ## 本轮审计结论
 
 当前可以确认的已实现基础：Scanner、AST shards、EntityGraph、SemanticGraph（可选证据层）、Legacy Hazard Audit、Business Function 局部图索引/增量抽取、风险登记、Advisor 分批审查。
 
-当前不能宣称完成：统一 Graphify-style Code Property Graph、完整跨语言符号解析、变量/字段级数据流、图分片持久化增量合并、Haiku 语义预分析、模型 token 成本对比、百万 LOC 容量验证、完整运行时/调度器/构建矩阵覆盖。
+当前不能宣称完成：统一 Graphify-style Code Property Graph、完整跨语言符号解析、变量/字段级数据流、百万级图的流式持久化、真实 Haiku/Luna 模型质量验证、强模型升级策略、模型 token 成本 A/B、百万 LOC 容量验证、完整运行时/调度器/构建矩阵覆盖。economy semantic pre-analysis 的代码路径已接入 Business 流程，但尚未在真实大型仓库上验证质量与成本。
 
 **完成标准不是“加一个图模块”或“加一个 Haiku 调用”，而是能证明：模型收到的是由静态分析筛选出的最小证据；模型只解决静态分析不能解决的问题；结果可回溯、可缓存、可增量更新；同一固定语料上 token 和质量都有可比较的数据。**
