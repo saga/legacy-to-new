@@ -71,7 +71,7 @@ test("编译数据库拒绝模糊变体和 Shell 运算符", async () => {
       { directory: root, file: "a.cpp", arguments: ["g++", "-DA=2", "a.cpp"] },
     ]));
     const database = await loadCompilationDatabase(root);
-    assert.throws(() => selectCompilationCommand(database.commands, root, "a.cpp"), /多个编译变体/);
+    assert.throws(() => selectCompilationCommand(database.commands, root, "a.cpp"), /存在 2 个编译变体/);
     assert.equal(selectCompilationCommand(database.commands, root, "a.cpp", 1).index, 1);
     await writeFile(join(root, "compile_commands.json"), JSON.stringify([
       { directory: root, file: "a.cpp", command: "g++ a.cpp; rm -rf ." },
