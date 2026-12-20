@@ -414,7 +414,7 @@ export async function createBusinessReverseEngineeringArtifacts(
   const analysisFingerprint = sha256(JSON.stringify({ inputFingerprints, sourceFileDigests }));
   const sourceRevision = parseSourceRevision(preflight);
   const functionExtraction = await extractBusinessFunctions(
-    rootPath, snapshot, ast, provider, config, sourceRevision, 3,
+    rootPath, snapshot, ast, entities, semanticGraph, provider, config, sourceRevision, 3,
   );
   const inventory = snapshot.files.map((file) => ({
     path: file.path,
@@ -501,10 +501,15 @@ export async function createBusinessReverseEngineeringArtifacts(
     businessExtractionSchema,
     "legacy-business-reverse-engineering",
   );
-  const extraction = businessExtractionSchema.parse({
+  const extraction = {
     ...generated.data,
-    businessItems: functionExtraction.items,
-  });
+    businessItems: z.array(businessItemSchema).parse(functionExtraction.items),
+    sourceClassifications: generated.data.sourceClassifications.map((classification) => {
+      const ids = new Set(functionExtraction.items.filter((item) =>
+        item.sourceRefs.some((reference) => reference.path === classification.path)).map((item) => item.id));
+      return { ...classification, businessItemIds: [...ids] };
+    }),
+  };
 
   const knownPaths = new Set(snapshot.files.map((file) => file.path));
   for (const item of extraction.businessItems) {
