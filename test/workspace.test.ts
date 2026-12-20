@@ -114,9 +114,9 @@ test("重新分析会撤销所有下游审批并删除旧产物", async () => {
     await markCheckDone(state, "entity-graph", "entities-written", ["entities.json"]);
     await completeTask(state, "entity-graph");
 
-    await writeWorkspaceArtifact(state, "ASSESSMENT.md", "# 旧评估\\n");
-    await writeWorkspaceArtifact(state, "MODERNIZATION_BRIEF.md", "# 旧计划\\n");
-    await writeWorkspaceArtifact(state, "semantic-graph.json", "{}\\n");
+    await writeWorkspaceArtifact(state, "ASSESSMENT.md", "# 旧评估\n");
+    await writeWorkspaceArtifact(state, "MODERNIZATION_BRIEF.md", "# 旧计划\n");
+    await writeWorkspaceArtifact(state, "semantic-graph.json", "{}\n");
 
     await approveTask(state, "preflight-review", "已完成人工预检");
     await startTask(state, "business-reverse-engineering");
@@ -202,7 +202,7 @@ test("v2 工作区必须显式迁移，旧评估和计划审批失效", async ()
     const state = await initializeWorkspace(root, workflow);
     const context = JSON.parse((await readArtifact(root, "context.json"))!) as Record<string, unknown>;
     (context.workflow as Record<string, unknown>).version = 2;
-    await writeArtifact(root, "context.json", JSON.stringify(context, null, 2) + "\\n");
+    await writeArtifact(root, "context.json", JSON.stringify(context, null, 2) + "\n");
 
     const taskDoc = JSON.parse((await readArtifact(root, "tasks.json"))!) as {
       tasks: Array<Record<string, unknown>>;
@@ -216,9 +216,9 @@ test("v2 工作区必须显式迁移，旧评估和计划审批失效", async ()
       const task = taskDoc.tasks.find((item) => item.id === id)!;
       task.status = "done";
     }
-    await writeArtifact(root, "tasks.json", JSON.stringify(taskDoc, null, 2) + "\\n");
-    await writeArtifact(root, "ASSESSMENT.md", "# 老评估\\n");
-    await writeArtifact(root, "MODERNIZATION_BRIEF.md", "# 老计划\\n");
+    await writeArtifact(root, "tasks.json", JSON.stringify(taskDoc, null, 2) + "\n");
+    await writeArtifact(root, "ASSESSMENT.md", "# 老评估\n");
+    await writeArtifact(root, "MODERNIZATION_BRIEF.md", "# 老计划\n");
 
     const migrated = await migrateWorkspace(root, workflow);
     assert.equal(migrated.context.workflow.version, 3);
