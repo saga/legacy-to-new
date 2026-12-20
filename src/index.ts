@@ -31,3 +31,6 @@ export type { EvidencePathQuery, EvidenceGraphPath } from "./discovery/evidence-
 
 export { buildSemanticAnalysisQueue, writeSemanticAnalysisQueue } from "./discovery/semantic-queue.js";
 export type { SemanticAnalysisQueue, SemanticEvidencePacket, SemanticCandidateKind } from "./discovery/semantic-queue.js";
+
+export { runSemanticPreAnalysis } from "./modernization/semantic-preanalysis.js";
+export type { SemanticPreAnalysisRun, SemanticPreAnalysisFinding } from "./modernization/semantic-preanalysis.js";
