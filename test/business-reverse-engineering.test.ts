@@ -466,6 +466,7 @@ test("超长多行模块上下文按行边界拆分为独立可复用单元", as
     });
     snapshot.totalFiles = snapshot.files.length;
     snapshot.languageCounts = { COBOL: 2, Markdown: 1 };
+    await writeArtifact(root, "discovery.json", JSON.stringify(snapshot));
     const result = await createBusinessReverseEngineeringArtifacts(
       root, snapshot, makeAst(), makeEntities(), makeProvider(makeJsonOutput()),
       { provider: "tencent", model: "test-model", timeoutMs: 10_000 },
