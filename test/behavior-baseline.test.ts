@@ -34,6 +34,8 @@ test("imports immutable phase baseline and detects changed behavior without expo
     assert.ok(persisted);
     assert.equal(persisted.includes("10.00"), false);
     await assert.rejects(importBehaviorRun(root, "phase-a", candidatePath), /不能覆盖既有基线/);
+    await writeFile(candidatePath, JSON.stringify(run("legacy-r17", { interest: "11.00" })));
+    await assert.rejects(importBehaviorRun(root, "phase-a", candidatePath), /基线不可覆盖/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
