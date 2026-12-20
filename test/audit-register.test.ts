@@ -41,7 +41,7 @@ test("business evidence generates reviewable risk and uncertainty registers", as
       const full = item as typeof item & { severity?: string };
       return full.severity === "high" || full.severity === "critical";
     });
-    await assert.rejects(assertHighRiskDisposition(root), /critical\\/high 风险/);
+    await assert.rejects(assertHighRiskDisposition(root), /风险没有责任人处置/);
     for (const highRisk of highRisks) {
       await recordAuditDecision(root, "risk", highRisk.id, "accepted", "architect", "Preserve current behavior; track separately.");
     }

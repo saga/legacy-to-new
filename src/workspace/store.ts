@@ -507,6 +507,9 @@ export async function startTask(state: WorkspaceState, taskId: string): Promise<
     const task = findTask(latest, taskId);
     const callerTask = state.tasks.tasks.find((item) => item.id === taskId);
     if (task.status === "done") return;
+    // Reject disabled or dependency-blocked tasks before checking the workspace-wide
+    // single-writer task invariant, so callers receive the actual precondition failure.
+    assertDependenciesDone(latest, task);
 
     // One active workflow stage per workspace. Specialist agents may still fan out in
     // parallel inside that stage; independent CLI processes may not mutate adjacent stages.
@@ -533,7 +536,6 @@ export async function startTask(state: WorkspaceState, taskId: string): Promise<
       resetTask(task, "检测到上次执行进程已退出或旧版任务没有租约；已恢复后重试。");
     }
 
-    assertDependenciesDone(latest, task);
     const partialDependencies = task.dependsOn.filter((dependency) =>
       latest.tasks.tasks.find((item) => item.id === dependency)?.status === "partial");
     if (partialDependencies.length) {

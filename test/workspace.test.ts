@@ -134,6 +134,7 @@ test("重新分析会撤销所有下游审批并删除旧产物", async () => {
     await approveTask(state, "business-reverse-engineering-review", "已审核 AS-IS 业务行为和覆盖范围");
     await startTask(state, "assessment");
     await markCheckDone(state, "assessment", "assessment-written", ["ASSESSMENT.md"]);
+    await markCheckDone(state, "assessment", "advisor-review-recorded", ["advisor-reviews/assessment.json"]);
     await completeTask(state, "assessment");
     await approveTask(state, "assessment-review", "已审阅评估");
     await startTask(state, "migration-planning");
