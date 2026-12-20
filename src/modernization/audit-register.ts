@@ -115,7 +115,15 @@ export async function refreshBehaviorAuditRegisters(root: string): Promise<Behav
   const coverage = record(manifest.coverage);
   const items = array(trace.businessItems);
   const sourceFiles = array(trace.sourceFiles);
+  const previousRiskRaw = await readArtifact(root, "RISK_REGISTER.json");
+  const previousRiskDocument = previousRiskRaw ? record(JSON.parse(previousRiskRaw)) : {};
+  const archivedRiskEntries = array(previousRiskDocument.archivedEntries);
   const previousRisks = await readRegister(root, "RISK_REGISTER.json");
+  // 旧版本为每条 Claim 建立的 production-baseline-gap 风险改为模块级聚合。
+  // 原记录连同历史、责任人和原处置状态进入 archivedEntries，不静默删除。
+  const legacyBaselineGapEntries = [...previousRisks.values()]
+    .filter((entry) => entry.category === "production-baseline-gap");
+  for (const entry of legacyBaselineGapEntries) previousRisks.delete(entry.id);
   const previousUnknowns = await readRegister(root, "UNCERTAINTY_REGISTER.json");
   const generatedAt = new Date().toISOString();
   const sourceRevision = typeof manifest.sourceRevision === "string" ? manifest.sourceRevision : "unknown";
@@ -178,6 +186,11 @@ export async function refreshBehaviorAuditRegisters(root: string): Promise<Behav
     );
   }
 
+  const baselineGapsByModule = new Map<string, Array<{ id: string; title: string; refs: JsonRecord[] }>>();
+  const moduleKeyForEvidencePath = (path: string): string => {
+    const parts = path.split("/").filter(Boolean);
+    return parts.length > 1 ? parts.slice(0, 2).join("/") : parts[0] ?? "(unmapped)";
+  };
   for (const item of items) {
     const id = typeof item.id === "string" ? item.id : "unknown-item";
     const kind = typeof item.kind === "string" ? item.kind : "unknown";
@@ -208,10 +221,38 @@ export async function refreshBehaviorAuditRegisters(root: string): Promise<Behav
         refs, [id]);
     }
     if (["rule", "calculation", "process", "state", "job"].includes(kind) && !hasRuntimeEvidence) {
-      addRisk("production-baseline-gap", "关键业务行为缺少运行时或测试证据：" + title,
-        "该业务行为目前只能由源码、文档或推断支持，尚无 runtime-observed / test-observed / data evidence。源码行为仍应默认保留，但不能声称已完成生产行为基线验证。",
-        status === "conflict" ? "high" : "medium", refs, [id]);
+      const firstPath = typeof record(refs[0]).path === "string"
+        ? String(record(refs[0]).path) : "(unmapped)";
+      const moduleKey = moduleKeyForEvidencePath(firstPath);
+      const group = baselineGapsByModule.get(moduleKey) ?? [];
+      group.push({
+        id,
+        title,
+        refs: refs.map(record),
+      });
+      baselineGapsByModule.set(moduleKey, group);
     }
+  }
+
+  // 缺少运行时/测试证据属于覆盖缺口，按模块形成一个可追踪风险，避免每条 Claim 产生重复风险。
+  for (const [moduleKey, group] of [...baselineGapsByModule].sort(([a], [b]) => a.localeCompare(b))) {
+    const relatedIds = group.map((item) => item.id).sort();
+    const sourcePaths = [...new Set(group.flatMap((item) =>
+      item.refs.map((ref) => ref.path).filter((path): path is string => typeof path === "string")))].sort();
+    addRisk(
+      "production-baseline-gap-module",
+      "模块关键业务行为缺少运行时或测试证据：" + moduleKey,
+      "本模块有 " + group.length + " 条 rule / calculation / process / state / job Claim 目前只能由源码、文档或推断支持，尚无 runtime-observed / test-observed / data evidence。源码行为仍应默认保留；该记录表示模块级基线覆盖缺口，不代表每条 Claim 都是独立缺陷。具体 Claim ID 保存在 relatedBusinessItemIds。",
+      "medium",
+      [{
+        path: moduleKey,
+        module: moduleKey,
+        claimCount: group.length,
+        sourcePaths: sourcePaths.slice(0, 100),
+        omittedSourcePaths: Math.max(0, sourcePaths.length - 100),
+      }],
+      relatedIds,
+    );
   }
 
   for (const source of sourceFiles) {
@@ -357,6 +398,33 @@ export async function refreshBehaviorAuditRegisters(root: string): Promise<Behav
   retainUndetected(risks, previousRisks);
   retainUndetected(uncertainties, previousUnknowns);
 
+  const newlyArchivedRiskEntries = legacyBaselineGapEntries.map((entry) => ({
+    ...entry,
+    archivedAt: generatedAt,
+    archiveReason: "由逐 Claim 的重复运行时证据缺口改为模块级聚合；原始状态、责任人、决定和 history 均保留。",
+    history: [...(entry.history ?? []), {
+      at: generatedAt,
+      event: "reclassified-into-module-level-production-baseline-gap",
+      fromStatus: entry.status,
+      evidenceFingerprint: entry.evidenceFingerprint,
+    }],
+  }));
+  const archivedById = new Map<string, JsonRecord>();
+  for (const entry of [...archivedRiskEntries, ...newlyArchivedRiskEntries]) {
+    if (typeof entry.id === "string") archivedById.set(entry.id, entry);
+  }
+  if (newlyArchivedRiskEntries.length) {
+    await appendWorkspaceFile(root, "AUDIT_TRAIL.jsonl", newlyArchivedRiskEntries.map((entry) =>
+      JSON.stringify({
+        timestamp: generatedAt,
+        event: "risk-reclassified-to-module-level-aggregation",
+        register: "RISK_REGISTER.json",
+        entryId: entry.id,
+        previousStatus: entry.status,
+        archiveReason: entry.archiveReason,
+      })).join("\n") + "\n");
+  }
+
   const riskDocument = {
     schemaVersion: 1,
     generatedAt,
@@ -366,9 +434,11 @@ export async function refreshBehaviorAuditRegisters(root: string): Promise<Behav
       total: risks.length,
       open: risks.filter((item) => item.status === "open").length,
       criticalOrHigh: risks.filter((item) => item.severity === "critical" || item.severity === "high").length,
+      archivedByAggregation: archivedById.size,
     },
-    policy: "疑似缺陷、证据缺口和覆盖不足必须记录；不得将风险登记自动解释为缺陷，也不得在保真翻新中静默改变当前稳定生产行为。",
+    policy: "疑似缺陷、证据缺口和覆盖不足必须记录；同类运行时基线缺口按模块聚合，原逐 Claim 记录保存在 archivedEntries；不得将风险登记自动解释为缺陷，也不得在保真翻新中静默改变当前稳定生产行为。",
     entries: risks.sort((a, b) => a.id.localeCompare(b.id)),
+    archivedEntries: [...archivedById.values()].sort((a, b) => String(a.id).localeCompare(String(b.id))),
   };
   const uncertaintyDocument = {
     schemaVersion: 1,
@@ -465,6 +535,81 @@ export async function recordAuditDecision(
       rationale,
       previousRegisterSha256: beforeDigest,
     }) + "\n");
+    await writeArtifact(root, name, JSON.stringify(document, null, 2) + "\n");
+  });
+}
+
+export async function recordAuditDecisions(
+  root: string,
+  registerKind: "risk" | "uncertainty",
+  ids: string[],
+  status: AuditStatus,
+  actor: string,
+  rationale: string,
+): Promise<void> {
+  const uniqueIds = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
+  if (!actor.trim() || !rationale.trim()) throw new Error("审计决策必须提供 --actor 和 --comment。");
+  if (!uniqueIds.length || uniqueIds.length > 500) {
+    throw new Error("批量审计决策必须提供 1 到 500 个不同的 ID。");
+  }
+  if (!["open", "investigating", "accepted", "mitigating", "resolved"].includes(status)) {
+    throw new Error("审计决策状态无效。");
+  }
+  await withWorkspaceLock(root, async () => {
+    const name = registerKind === "risk" ? "RISK_REGISTER.json" : "UNCERTAINTY_REGISTER.json";
+    const raw = await readArtifact(root, name);
+    if (!raw) throw new Error("审计登记不存在：" + name);
+    const beforeDigest = sha256(raw);
+    const document = record(JSON.parse(raw));
+    if (!Array.isArray(document.entries)) throw new Error(name + " 缺少 entries。");
+    const entries = document.entries.map((value) => record(value) as AuditEntry);
+    const byId = new Map(entries.map((entry) => [entry.id, entry]));
+    const missing = uniqueIds.filter((id) => !byId.has(id));
+    if (missing.length) {
+      throw new Error(name + " 中不存在以下 ID；本次没有修改任何记录：" + missing.join(", "));
+    }
+    const decisionAt = new Date().toISOString();
+    const events: JsonRecord[] = [];
+    for (const id of uniqueIds) {
+      const entry = byId.get(id)!;
+      const previous = entry.status;
+      entry.status = status;
+      entry.disposition = status === "accepted" ? "accepted" : status === "resolved" ? "resolved" : status;
+      entry.decision = rationale;
+      entry.decisionBy = actor;
+      entry.decisionAt = decisionAt;
+      entry.sourceNoLongerDetected = false;
+      entry.history = [...(entry.history ?? []), {
+        at: decisionAt,
+        event: "human-batch-disposition",
+        actor,
+        rationale,
+        fromStatus: previous,
+        toStatus: status,
+        evidenceFingerprint: entry.evidenceFingerprint,
+      }];
+      events.push({
+        timestamp: decisionAt,
+        event: "human-audit-batch-disposition",
+        register: name,
+        entryId: id,
+        fromStatus: previous,
+        toStatus: status,
+        actor,
+        rationale,
+        batchSize: uniqueIds.length,
+        previousRegisterSha256: beforeDigest,
+      });
+    }
+    document.generatedAt = decisionAt;
+    document.entries = entries;
+    document.summary = {
+      ...record(document.summary),
+      open: entries.filter((entry) => entry.status === "open").length,
+      total: entries.length,
+      criticalOrHigh: entries.filter((entry) => entry.severity === "critical" || entry.severity === "high").length,
+    };
+    await appendWorkspaceFile(root, "AUDIT_TRAIL.jsonl", events.map((event) => JSON.stringify(event)).join("\n") + "\n");
     await writeArtifact(root, name, JSON.stringify(document, null, 2) + "\n");
   });
 }

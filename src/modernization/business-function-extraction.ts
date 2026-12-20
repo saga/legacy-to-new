@@ -1196,16 +1196,57 @@ export function renderBusinessFunctionReviewBrief(
     for (const value of values) counts[value] = (counts[value] ?? 0) + 1;
     return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a.localeCompare(b)));
   };
+  const moduleKey = (path: string): string => {
+    const parts = path.split("/").filter(Boolean);
+    return parts.length > 1 ? parts.slice(0, 2).join("/") : parts[0] ?? "(root)";
+  };
+  const claimModule = (item: BusinessFunctionItem): string =>
+    moduleKey(item.sourceRefs[0]?.path ?? "(unmapped)");
+  const rank = (item: BusinessFunctionItem): number =>
+    (item.status === "conflict" ? 100 : item.status === "unknown" ? 80 :
+      item.status === "inferred" ? 60 : item.status === "documented" ? 30 : 0) +
+    Math.min(item.openQuestions.length, 10) * 3 +
+    (item.sourceRefs.length === 0 ? 20 : 0);
+  const groups = new Map<string, BusinessFunctionItem[]>();
+  for (const item of manifest.businessItems) {
+    const key = claimModule(item);
+    const group = groups.get(key) ?? [];
+    group.push(item);
+    groups.set(key, group);
+  }
+  for (const group of groups.values()) {
+    group.sort((a, b) => rank(b) - rank(a) || a.id.localeCompare(b.id));
+  }
+  const moduleKeys = [...groups.keys()].sort((a, b) => a.localeCompare(b));
+  const offsets = new Map<string, number>();
+  const selected: BusinessFunctionItem[] = [];
+  while (selected.length < 35) {
+    let added = false;
+    for (const key of moduleKeys) {
+      const group = groups.get(key)!;
+      const offset = offsets.get(key) ?? 0;
+      if (offset >= group.length) continue;
+      selected.push(group[offset]!);
+      offsets.set(key, offset + 1);
+      added = true;
+      if (selected.length >= 35) break;
+    }
+    if (!added) break;
+  }
   const byStatus = countBy(manifest.businessItems.map((item) => item.status));
   const byKind = countBy(manifest.businessItems.map((item) => item.kind));
-  const priorityItems = [...manifest.businessItems].sort((a, b) => {
-    const score = (item: BusinessFunctionItem): number =>
-      (item.status === "conflict" ? 100 : item.status === "unknown" ? 80 :
-        item.status === "inferred" ? 60 : item.status === "documented" ? 30 : 0) +
-      Math.min(item.openQuestions.length, 10) * 3 +
-      (item.sourceRefs.length === 0 ? 20 : 0);
-    return score(b) - score(a) || a.id.localeCompare(b.id);
-  });
+  const moduleCoverage = manifest.units.reduce((result, unit) => {
+    const key = moduleKey(unit.path);
+    result[key] ??= { units: 0, claims: 0, selectedClaims: 0, generated: 0, reused: 0, skippedLarge: 0 };
+    result[key]!.units += 1;
+    result[key]![unit.status === "skipped-large" ? "skippedLarge" : unit.status] += 1;
+    result[key]!.claims += unit.businessItemIds.length;
+    return result;
+  }, {} as Record<string, { units: number; claims: number; selectedClaims: number; generated: number; reused: number; skippedLarge: number }>);
+  for (const item of selected) {
+    const key = claimModule(item);
+    if (moduleCoverage[key]) moduleCoverage[key]!.selectedClaims += 1;
+  }
   const notableUnits = manifest.units.filter((unit) =>
     unit.status === "skipped-large" || unit.businessItemIds.length === 0 ||
     unit.summary.toLowerCase().includes("unknown") || unit.summary.includes("未能") ||
@@ -1213,7 +1254,7 @@ export function renderBusinessFunctionReviewBrief(
   const lines = [
     "# Business Function 审查摘要",
     "",
-    "本文件用于 Advisor multiple-eyes review。完整单元清单和 Claim 明细保存在 BUSINESS_FUNCTIONS.json；本摘要不是全量清单。",
+    "本文件用于 Advisor multiple-eyes review。完整单元清单和 Claim 明细保存在 BUSINESS_FUNCTIONS.json；本摘要不是全量审查。",
     "",
     "- 源码修订版本：" + manifest.sourceRevision,
     "- 抽取指纹：" + manifest.extractionFingerprint,
@@ -1230,16 +1271,26 @@ export function renderBusinessFunctionReviewBrief(
     "| 超长未抽取 | " + manifest.stats.skippedLarge + " |",
     "| 删除/重命名候选 | " + manifest.stats.removed + " |",
     "| AST 未解析历史单元 | " + manifest.stats.unresolvedPrevious + " |",
-    "| 业务 Claim | " + manifest.stats.businessItems + " |",
+    "| 业务 Claim 总数 | " + manifest.stats.businessItems + " |",
+    "| 本次提供给 Advisor 的 Claim | " + selected.length + " |",
+    "| 本次未逐条提供的 Claim | " + Math.max(0, manifest.businessItems.length - selected.length) + " |",
     "",
     "Claim 状态分布：" + JSON.stringify(byStatus),
     "",
     "Claim 类型分布：" + JSON.stringify(byKind),
     "",
-    "## 优先审查的业务 Claim（最多 35 项）",
+    "## 模块审查覆盖",
+    "",
+    "| 模块 | 单元 | Claim | 提供审查 | 未逐条审查 |",
+    "|---|---:|---:|---:|---:|",
+    ...Object.entries(moduleCoverage).sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) =>
+      "| " + key + " | " + value.units + " | " + value.claims + " | " +
+      value.selectedClaims + " | " + Math.max(0, value.claims - value.selectedClaims) + " |"),
+    "",
+    "## 分模块优先审查 Claim（最多 35 项）",
     "",
   ];
-  for (const item of priorityItems.slice(0, 35)) {
+  for (const item of selected) {
     const refs = item.sourceRefs.slice(0, 2).map((ref) =>
       ref.path + (ref.symbol ? "#" + ref.symbol : "") +
       (ref.startLine ? ":" + ref.startLine + (ref.endLine ? "-" + ref.endLine : "") : ""));
@@ -1250,8 +1301,6 @@ export function renderBusinessFunctionReviewBrief(
       ...(item.openQuestions.length ? ["  Open: " + item.openQuestions.slice(0, 2).join("；").slice(0, 300)] : []),
     );
   }
-  if (priorityItems.length > 35) lines.push("", "摘要省略 " + (priorityItems.length - 35) +
-    " 条 Claim；必须以 BUSINESS_FUNCTIONS.json 完整索引为准。");
   lines.push("", "## 需要单独处置的单元", "");
   for (const unit of notableUnits.slice(0, 25)) {
     lines.push("- " + unit.id + " — " + unit.path + (unit.symbol ? "#" + unit.symbol : "") +
@@ -1268,13 +1317,13 @@ export function renderBusinessFunctionReviewBrief(
     "",
     "## 审查约束",
     "",
+    "- 本次 Advisor 详细审查的是上表明确列出的 Claim；模块统计用于暴露分布，不等于逐条审查。",
     "- 函数级状态和 Claim 是静态/文档抽取结果，不是生产运行事实或人工确认。",
     "- 删除、重命名、未解析和超长单元不得解释为 dead code；没有完整证据时必须保留 unknown。",
-    "- 本摘要只用于定位审查重点。任何审批都必须验证完整 BUSINESS_FUNCTIONS.json 的 SHA-256 与 BUSINESS_ARTIFACTS.json manifest。",
+    "- 任何审批都绑定完整 BUSINESS_FUNCTIONS.json 的 SHA-256；未逐条审查的 Claim 必须保留为未验证项。",
   );
   return lines.join("\n") + "\n";
 }
-
 
 export async function persistBusinessFunctionManifest(rootPath: string, manifestText: string): Promise<void> {
   await writeWorkspaceFile(rootPath, CACHE_DIRECTORY + "/manifest.json", manifestText);
