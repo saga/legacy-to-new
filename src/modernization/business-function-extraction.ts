@@ -133,6 +133,44 @@ const MAX_FUNCTION_UNITS = 10_000;
 const MAX_UNIT_SOURCE_CHARS = 48_000;
 const CACHE_DIRECTORY = "shards/business-functions";
 
+interface SourceChunk {
+  source: string;
+  lineOffset: number;
+  lineCount: number;
+}
+
+/** Split on physical line boundaries so source references remain exact. */
+function splitSourceByLines(source: string, maxChars = MAX_UNIT_SOURCE_CHARS): SourceChunk[] | undefined {
+  if (source.length <= maxChars) return [{ source, lineOffset: 0, lineCount: source.split("\n").length }];
+  const lines = source.split("\n");
+  const chunks: SourceChunk[] = [];
+  let current: string[] = [];
+  let currentChars = 0;
+  let chunkStart = 0;
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]!;
+    if (line.length > maxChars) return undefined;
+    const addedChars = line.length + (current.length ? 1 : 0);
+    if (current.length && currentChars + addedChars > maxChars) {
+      chunks.push({ source: current.join("\n"), lineOffset: chunkStart, lineCount: current.length });
+      current = [];
+      currentChars = 0;
+      chunkStart = index;
+    }
+    current.push(line);
+    currentChars += line.length + (current.length > 1 ? 1 : 0);
+  }
+  if (current.length) chunks.push({ source: current.join("\n"), lineOffset: chunkStart, lineCount: current.length });
+  return chunks;
+}
+
+function hasSourceContent(chunk: SourceChunk): boolean {
+  return chunk.source.split("\n").some((line) => {
+    const separator = line.indexOf("|");
+    return (separator < 0 ? line : line.slice(separator + 1)).trim().length > 0;
+  });
+}
+
 function sha256(value: string | Uint8Array): string {
   return createHash("sha256").update(value).digest("hex");
 }
@@ -162,6 +200,8 @@ interface GraphEvidenceIndex {
   entityNodesByPath: Map<string, EntityGraph["entities"]>;
   entityRelationsByPath: Map<string, EntityGraph["relations"]>;
   entityById: Map<string, EntityGraph["entities"][number]>;
+  fileEntityIdByPath: Map<string, string>;
+  entityImportPathsByFileId: Map<string, string[]>;
   semanticNodesByPath: Map<string, NonNullable<SemanticGraph>["nodes"]>;
   semanticEdgesByPath: Map<string, NonNullable<SemanticGraph>["edges"]>;
   semanticNodeById: Map<string, NonNullable<SemanticGraph>["nodes"][number]>;
@@ -180,8 +220,18 @@ function buildGraphEvidenceIndex(entities: EntityGraph, semanticGraph?: Semantic
   const entityNodesByPath = new Map<string, EntityGraph["entities"]>();
   const entityRelationsByPath = new Map<string, EntityGraph["relations"]>();
   const entityById = new Map(entities.entities.map((item) => [item.id, item]));
+  const fileEntityIdByPath = new Map(entities.entities
+    .filter((item) => item.type === "file")
+    .map((item) => [item.name, item.id]));
+  const entityImportPathsByFileId = new Map<string, string[]>();
   for (const item of entities.entities) addToPathIndex(entityNodesByPath, item.source?.path, item);
-  for (const item of entities.relations) addToPathIndex(entityRelationsByPath, item.evidence.path, item);
+  for (const item of entities.relations) {
+    addToPathIndex(entityRelationsByPath, item.evidence.path, item);
+    if (item.type === "imports") {
+      const target = entityById.get(item.target);
+      if (target?.type === "file") addToPathIndex(entityImportPathsByFileId, item.source, target.name);
+    }
+  }
 
   const semanticNodesByPath = new Map<string, NonNullable<SemanticGraph>["nodes"]>();
   const semanticEdgesByPath = new Map<string, NonNullable<SemanticGraph>["edges"]>();
@@ -197,8 +247,9 @@ function buildGraphEvidenceIndex(entities: EntityGraph, semanticGraph?: Semantic
     for (const item of semanticGraph.cobolFindings) addToPathIndex(cobolFindingsByPath, item.source.path, item);
     for (const item of semanticGraph.unresolved) addToPathIndex(unresolvedByPath, item.path, item);
   }
-  return { entityNodesByPath, entityRelationsByPath, entityById, semanticNodesByPath,
-    semanticEdgesByPath, semanticNodeById, cobolFindingsByPath, unresolvedByPath };
+  return { entityNodesByPath, entityRelationsByPath, entityById, fileEntityIdByPath,
+    entityImportPathsByFileId, semanticNodesByPath, semanticEdgesByPath, semanticNodeById,
+    cobolFindingsByPath, unresolvedByPath };
 }
 
 function scopedGraphEvidence(path: string, kind: UnitKind, startLine: number | undefined, endLine: number | undefined,
@@ -327,11 +378,26 @@ async function planUnits(
     moduleFingerprints.set(file.path, moduleContextFingerprint);
 
     if (moduleSource.some((line) => line.trim().length > 0)) {
-      raw.push({
-        id: moduleId, key: moduleKey, path: file.path, language: file.language, kind: "module",
-        source: moduleBody, sourceChars: moduleBody.length,
-        moduleContextFingerprint, calls: [], importSpecifiers,
-      });
+      const chunks = splitSourceByLines(moduleBody);
+      if (!chunks) {
+        raw.push({
+          id: moduleId, key: moduleKey, path: file.path, language: file.language, kind: "module",
+          source: moduleBody, sourceChars: moduleBody.length,
+          moduleContextFingerprint, calls: [], importSpecifiers,
+        });
+      } else {
+        chunks.forEach((chunk, index) => {
+          if (!hasSourceContent(chunk)) return;
+          const segmented = chunks.length > 1;
+          const key = segmented ? moduleKey + "#segment-" + (index + 1) : moduleKey;
+          raw.push({
+            id: segmented ? makeStableUnitId(key) : moduleId,
+            key, path: file.path, language: file.language, kind: "module",
+            source: chunk.source, sourceChars: chunk.source.length,
+            moduleContextFingerprint, calls: [], importSpecifiers,
+          });
+        });
+      }
     }
 
     const duplicateOrdinals = new Map<string, number>();
@@ -342,16 +408,38 @@ async function planUnits(
       const key = file.path + "#" + stem + "#" + ordinal;
       const id = makeStableUnitId(key);
       const body = formatLines(lines.slice(symbol.startLine - 1, symbol.endLine), symbol.startLine);
-      const calls = (parsed?.calls ?? [])
-        .filter((call) => call.line >= symbol.startLine && call.line <= symbol.endLine)
-        .map((call) => call.callee);
-      raw.push({
-        id, key, path: file.path, language: file.language, kind: "function",
-        symbol: symbol.qualifiedName, symbolKind: symbol.kind,
-        startLine: symbol.startLine, endLine: symbol.endLine,
-        source: body, sourceChars: body.length, moduleContextFingerprint,
-        calls: [...new Set(calls)].sort(), importSpecifiers,
-      });
+      const chunks = splitSourceByLines(body);
+      if (!chunks) {
+        const calls = (parsed?.calls ?? [])
+          .filter((call) => call.line >= symbol.startLine && call.line <= symbol.endLine)
+          .map((call) => call.callee);
+        raw.push({
+          id, key, path: file.path, language: file.language, kind: "function",
+          symbol: symbol.qualifiedName, symbolKind: symbol.kind,
+          startLine: symbol.startLine, endLine: symbol.endLine,
+          source: body, sourceChars: body.length, moduleContextFingerprint,
+          calls: [...new Set(calls)].sort(), importSpecifiers,
+        });
+      } else {
+        chunks.forEach((chunk, index) => {
+          const segmented = chunks.length > 1;
+          const chunkStartLine = symbol.startLine + chunk.lineOffset;
+          const chunkEndLine = chunkStartLine + chunk.lineCount - 1;
+          const chunkKey = segmented ? key + "#segment-" + (index + 1) : key;
+          const calls = (parsed?.calls ?? [])
+            .filter((call) => call.line >= chunkStartLine && call.line <= chunkEndLine)
+            .map((call) => call.callee);
+          raw.push({
+            id: segmented ? makeStableUnitId(chunkKey) : id,
+            key: chunkKey, path: file.path, language: file.language, kind: "function",
+            symbol: segmented ? symbol.qualifiedName + " [segment " + (index + 1) + "/" + chunks.length + "]" : symbol.qualifiedName,
+            symbolKind: symbol.kind,
+            startLine: chunkStartLine, endLine: chunkEndLine,
+            source: chunk.source, sourceChars: chunk.source.length, moduleContextFingerprint,
+            calls: [...new Set(calls)].sort(), importSpecifiers,
+          });
+        });
+      }
     }
   }
 
@@ -400,10 +488,24 @@ async function planUnits(
     module: moduleFingerprintByPath.get(path) ?? "no-module-context",
     functions: (functionsByPath.get(path) ?? []).slice().sort(),
   });
-  const fileEntityIds = new Map(entities.entities.filter((entity) => entity.type === "file")
-    .map((entity) => [entity.name, entity.id]));
-  const fileEntityPaths = new Map(entities.entities.filter((entity) => entity.type === "file")
-    .map((entity) => [entity.id, entity.name]));
+  // Resolve import paths from a prebuilt suffix index, not a per-unit inventory scan.
+  const snapshotPathSet = new Set(snapshot.files.map((file) => file.path));
+  const filePathsBySuffix = new Map<string, string[]>();
+  for (const file of snapshot.files) {
+    const segments = file.path.replace(/\\/g, "/").split("/");
+    for (let index = 0; index < segments.length; index += 1) {
+      addToPathIndex(filePathsBySuffix, segments.slice(index).join("/"), file.path);
+    }
+  }
+  const resolveImportPath = (specifier: string): string | undefined => {
+    const normalized = specifier.replace(/\\/g, "/").replace(/^\.\//, "");
+    for (const candidate of [normalized, normalized + ".cbl", normalized + ".cpy"]) {
+      if (snapshotPathSet.has(candidate)) return candidate;
+      const matches = filePathsBySuffix.get(candidate);
+      if (matches?.length) return matches[0];
+    }
+    return undefined;
+  };
   const output: PlannedUnit[] = [];
   for (const unit of raw) {
     const dependencyIds = new Set<string>();
@@ -416,16 +518,15 @@ async function planUnits(
     const dependencyFingerprints = [...dependencyIds].sort().map((id) => ({
       id, fingerprint: baseFingerprints.get(id),
     }));
-    const sourceFileId = fileEntityIds.get(unit.path);
+    const sourceFileId = graphIndex.fileEntityIdByPath.get(unit.path);
     const importedEntityPaths = sourceFileId
-      ? entities.relations.filter((relation) => relation.source === sourceFileId && relation.type === "imports")
-        .map((relation) => fileEntityPaths.get(relation.target)).filter((value): value is string => Boolean(value))
+      ? graphIndex.entityImportPathsByFileId.get(sourceFileId) ?? []
       : [];
     const semanticTargetPaths = semanticGraph
-      ? semanticGraph.edges.filter((edge) => edge.evidence.path === unit.path &&
-          (edge.evidence.line === undefined || unit.startLine === undefined || unit.endLine === undefined ||
-            (edge.evidence.line >= unit.startLine && edge.evidence.line <= unit.endLine)))
-        .map((edge) => semanticGraph.nodes.find((node) => node.id === edge.target)?.source?.path)
+      ? (graphIndex.semanticEdgesByPath.get(unit.path) ?? [])
+        .filter((edge) => edge.evidence.line === undefined || unit.startLine === undefined || unit.endLine === undefined ||
+          (edge.evidence.line >= unit.startLine && edge.evidence.line <= unit.endLine))
+        .map((edge) => graphIndex.semanticNodeById.get(edge.target)?.source?.path)
         .filter((value): value is string => Boolean(value))
       : [];
     const relatedModuleFingerprints = [...new Set([...importedEntityPaths, ...semanticTargetPaths])].sort().map((path) =>
@@ -434,11 +535,8 @@ async function planUnits(
       base: baseFingerprints.get(unit.id),
       relatedModuleFingerprints,
       importedModuleFingerprints: unit.importSpecifiers.map((specifier) => {
-        const target = snapshot.files.find((file) =>
-          file.path === specifier || file.path.endsWith("/" + specifier) ||
-          file.path.endsWith("/" + specifier + ".cbl") ||
-          file.path.endsWith("/" + specifier + ".cpy"));
-        return target ? [target.path, moduleFingerprintByPath.get(target.path)] : [specifier, "unresolved"];
+        const targetPath = resolveImportPath(specifier);
+        return targetPath ? [targetPath, moduleFingerprintByPath.get(targetPath)] : [specifier, "unresolved"];
       }),
       dependencyFingerprints,
     }));
@@ -539,9 +637,14 @@ async function extractUnit(
     };
   }
 
+  const segmented = unit.key.includes("#segment-");
   const unitDescription = unit.kind === "function"
-    ? "单个 Business Function / Procedure。不要越过该函数范围推断其他函数的行为。"
-    : "单个文件的模块级上下文，通常包含数据声明、配置、注释、接口声明或未被函数 AST 覆盖的内容。";
+    ? segmented
+      ? "大型函数的一个连续源码片段，不是完整函数。只描述本片段直接支持的局部行为；不得推断完整控制流或函数级前置/后置条件，必须说明上下文不完整。"
+      : "单个 Business Function / Procedure。不要越过该函数范围推断其他函数的行为。"
+    : segmented
+      ? "大型文件模块上下文的一个连续源码片段。只记录片段直接支持的声明或约束；不得推断完整模块结构，必须说明上下文不完整。"
+      : "单个文件的模块级上下文，通常包含数据声明、配置、注释、接口声明或未被函数 AST 覆盖的内容。";
   const request = {
     prompt: [
       "对遗留系统执行 Business Function 级 AS-IS 业务语义提取。",
