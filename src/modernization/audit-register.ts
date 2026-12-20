@@ -100,11 +100,12 @@ export interface BehaviorAuditRegisterResult {
 }
 
 export async function refreshBehaviorAuditRegisters(root: string): Promise<BehaviorAuditRegisterResult> {
-  const [traceRaw, manifestRaw, phaseAComparisonRaw, phaseBComparisonRaw] = await Promise.all([
+  const [traceRaw, manifestRaw, phaseAComparisonRaw, phaseBComparisonRaw, hazardsRaw] = await Promise.all([
     readArtifact(root, "BUSINESS_TRACEABILITY.json"),
     readArtifact(root, "BUSINESS_ARTIFACTS.json"),
     readArtifact(root, "BEHAVIOR_COMPARISON_PHASE_A.json"),
     readArtifact(root, "BEHAVIOR_COMPARISON_PHASE_B.json"),
+    readArtifact(root, "LEGACY_HAZARDS.json"),
   ]);
   if (!traceRaw || !manifestRaw) {
     throw new Error("生成风险和不确定性登记前，必须先生成 BUSINESS_TRACEABILITY.json 与 BUSINESS_ARTIFACTS.json。");
@@ -225,6 +226,30 @@ export async function refreshBehaviorAuditRegisters(root: string): Promise<Behav
     addUncertainty("source-purpose-unknown", "源码业务用途未知：" + path,
       "尚未确定该文件所属业务功能、交易、作业或接口边界。",
       [{ path, detail: source.note ?? source.role ?? "mapping unknown" }]);
+  }
+
+  if (hazardsRaw) {
+    let report: JsonRecord;
+    try { report = record(JSON.parse(hazardsRaw)); }
+    catch { throw new Error("LEGACY_HAZARDS.json 不是有效 JSON；拒绝跳过遗留风险发现。"); }
+    for (const item of array(report.findings)) {
+      const category = typeof item.category === "string" ? item.category : "legacy-hazard";
+      const title = typeof item.title === "string" ? item.title : String(item.id ?? "Legacy hazard");
+      const severityValue = String(item.severity ?? "low").toLowerCase();
+      const severity = ["critical", "high", "medium", "low"].includes(severityValue)
+        ? severityValue as "critical" | "high" | "medium" | "low" : "low";
+      const evidence = Array.isArray(item.evidence) ? item.evidence : [];
+      const riskCategory = "legacy-" + category;
+      addRisk(riskCategory, title,
+        (typeof item.description === "string" ? item.description : "静态审计发现需要人工核验的遗留风险。") +
+        " 该条目仍是 candidate，不能据此删除代码或改变行为。建议验证：" +
+        String(item.recommendedVerification ?? "补充构建、链接及运行时证据。"),
+        severity, evidence);
+      addUncertainty("legacy-hazard", "遗留风险待确认：" + title,
+        "静态审计发现 " + category + " / " + String(item.rule ?? "unknown") +
+        "。该结果是候选而非已确认事实；需检查动态调用、配置变体、生成代码、部署和运行时证据。",
+        evidence);
+    }
   }
 
   for (const [phase, raw] of [["phase-a", phaseAComparisonRaw], ["phase-b", phaseBComparisonRaw]] as const) {
