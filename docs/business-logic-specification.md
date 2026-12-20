@@ -174,6 +174,8 @@ if (issues.length > 0) throw new Error("业务逻辑规格尚未达到代码生�
 
 存在 `inferred`、`conflict`、`unknown`、`observed`、`documented` 等未确认 Claim，或缺少来源证据时，门禁会阻止生成。门禁是确定性结构检查，不验证 Evidence 是否真实、不判断 Evidence 是否支持 Claim，也不执行代码生成。
 
+此门禁适用于以 BusinessLogicDefinition 作为直接规格输入的业务代码生成 / 重写，不是所有代码转换的统一门禁。ProgramIR 驱动的保真 1:1 转换仍必须完成并审核五项业务 artifacts，但只需对当前转换范围内的关键行为、场景和副作用进行确认及缺口处置；不能要求无关模块的每条 Claim 都先变成 confirmed。关键缺口未处置时，仍不得通过生产发布门禁。具体见 [ADR-0010](adr/0010-mandatory-business-reverse-engineering.md)。
+
 ## 与现有业务规则产物的关系
 
 当前 `business-rules.json` 和 `shards/business-rules/` 继续用于分片抽取、去重、独立质疑和合并过程；`BUSINESS_RULES.md` 继续作为业务规则审阅报告。新增的 `BUSINESS_LOGIC.md` 是 Claim/Evidence 组织的语言无关规格，不会覆盖旧产物，也不会假定旧 JSON 与新 IR 存在无损一一映射。
