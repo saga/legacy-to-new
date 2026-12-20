@@ -41,6 +41,14 @@ ADR-0008 定义了 Enhanced Markdown、BusinessLogicDefinition、Claim/Evidence 
 
 现有的 `BUSINESS_RULES.md`、`DATA_OBJECTS.md`、分片抽取记录和 `BusinessLogicDefinition` 可以作为这些文件的来源或组成部分，但不得替代整套交付物。不能因为 `BUSINESS_LOGIC.md` 存在，就声称业务反向工程已经完整。
 
+### 默认以当前系统行为恢复 AS-IS 需求
+
+本 ADR 的“业务需求反向工程”首先是恢复现有系统的 AS-IS 业务行为，不是要求在第一阶段重新发明或重新谈判业务需求。对于原始业务专家和开发者已经离开组织的长期运行系统，当前稳定生产行为默认视为事实业务需求（de facto requirements）和保真基线。
+
+业务 Claim 应区分 runtime-observed、source-derived、test-observed、documented、inferred、conflict 和 unknown。运行时没有观察到的源码分支仍是需要记录的保真候选，但不得伪装成生产运行事实。历史文档与当前稳定生产行为冲突时，默认保护当前行为并登记冲突。
+
+不要求已离职的业务负责人重新确认每条历史规则。审核重点是证据来源、覆盖范围、场景和差异；项目 / 系统负责人、现代化架构师和 QA 可以审核保真基线。疑似缺陷先记录，不能在 1:1 翻新时顺手修复。任何偏离当前行为的改变都必须有明确证据或有权决策人批准。相关阶段策略见 [ADR-0011](0011-renovate-before-replatform.md)。
+
 ### 3. 缺少证据时也必须产出，不得省略或伪造
 
 每个必需 artifact 都必须生成。证据不足时，明确写出 `unknown`、`not assessed`、`partial`、`conflict` 或 `not applicable`，并说明原因、影响和后续责任人。不得用空文件、空列表或模型猜测伪装成完成。
