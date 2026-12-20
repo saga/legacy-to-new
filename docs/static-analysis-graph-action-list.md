@@ -64,17 +64,17 @@
 - [ ] D-05 置信度与升级路由：高置信度低风险候选可进入待审队列；低置信度、跨模块冲突、高风险或证据不足升级 strong model / Advisor。
 - [~] D-06 已按 packet 内容 hash + prompt version + provider/model 建立持久缓存；重复执行跳过命中 packet。缓存清理策略、跨版本迁移和并发 lease 仍待补齐。
 - [~] D-07 单批模型失败、schema/引用校验失败时记录 failed/unknown，不阻断 business 流程；当前批次内其它 packet 仍独立记录。
-- [ ] D-08 明确模型分工：Haiku 不复述 AST、不重做静态检查、不批准业务事实；强模型只处理跨模块综合、业务语义解释、现代化方案和复杂风险挑战。
-- [ ] D-09 允许按项目配置禁用语义预分析；禁用后工作流仍可运行，只是保留更多 unknown，并记录未处理队列。
+- [~] D-08 pre-analysis prompt 明确只做静态候选分类，不复述 AST、不重做静态检查、不确认生产事实；Business synthesis prompt 明确其输出只是提示。强模型升级策略仍待实现。
+- [~] D-09 `SEMANTIC_PREANALYSIS_ENABLED=false` 可禁用；未配置显式 economy model 时默认跳过，不阻断业务流程并保留静态候选。项目级配置文件开关和完整 skipped reason 报告待补。
 
 ## E. Token 与模型成本治理
 
-- [ ] E-01 所有模型调用统一记录输入/输出 token（若 provider 返回）、字符数估算、模型、任务类型、重试次数、缓存命中、费用估算和 evidence packet hash。
+- [~] E-01 semantic pre-analysis 已记录模型、任务、真实 usage（若 provider 返回）、字符/4 估算、repair 次数、缓存命中和 packet cache key；尚未统一覆盖全部模型调用与费用估算。
 - [ ] E-02 Business Function 抽取按图子集和局部源码上下文构建 prompt；比较优化前后输入 token/function、请求数/function、输出 token/function。
-- [ ] E-03 Semantic pre-analysis 先批处理同类短任务，设置每批 token/字符预算和单任务上限。
+- [~] E-03 semantic pre-analysis 已按最多 8 个 packet/批和 28k 输入字符预算批处理；单包/总队列预算由 deterministic queue 限制。
 - [ ] E-04 强模型升级必须记录原因：cross-module、low-confidence、conflict、high-risk、unsupported-language 或 reviewer challenge。
 - [ ] E-05 通过相同固定语料进行 A/B：现有流程 vs 静态图+Haiku；比较 Claim precision/recall、未解析率、人工修正量、输入/输出 token、总成本和耗时。
-- [ ] E-06 报告节省比例必须来自真实 provider usage 或明确标注的 token 估算；不得仅用字符数减少推断真实节省。
+- [~] E-06 pre-analysis artifact 同时记录 provider usage 和明确标注的字符/4 粗估；当前尚未进行固定语料 A/B，不能宣称 token 节省比例。
 
 ## F. 大仓库与多语言能力验证
 
