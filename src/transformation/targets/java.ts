@@ -8,7 +8,10 @@ export const javaTargetAdapter: TargetLanguageAdapter = {
     const packageLines = packageName ? ["package " + packageName + ";", ""] : [];
     const imports = [...new Set(input.imports)].filter((item) => item && !item.startsWith(packageName ? packageName + "." : "\u0000"))
       .sort().map((item) => "import " + item + ";");
-    const fieldNames = new Set(input.declaration.fields.map((field) => field.name));
+    const memberNames = new Set([
+      ...input.declaration.fields.map((field) => field.name),
+      ...input.methods.map((method) => method.name),
+    ]);
     const lines = [
       ...packageLines,
       ...imports,
@@ -25,7 +28,8 @@ export const javaTargetAdapter: TargetLanguageAdapter = {
       lines.push("    " + method.visibility + " " + method.returnType + " " + method.name + "(" + parameters + ") {");
       for (const statement of method.body) {
         if (statement.kind === "return") {
-          const value = statement.expression ? renderExpression(statement.expression, "java", fieldNames) : "";
+          const shadowedNames = new Set(method.parameters.map((parameter) => parameter.name));
+          const value = statement.expression ? renderExpression(statement.expression, "java", memberNames, shadowedNames) : "";
           lines.push("        return" + (value ? " " + value : "") + ";");
         } else if (statement.kind === "expression" && statement.expression) {
           lines.push("        " + renderExpression(statement.expression, "java") + ";");

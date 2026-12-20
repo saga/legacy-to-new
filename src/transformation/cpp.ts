@@ -200,9 +200,11 @@ function parseMethod(
   const returnNode = node.childForFieldName("type");
   const sourceReturnType = returnNode?.text ?? "void";
   const parameterList = declarator.childForFieldName("parameters");
-  const parameters = (parameterList?.namedChildren ?? [])
-    .filter((child) => child.type === "parameter_declaration")
-    .map((parameter) => {
+  const parameterNodes = parameterList?.namedChildren ?? [];
+  if (parameterNodes.some((child) => child.type !== "parameter_declaration")) {
+    throw new Error("C++ 可变参数、默认参数和显式对象参数尚不支持：" + methodName);
+  }
+  const parameters = parameterNodes.map((parameter) => {
       if (parameter.childForFieldName("default_value")) {
         throw new Error("C++ 默认参数暂不支持：" + parameter.text);
       }
@@ -262,6 +264,14 @@ function parseMethod(
 
 async function parseCppFile(unit: CppSourceUnit): Promise<ParsedCppFile> {
   return withCppSyntaxTree(unit.source, (root) => {
+    for (const topLevel of root.namedChildren) {
+      if (topLevel.type === "comment" || topLevel.type === "preproc_include") continue;
+      if (topLevel.type === "using_declaration" && /^using\s+namespace\s+std\s*;?$/.test(topLevel.text.trim())) continue;
+      if (topLevel.type === "declaration" &&
+        (findDescendant(topLevel, "class_specifier") || findDescendant(topLevel, "struct_specifier"))) continue;
+      throw new Error("C++ 文件包含尚未进入项目 IR 的顶层语义，拒绝静默遗漏：" +
+        topLevel.type + "：" + topLevel.text.slice(0, 160));
+    }
     const classes = descendants(root, (node) => node.type === "class_specifier" || node.type === "struct_specifier");
     const declarations: RawDeclaration[] = [];
     for (const classNode of classes) {
@@ -293,6 +303,11 @@ async function parseCppFile(unit: CppSourceUnit): Promise<ParsedCppFile> {
           const typeNode = member.childForFieldName("type");
           const declarator = member.childForFieldName("declarator");
           if (!typeNode || !declarator) throw new Error("C++ 字段 AST 缺少类型或声明符：" + member.text);
+          const declarators = member.namedChildren.filter((child) =>
+            child !== typeNode && child.type !== "attribute_specifier" && child.type !== "attribute_declaration");
+          if (declarators.length !== 1) {
+            throw new Error("C++ 一个字段声明中出现多个声明符或额外布局语义，当前拒绝自动拆分：" + member.text);
+          }
           if (!["identifier", "field_identifier"].includes(declarator.type)) {
             throw new Error("C++ 指针、引用、数组和复杂声明符暂不支持：" + member.text);
           }
@@ -445,6 +460,12 @@ export async function generateCppProject(
     });
     const methods: ProgramMethodIR[] = [];
     const targetMethods: TargetDeclaration["methods"] = [];
+    if (target === "python") {
+      const methodNames = declaration.methods.map((method) => method.name);
+      if (new Set(methodNames).size !== methodNames.length) {
+        throw new Error("Python 不支持同一个类中的同名方法重载：" + declaration.name);
+      }
+    }
     for (const method of declaration.methods) {
       validateIdentifier(method.name, target);
       if (!method.bodySupported) {

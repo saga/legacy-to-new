@@ -103,3 +103,41 @@ test("C++ 构造器暂不生成，避免错误映射对象生命周期", async (
     /构造器和析构器/,
   );
 });
+
+
+test("类外函数、命名空间和预处理宏不会被静默丢弃", async () => {
+  await assert.rejects(
+    generateCppDataModel("int calculate(int value) { return value; } struct A { int id; };", "a.cpp", "java"),
+    /顶层语义/,
+  );
+  await assert.rejects(
+    generateCppDataModel("namespace domain { struct A { int id; }; }", "a.hpp", "java"),
+    /顶层语义/,
+  );
+  await assert.rejects(
+    generateCppDataModel("#define LIMIT 10\nstruct A { int id; };", "a.hpp", "java"),
+    /顶层语义/,
+  );
+});
+
+test("逗号分隔的多个字段声明会阻断，避免 AST 只转换第一个字段", async () => {
+  await assert.rejects(
+    generateCppDataModel("struct A { int first, second; };", "a.hpp", "java"),
+    /多个声明符/,
+  );
+});
+
+test("方法调用和参数遮蔽会正确生成实例引用", async () => {
+  const result = await generateCppDataModel([
+    "struct Counter {",
+    "  int value;",
+    "  int getValue() const { return value; }",
+    "  int getTwice() const { return getValue() + getValue(); }",
+    "  int echo(int value) const { return value; }",
+    "};",
+  ].join("\n"), "counter.hpp", "python");
+  const output = result.changes.files[0]!.content;
+  assert.match(output, /return self\\.getValue\\(\\)/);
+  assert.match(output, /def echo\\(self, value: int\\)/);
+  assert.match(output, /return value/);
+});

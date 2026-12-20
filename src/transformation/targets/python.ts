@@ -5,7 +5,10 @@ export const pythonTargetAdapter: TargetLanguageAdapter = {
   language: "python",
   render(input: TargetDeclaration, options: TargetRenderOptions): RenderedTargetFile {
     const imports = [...new Set(input.imports)].filter(Boolean).sort();
-    const fieldNames = new Set(input.declaration.fields.map((field) => field.name));
+    const memberNames = new Set([
+      ...input.declaration.fields.map((field) => field.name),
+      ...input.methods.map((method) => method.name),
+    ]);
     const lines = [
       '"""由 legacy-to-new AST 转换生成；请结合源代码测试审阅。"""',
       ...(input.declaration.fields.length ? ["from dataclasses import dataclass"] : []),
@@ -27,7 +30,8 @@ export const pythonTargetAdapter: TargetLanguageAdapter = {
       }
       for (const statement of method.body) {
         if (statement.kind === "return") {
-          const value = statement.expression ? renderExpression(statement.expression, "python", fieldNames) : "";
+          const shadowedNames = new Set(method.parameters.map((parameter) => parameter.name));
+          const value = statement.expression ? renderExpression(statement.expression, "python", memberNames, shadowedNames) : "";
           lines.push("        return" + (value ? " " + value : ""));
         } else if (statement.kind === "expression" && statement.expression) {
           lines.push("        " + renderExpression(statement.expression, "python"));
