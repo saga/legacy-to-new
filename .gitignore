@@ -37,3 +37,6 @@ id_ed25519*
 /src/parsers/cobol/node-types.json
 /src/parsers/cobol/grammar.json
 /src/parsers/cobol/tree-sitter-cobol.wasm
+
+# Tree-sitter 临时生成的 JavaScript 入口
+/src/parsers/cobol/grammar.js

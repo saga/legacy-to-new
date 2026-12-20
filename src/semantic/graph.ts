@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { AstSnapshot } from "../discovery/ast.js";
 import type { DiscoverySnapshot, ScannedFile } from "../discovery/scanner.js";
+import { detectPlatformCandidates, type PlatformDetection } from "../platforms/registry.js";
 
 export type SemanticNodeKind =
   | "repository" | "file" | "symbol" | "service" | "package" | "table" | "database"
@@ -61,6 +62,7 @@ export interface SemanticGraph {
     compilerLspEdges: number;
     evidenceCounts: Record<string, number>;
   };
+  platforms: PlatformDetection[];
   cobolFindings: Array<{ id: string; program: string; kind: "data-item" | "condition-name" | "branch-condition" | "business-action"; name: string; detail: string; source: { path: string; line: number }; confidence: "low" | "medium"; reviewStatus: "candidate" }>;
   stats: {
     nodes: number;
@@ -1137,6 +1139,7 @@ export async function buildSemanticGraph(
     repository: { id: repositoryId, name: repositoryName, root },
     nodes: nodesList,
     edges: edgesList,
+    platforms: detectPlatformCandidates(snapshot.files),
     unresolved: unresolved.sort((left, right) =>
       (left.path ?? "").localeCompare(right.path ?? "") || (left.line ?? 0) - (right.line ?? 0)),
     cobolFindings: cobolFindings.sort((left, right) => left.source.path.localeCompare(right.source.path) ||

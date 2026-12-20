@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { getAvailableQueries, getWasmPath } from "tree-sitter-wasm";
 import { Language, Parser, Query, type Node as SyntaxNode } from "web-tree-sitter";
-import { prepareCobolSource } from "../parsers/cobol/source.js";
+import { getLanguageAdapter, languageAdapterRegistry } from "../languages/registry.js";
 import type { DiscoverySnapshot, ScannedFile } from "./scanner.js";
 
 export interface AstSymbol {
@@ -59,63 +59,22 @@ export interface AstSnapshot {
   files: AstFileResult[];
 }
 
-const LANGUAGE_BY_EXTENSION: Record<string, string> = {
-  ".ts": "typescript",
-  ".tsx": "tsx",
-  ".js": "javascript",
-  ".jsx": "javascript",
-  ".mjs": "javascript",
-  ".cjs": "javascript",
-  ".py": "python",
-  ".pyi": "python",
-  ".java": "java",
-  ".kt": "kotlin",
-  ".kts": "kotlin",
-  ".groovy": "groovy",
-  ".scala": "scala",
-  ".go": "go",
-  ".rs": "rust",
-  ".c": "c",
-  ".h": "c",
-  ".cc": "cpp",
-  ".cpp": "cpp",
-  ".hpp": "cpp",
-  ".cs": "c_sharp",
-  ".php": "php",
-  ".rb": "ruby",
-  ".r": "r",
-  ".m": "objc",
-  ".mm": "objc",
-  ".swift": "swift",
-  ".dart": "dart",
-  ".sql": "sql",
-  ".proto": "proto",
-  ".graphql": "graphql",
-  ".gql": "graphql",
-  ".tf": "hcl",
-  ".cbl": "cobol",
-  ".cob": "cobol",
-  ".cobol": "cobol",
-  ".cpy": "cobol",
-};
-const SOURCE_EXTENSIONS = new Set(Object.keys(LANGUAGE_BY_EXTENSION).concat([
-  ".fs", ".vb",
-]));
-// 主机与结构化配置源码：Tree-sitter 语法包当前不包含这些语言，但清点阶段会识别为文本，
-// 需要在分片与评估上下文中明确记录为“未解析源码”，避免把 0 分片误判为没有源码。
+const SOURCE_EXTENSIONS = new Set(languageAdapterRegistry.extensions());
+// JCL、BMS、CSD、IMS 控制文件等尚无独立语法；COBOL 仅在自有 WASM 语法资产缺失时回退到未解析清单。
+// 清点阶段仍会记录这些文本，避免把 0 分片误判为没有源码。
 const UNPARSED_SOURCE_EXTENSIONS = new Set([
   ".cbl", ".cob", ".cobol", ".cpy", ".jcl", ".proc", ".prc",
   ".bms", ".csd", ".ddl", ".dcl", ".psb", ".dbd", ".ctl",
   ".asm", ".mac", ".ca7", ".controlm", ".awk",
 ]);
 
-const COBOL_EXTENSIONS = new Set([".cbl", ".cob", ".cobol", ".cpy"]);
 const COBOL_WASM_PATH = resolve(import.meta.dirname, "../../src/parsers/cobol/tree-sitter-cobol.wasm");
 const COBOL_TAGS_PATH = resolve(import.meta.dirname, "../../src/parsers/cobol/queries/tags.scm");
 
 export function isAstSourceFile(file: ScannedFile): boolean {
-  if (!SOURCE_EXTENSIONS.has(file.extension)) return false;
-  return !COBOL_EXTENSIONS.has(file.extension) || existsSync(COBOL_WASM_PATH);
+  const adapter = getLanguageAdapter(file.extension);
+  if (!adapter || !SOURCE_EXTENSIONS.has(file.extension)) return false;
+  return !adapter.requiresLocalGrammarAsset || existsSync(COBOL_WASM_PATH);
 }
 
 export interface UnparsedSourceSummary {
@@ -470,8 +429,9 @@ export async function analyzeRepositoryAst(rootPath: string, snapshot: Discovery
   const unsupportedExtensions = new Set<string>(Object.keys(unparsedSummary.byExtension));
 
   for (const file of sourceFiles) {
-    const grammar = LANGUAGE_BY_EXTENSION[file.extension];
-    if (!grammar || !hasGrammar(grammar)) {
+    const adapter = getLanguageAdapter(file.extension);
+    const grammar = adapter?.treeSitterGrammar;
+    if (!adapter || !grammar || !hasGrammar(grammar)) {
       unsupportedExtensions.add(file.extension || file.path);
       continue;
     }
@@ -492,8 +452,9 @@ export async function analyzeRepositoryAst(rootPath: string, snapshot: Discovery
       }
       const source = await readFile(absolutePath, "utf8");
       const bundle = await getParserBundle(grammar);
-      // 固定格式 COBOL 必须在正式分析入口预处理；行数和列位置保持不变。
-      const parserSource = grammar === "cobol" ? prepareCobolSource(source) : source;
+      // 语言预处理由对应 Adapter 负责；行数和列位置必须保持不变。
+      const adapter = getLanguageAdapter(file.extension);
+      const parserSource = adapter?.prepareSource ? adapter.prepareSource(source) : source;
       results.push(parseFile(file.path, grammar, parserSource, bundle));
     } catch (error) {
       results.push(parserError(file, grammar, error));

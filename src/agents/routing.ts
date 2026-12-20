@@ -1,22 +1,10 @@
 import { readArtifact } from "../storage/artifacts.js";
 import { createAgentProvider } from "./factory.js";
-import type { AgentExecution, AgentResolver, AgentSelection, ProviderId } from "./types.js";
+import type { AgentExecution, AgentResolver, AgentSelection } from "./types.js";
+import { AgentRoutingConfigSchema, type AgentRoutingConfig } from "../contracts/index.js";
 import type { AppConfig } from "../config.js";
 
-export interface ModelProfile {
-  provider?: ProviderId;
-  model?: string;
-  timeoutMs?: number;
-}
-export interface AgentRoutingConfig {
-  schemaVersion: 1;
-  defaultProfile: string;
-  profiles: Record<string, ModelProfile>;
-  skills: Record<string, string>;
-  agents: Record<string, string>;
-  maxParallelAgents: number;
-  maxSummaryChars: number;
-}
+export type { AgentRoutingConfig } from "../contracts/index.js";
 
 export const DEFAULT_AGENT_ROUTING: AgentRoutingConfig = {
   schemaVersion: 1,
@@ -45,74 +33,14 @@ export const DEFAULT_AGENT_ROUTING: AgentRoutingConfig = {
   maxSummaryChars: 6_000,
 };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function parseProvider(value: unknown, label: string): ProviderId | undefined {
-  if (value === undefined) return undefined;
-  if (value === "copilot" || value === "tencent") return value;
-  throw new Error("agent-routing.json 中的 provider 配置无效：" + label);
-}
-function parseRecord(value: unknown, label: string): Record<string, string> {
-  if (value === undefined) return {};
-  if (!isRecord(value)) throw new Error("agent-routing.json 中 " + label + " 必须是对象");
-  const output: Record<string, string> = {};
-  for (const [key, profile] of Object.entries(value)) {
-    if (!/^[a-z0-9][a-z0-9._-]*$/i.test(key) || typeof profile !== "string" ||
-        !/^[a-z0-9][a-z0-9._-]*$/i.test(profile)) {
-      throw new Error("agent-routing.json 中的路由无效：" + label + "." + key);
-    }
-    output[key] = profile;
-  }
-  return output;
-}
 export function validateAgentRouting(value: unknown): AgentRoutingConfig {
-  if (!isRecord(value) || value.schemaVersion !== 1 ||
-      typeof value.defaultProfile !== "string" || !isRecord(value.profiles)) {
-    throw new Error("agent-routing.json 必须使用 schemaVersion 1，并提供 defaultProfile 和 profiles");
+  const parsed = AgentRoutingConfigSchema.safeParse(value);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.slice(0, 20)
+      .map((item) => (item.path.join(".") || "<root>") + "：" + item.message);
+    throw new Error("agent-routing.json 不符合 Contract：\n" + issues.join("\n"));
   }
-  const profiles: Record<string, ModelProfile> = {};
-  for (const [name, raw] of Object.entries(value.profiles)) {
-    if (!/^[a-z0-9][a-z0-9._-]*$/i.test(name) || !isRecord(raw)) {
-      throw new Error("模型配置名称无效：" + name);
-    }
-    const profile: ModelProfile = {};
-    const provider = parseProvider(raw.provider, "profiles." + name + ".provider");
-    if (provider) profile.provider = provider;
-    if (raw.model !== undefined) {
-      if (typeof raw.model !== "string" || !raw.model.trim() || raw.model.length > 200) {
-        throw new Error("模型配置中的 model ID 无效：" + name);
-      }
-      profile.model = raw.model.trim();
-    }
-    if (raw.timeoutMs !== undefined) {
-      if (!Number.isInteger(raw.timeoutMs) || (raw.timeoutMs as number) < 1_000 ||
-          (raw.timeoutMs as number) > 1_800_000) {
-        throw new Error("模型配置中的 timeoutMs 无效：" + name);
-      }
-      profile.timeoutMs = raw.timeoutMs as number;
-    }
-    profiles[name] = profile;
-  }
-  const skills = parseRecord(value.skills, "skills");
-  const agents = parseRecord(value.agents, "agents");
-  const defaultProfile = value.defaultProfile;
-  if (!profiles[defaultProfile]) throw new Error("defaultProfile 未在 profiles 中定义");
-  for (const [scope, routes] of [["skills", skills], ["agents", agents]] as const) {
-    for (const [key, profile] of Object.entries(routes)) {
-      if (!profiles[profile]) throw new Error("未知模型配置 " + profile + "，位于 " + scope + "." + key);
-    }
-  }
-  const maxParallelAgents = value.maxParallelAgents ?? 3;
-  const maxSummaryChars = value.maxSummaryChars ?? 6_000;
-  if (typeof maxParallelAgents !== "number" || !Number.isInteger(maxParallelAgents) || maxParallelAgents < 1 || maxParallelAgents > 8) {
-    throw new Error("maxParallelAgents 必须是 1 到 8 之间的整数");
-  }
-  if (typeof maxSummaryChars !== "number" || !Number.isInteger(maxSummaryChars) || maxSummaryChars < 1_000 || maxSummaryChars > 20_000) {
-    throw new Error("maxSummaryChars 必须是 1000 到 20000 之间的整数");
-  }
-  return { schemaVersion: 1, defaultProfile, profiles, skills, agents,
-    maxParallelAgents: maxParallelAgents as number, maxSummaryChars: maxSummaryChars as number };
+  return parsed.data;
 }
 
 export async function loadAgentRouting(rootPath: string): Promise<AgentRoutingConfig> {

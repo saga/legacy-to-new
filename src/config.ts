@@ -1,16 +1,7 @@
 import type { ProviderId } from "./agents/types.js";
+import { AppConfigSchema, ConfigOverridesSchema, type AppConfig, type ConfigOverrides } from "./contracts/index.js";
 
-export interface ConfigOverrides {
-  provider?: string;
-  model?: string;
-  timeoutMs?: number;
-}
-
-export interface AppConfig {
-  provider: ProviderId;
-  model: string;
-  timeoutMs: number;
-}
+export type { AppConfig, ConfigOverrides } from "./contracts/index.js";
 
 function parseProvider(value: string | undefined): ProviderId {
   const normalized = (value ?? "copilot").trim().toLowerCase();
@@ -27,15 +18,16 @@ function parseTimeout(value: string | undefined, override?: number): number {
 }
 
 export function loadConfig(overrides: ConfigOverrides = {}): AppConfig {
-  const provider = parseProvider(overrides.provider ?? process.env.AI_PROVIDER);
-  const sharedModel = overrides.model?.trim() || process.env.AI_MODEL?.trim();
+  const checkedOverrides = ConfigOverridesSchema.parse(overrides);
+  const provider = parseProvider(checkedOverrides.provider ?? process.env.AI_PROVIDER);
+  const sharedModel = checkedOverrides.model?.trim() || process.env.AI_MODEL?.trim();
   const providerModel = provider === "copilot"
     ? process.env.COPILOT_MODEL?.trim()
     : process.env.TENCENT_MODEL?.trim();
   const defaultModel = provider === "copilot" ? "auto" : "hy4flash";
-  return {
+  return AppConfigSchema.parse({
     provider,
     model: sharedModel || providerModel || defaultModel,
-    timeoutMs: parseTimeout(process.env.AI_TIMEOUT_MS, overrides.timeoutMs),
-  };
+    timeoutMs: parseTimeout(process.env.AI_TIMEOUT_MS, checkedOverrides.timeoutMs),
+  });
 }

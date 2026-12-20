@@ -1,4 +1,5 @@
 import { query } from "@tencent-ai/agent-sdk";
+import { TextGenerationRequestSchema } from "../contracts/index.js";
 import type { AgentProvider, TextGenerationRequest, TextGenerationResult } from "./types.js";
 import {
   generateViaLocalWorkBuddy,
@@ -63,6 +64,7 @@ export class TencentProvider implements AgentProvider {
   readonly id = "tencent" as const;
 
   async generateText(request: TextGenerationRequest): Promise<TextGenerationResult> {
+    TextGenerationRequestSchema.parse(request);
     if (request.signal?.aborted) throw new Error("Tencent request was aborted before startup");
 
     const model = request.model ?? DEFAULT_MODEL;

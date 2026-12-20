@@ -35,7 +35,7 @@ npm run dev -- semantic /path/to/repository
 
 语义分析是可选步骤。外部证据必须先按文档整理为规范 JSON；工具不会自动启动编译器、LSP 或采集运行轨迹。
 
-COBOL / Copybook 已接入项目自有 Tree-sitter WASM 语法；`dev`、`build`、`test` 和 `start` 会自动生成并验证 WASM，无需手工安装全局 Tree-sitter CLI。JCL、BMS、CSD、DDL、DCL、PSB、DBD、汇编和调度器仍通过语义证据层分析，不会被误报为已完成 AST 解析。`shard` 会在 `shards/portfolio.json` 中记录未解析源码；静态候选不得当作编译器或运行时证据。
+COBOL / Copybook 已接入项目自有 Tree-sitter WASM 语法（语法源码为 TypeScript，构建时临时生成 CLI 所需入口）；`dev`、`build`、`test` 和 `start` 会自动生成并验证 WASM，无需手工安装全局 Tree-sitter CLI。JCL、BMS、CSD、DDL、DCL、PSB、DBD、汇编和调度器仍通过语义证据层分析，不会被误报为已完成 AST 解析。`shard` 会在 `shards/portfolio.json` 中记录未解析源码；静态候选不得当作编译器或运行时证据。
 
 ## 命令
 
@@ -50,13 +50,19 @@ COBOL / Copybook 已接入项目自有 Tree-sitter WASM 语法；`dev`、`build`
 
 常用开发脚本只有五个：`dev`、`build`、`test`、`verify`、`start`。命令行参数直接传给统一 CLI，不再为每个子命令单独设置 npm 脚本。
 
+## 多语言与转换
+
+项目采用语言无关的 Modernization Core，通过 Language Adapter 和 Platform Adapter 分别扩展源码语言及运行平台。COBOL 是首个源语言，后续可接入 Legacy C++、Java 等。Contract 统一使用 Zod，Agent 评估与迁移计划以结构化 JSON 输出并经过运行时校验。
+
+当前提供受限的 COBOL 平面 01 级数据记录到 Java 17+ record 试点：先完成计划审批，再运行 `npm run dev -- transform cobol-java <仓库路径> <相对源码路径>`。生成物位于 `.legacy-modernization/output/java/`；它不修改原源码，不代表业务过程翻译或行为等价已经完成。支持范围和限制见 `docs/architecture-and-transformation.md`。
+
 ## 设计边界
 
 - 扫描、AST 和图构建在调用模型前完成；扫描期间不执行目标仓库脚本、安装钩子、构建或测试。
 - 所有覆盖缺口、忽略目录、超大文件和符号链接都会进入清点结果；截断结果不能宣称完整。
 - 源码、预检、评估和计划发生变化时，下游审批必须重新完成。
 - 语法调用关系不等于编译器解析出的真实调用图；静态模式与 COBOL/JCL 结果都是待核验线索。
-- 执行迁移、构建、安装、测试、部署和源代码修改仍处于禁用状态；计划批准不等于执行授权。
+- 受控修改源仓库、构建、安装、测试和部署仍处于禁用状态；COBOL→Java 试点只生成隔离工作区中的数据记录模型，计划批准不等于执行授权。
 
 ## 验证
 

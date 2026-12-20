@@ -1,6 +1,18 @@
-// 自有 COBOL Tree-sitter 语法。语法节点优先保留源代码结构，不在解析阶段展开 COPY 或解析跨文件引用。
-const kw = (value) => token(prec(2, new RegExp(value, "i")));
-const commaSep1 = (rule) => seq(rule, repeat(seq(",", rule)));
+export {};
+declare function grammar(definition: { name: string; word?: (symbols: any) => any; extras?: (symbols: any) => any[]; rules: Record<string, (symbols: any) => any> }): any;
+declare function token(value: any): any;
+declare function prec(...args: any[]): any;
+declare function seq(...args: any[]): any;
+declare function choice(...args: any[]): any;
+declare function repeat(value: any): any;
+declare function repeat1(value: any): any;
+declare function optional(value: any): any;
+declare function field(name: string, value: any): any;
+declare function alias(value: any, name: any): any;
+
+// 自有 COBOL Tree-sitter 语法。Tree-sitter CLI 运行时注入 DSL 函数；构建时由 TypeScript 转译为临时入口。
+const kw = (value: string) => token(prec(2, new RegExp(value, "i")));
+const commaSep1 = (rule: any) => seq(rule, repeat(seq(",", rule)));
 
 module.exports = grammar({
   name: "cobol",

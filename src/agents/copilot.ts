@@ -1,4 +1,5 @@
 import { CopilotClient } from "@microsoft/copilot-sdk";
+import { TextGenerationRequestSchema } from "../contracts/index.js";
 import type { AgentProvider, TextGenerationRequest, TextGenerationResult } from "./types.js";
 
 const DEFAULT_TIMEOUT_MS = 180_000;
@@ -29,6 +30,7 @@ export class CopilotProvider implements AgentProvider {
   readonly id = "copilot" as const;
 
   async generateText(request: TextGenerationRequest): Promise<TextGenerationResult> {
+    TextGenerationRequestSchema.parse(request);
     if (request.signal?.aborted) throw new Error("Copilot 请求在启动前已取消");
 
     const startedAt = Date.now();

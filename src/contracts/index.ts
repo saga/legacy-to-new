@@ -1,0 +1,171 @@
+import { z } from "zod";
+export const ProviderIdSchema = z.enum(["copilot", "tencent"]);
+export type ProviderId = z.infer<typeof ProviderIdSchema>;
+export const AgentUsageSchema = z.object({
+  inputTokens: z.number().nonnegative().optional(), outputTokens: z.number().nonnegative().optional(),
+  cachedInputTokens: z.number().nonnegative().optional(), reasoningTokens: z.number().nonnegative().optional(),
+  totalTokens: z.number().nonnegative().optional(), contextWindowTokens: z.number().positive().optional(),
+  contextWindowOccupancy: z.number().min(0).max(1).optional(),
+  cost: z.object({ amount: z.number().nonnegative(), currency: z.string().min(1), unit: z.string().optional() }).optional(),
+});
+export type AgentUsage = z.infer<typeof AgentUsageSchema>;
+export const TextGenerationRequestSchema = z.object({
+  prompt: z.string().min(1), systemPrompt: z.string(), model: z.string().optional(), cwd: z.string().min(1),
+  timeoutMs: z.number().int().positive().optional(), signal: z.custom<AbortSignal>().optional(),
+});
+export type TextGenerationRequest = z.infer<typeof TextGenerationRequestSchema>;
+export const TextGenerationResultSchema = z.object({
+  text: z.string(), provider: ProviderIdSchema, model: z.string().optional(),
+  durationMs: z.number().nonnegative(), requestId: z.string().optional(), usage: AgentUsageSchema.optional(),
+});
+export type TextGenerationResult = z.infer<typeof TextGenerationResultSchema>;
+export const AgentSelectionSchema = z.object({
+  profile: z.string().min(1), provider: ProviderIdSchema, model: z.string().min(1), timeoutMs: z.number().int().positive(),
+});
+export type AgentSelection = z.infer<typeof AgentSelectionSchema>;
+export const AgentRoutingConfigSchema = z.object({
+  schemaVersion: z.literal(1), defaultProfile: z.string().min(1),
+  profiles: z.record(z.string().regex(/^[a-z0-9][a-z0-9._-]*$/i), z.object({
+    provider: ProviderIdSchema.optional(), model: z.string().trim().min(1).max(200).optional(),
+    timeoutMs: z.number().int().min(1_000).max(1_800_000).optional(),
+  })),
+  skills: z.record(z.string().regex(/^[a-z0-9][a-z0-9._-]*$/i), z.string().regex(/^[a-z0-9][a-z0-9._-]*$/i)).default({}),
+  agents: z.record(z.string().regex(/^[a-z0-9][a-z0-9._-]*$/i), z.string().regex(/^[a-z0-9][a-z0-9._-]*$/i)).default({}),
+  maxParallelAgents: z.number().int().min(1).max(8).default(3),
+  maxSummaryChars: z.number().int().min(1_000).max(20_000).default(6_000),
+}).superRefine((value, context) => {
+  if (!value.profiles[value.defaultProfile]) context.addIssue({ code: "custom", path: ["defaultProfile"], message: "defaultProfile 未在 profiles 中定义" });
+  for (const [scope, routes] of [["skills", value.skills], ["agents", value.agents]] as const) {
+    for (const [key, profile] of Object.entries(routes)) {
+      if (!value.profiles[profile]) context.addIssue({ code: "custom", path: [scope, key], message: "未知模型配置：" + profile });
+    }
+  }
+});
+export type AgentRoutingConfig = z.infer<typeof AgentRoutingConfigSchema>;
+export const ConfigOverridesSchema = z.object({
+  provider: z.string().optional(),
+  model: z.string().optional(),
+  timeoutMs: z.number().int().optional(),
+});
+export type ConfigOverrides = z.infer<typeof ConfigOverridesSchema>;
+export const AppConfigSchema = z.object({
+  provider: ProviderIdSchema, model: z.string().trim().min(1), timeoutMs: z.number().int().min(1_000).max(1_800_000),
+});
+export type AppConfig = z.infer<typeof AppConfigSchema>;
+
+export const ModernizationTrackSchema = z.enum(["undecided", "understand", "uplift", "transform", "reimagine", "rehost", "replace"]);
+export type ModernizationTrack = z.infer<typeof ModernizationTrackSchema>;
+export const WorkflowCheckDefinitionSchema = z.object({ id: z.string().min(1), description: z.string(), required: z.boolean().optional() });
+export type WorkflowCheckDefinition = z.infer<typeof WorkflowCheckDefinitionSchema>;
+export const WorkflowStepDefinitionSchema = z.object({
+  id: z.string().min(1), title: z.string(), skill: z.string().min(1), mode: z.enum(["deterministic", "llm", "human"]),
+  dependsOn: z.array(z.string()).optional(), checks: z.array(WorkflowCheckDefinitionSchema), enabled: z.boolean().optional(),
+});
+export type WorkflowStepDefinition = z.infer<typeof WorkflowStepDefinitionSchema>;
+export const WorkspaceContextSchema = z.object({
+  schemaVersion: z.literal(2), workspaceId: z.string().min(1), createdAt: z.string().datetime(), updatedAt: z.string().datetime(),
+  target: z.object({ root: z.string().min(1), name: z.string().min(1) }),
+  source: z.object({
+    path: z.string().min(1), access: z.literal("read-only"),
+    revision: z.object({ commit: z.string().nullable(), branch: z.string().nullable(), dirty: z.boolean().nullable() }),
+    scope: z.object({ kind: z.enum(["unknown", "whole-repository", "slice"]), include: z.array(z.string()), exclude: z.array(z.string()) }),
+  }),
+  intent: z.object({ goal: z.string(), track: ModernizationTrackSchema, targetStack: z.string().nullable(),
+    constraints: z.array(z.string()), nonGoals: z.array(z.string()) }),
+  preflight: z.object({ status: z.enum(["pending", "approved"]), artifact: z.string(), approvedAt: z.string().datetime().optional() }),
+  baseline: z.object({ status: z.enum(["not-captured", "captured", "stale"]), artifact: z.string(), sourceRevision: z.string().nullable() }),
+  workflow: z.object({ skill: z.string(), version: z.number().int().positive() }),
+  status: z.enum(["active", "blocked", "complete"]), currentStage: z.string(), artifacts: z.record(z.string(), z.string()),
+});
+export type WorkspaceContext = z.infer<typeof WorkspaceContextSchema>;
+export const TaskStatusSchema = z.enum(["pending", "in_progress", "partial", "done", "blocked"]);
+export type TaskStatus = z.infer<typeof TaskStatusSchema>;
+export const CheckStatusSchema = z.enum(["pending", "done"]);
+export type CheckStatus = z.infer<typeof CheckStatusSchema>;
+export const TaskCheckSchema = z.object({
+  id: z.string().min(1), description: z.string(), required: z.boolean(), status: CheckStatusSchema,
+  evidence: z.array(z.string()), completedAt: z.string().datetime().optional(),
+});
+export type TaskCheck = z.infer<typeof TaskCheckSchema>;
+export const WorkspaceTaskSchema = z.object({
+  id: z.string().min(1), title: z.string(), skill: z.string().min(1), mode: z.enum(["deterministic", "llm", "human"]),
+  dependsOn: z.array(z.string()), enabled: z.boolean(), status: TaskStatusSchema, checks: z.array(TaskCheckSchema),
+  startedAt: z.string().datetime().optional(), completedAt: z.string().datetime().optional(),
+  updatedAt: z.string().datetime(), notes: z.array(z.string()),
+});
+export type WorkspaceTask = z.infer<typeof WorkspaceTaskSchema>;
+export const TasksDocumentSchema = z.object({ schemaVersion: z.literal(2), updatedAt: z.string().datetime(), tasks: z.array(WorkspaceTaskSchema) });
+export type TasksDocument = z.infer<typeof TasksDocumentSchema>;
+
+export const EvidenceReferenceSchema = z.object({ path: z.string().min(1), startLine: z.number().int().positive(),
+  endLine: z.number().int().positive(), detail: z.string() });
+export const FindingSchema = z.object({ title: z.string().min(1), description: z.string().min(1),
+  confidence: z.enum(["high", "medium", "low"]), evidence: z.array(EvidenceReferenceSchema) });
+export const RiskSchema = z.object({ title: z.string().min(1), description: z.string().min(1),
+  severity: z.enum(["critical", "high", "medium", "low"]), evidence: z.array(EvidenceReferenceSchema) });
+export const SpecialistMemoSchema = z.object({ summary: z.string().min(1), findings: z.array(FindingSchema),
+  risks: z.array(RiskSchema), unknowns: z.array(z.string()), followUpEvidence: z.array(z.string()) });
+export type SpecialistMemo = z.infer<typeof SpecialistMemoSchema>;
+export const AssessmentOutputSchema = z.object({
+  title: z.string().min(1), completeness: z.enum(["preliminary", "complete"]), executiveSummary: z.string().min(1),
+  findings: z.array(FindingSchema), risks: z.array(RiskSchema),
+  modernizationOptions: z.array(z.object({ name: z.string().min(1), description: z.string().min(1),
+    benefits: z.array(z.string()), tradeoffs: z.array(z.string()), prerequisites: z.array(z.string()) })),
+  unknowns: z.array(z.string()), nextSteps: z.array(z.string()),
+});
+export type AssessmentOutput = z.infer<typeof AssessmentOutputSchema>;
+export const MigrationPlanOutputSchema = z.object({
+  title: z.string().min(1), targetStack: z.string().nullable(),
+  workPackages: z.array(z.object({
+    id: z.string().min(1), title: z.string().min(1), objective: z.string().min(1),
+    classification: z.enum(["discovery-only", "deterministic", "assisted", "manual", "blocked"]),
+    sourcePaths: z.array(z.string()), dependsOn: z.array(z.string()), steps: z.array(z.string()),
+    acceptanceCriteria: z.array(z.string()), rollback: z.array(z.string()),
+  })),
+  validationGates: z.array(z.string()), risks: z.array(z.string()), assumptions: z.array(z.string()), overallRollback: z.string().min(1),
+});
+export type MigrationPlanOutput = z.infer<typeof MigrationPlanOutputSchema>;
+export const SourceLocationSchema = z.object({
+  path: z.string().min(1), startLine: z.number().int().positive(), endLine: z.number().int().positive(),
+});
+export const IrDataElementSchema = z.object({
+  id: z.string().min(1), name: z.string().min(1), level: z.number().int().min(1).max(99),
+  picture: z.string().min(1), usage: z.string().optional(), targetType: z.string().min(1), source: SourceLocationSchema,
+});
+export const LegacyProgramIRSchema = z.object({
+  schemaVersion: z.literal(1), programName: z.string().min(1), sourceLanguage: z.string().min(1),
+  sourceFiles: z.array(z.string().min(1)), dataElements: z.array(IrDataElementSchema),
+});
+export type LegacyProgramIR = z.infer<typeof LegacyProgramIRSchema>;
+export const TransformationSpecSchema = z.object({
+  id: z.string().min(1), sourceLanguage: z.string().min(1), targetLanguage: z.string().min(1),
+  strategy: z.string().min(1), targetRuntime: z.string().min(1), sourcePaths: z.array(z.string().min(1)),
+});
+export type TransformationSpec = z.infer<typeof TransformationSpecSchema>;
+export const CodeChangeSetSchema = z.object({
+  schemaVersion: z.literal(1), generatedAt: z.string().datetime(), generator: z.string().min(1),
+  sourceLanguage: z.string().min(1), targetLanguage: z.string().min(1), specId: z.string().min(1),
+  files: z.array(z.object({
+    path: z.string().min(1).refine((value) => !value.startsWith("/") && !value.split(/[\\/]/).includes("..")),
+    action: z.enum(["create", "update"]), content: z.string(), sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  })),
+});
+export type CodeChangeSet = z.infer<typeof CodeChangeSetSchema>;
+export const ValidationReportSchema = z.object({
+  schemaVersion: z.literal(1), status: z.enum(["passed", "partial", "blocked"]),
+  checks: z.array(z.object({ name: z.string().min(1), status: z.enum(["passed", "warning", "failed", "not-run"]), detail: z.string() })),
+  limitations: z.array(z.string()), requiredHumanReview: z.boolean(),
+});
+export type ValidationReport = z.infer<typeof ValidationReportSchema>;
+
+export function parseJsonWithSchema<T>(content: string, schema: z.ZodType<T>, label: string): T {
+  let value: unknown;
+  try { value = JSON.parse(content) as unknown; }
+  catch (error) { throw new Error(label + " 不是有效 JSON：" + (error instanceof Error ? error.message : String(error))); }
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.slice(0, 12).map((item) => (item.path.join(".") || "<root>") + "：" + item.message);
+    throw new Error(label + " 不符合 Contract：\n" + issues.join("\n"));
+  }
+  return parsed.data;
+}

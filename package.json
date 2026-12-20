@@ -11,18 +11,19 @@
     "legacy-to-new": "./dist/cli.js"
   },
   "scripts": {
-    "dev": "node scripts/prepare-cobol-parser.mjs && node --env-file-if-exists=.env --import tsx src/cli.ts",
-    "build": "node scripts/prepare-cobol-parser.mjs && tsc -p tsconfig.json",
-    "test": "node scripts/prepare-cobol-parser.mjs && node --import tsx --test test/*.test.ts",
+    "dev": "node --import tsx src/parsers/cobol/prepare.ts && node --env-file-if-exists=.env --import tsx src/cli.ts",
+    "build": "node --import tsx src/parsers/cobol/prepare.ts && tsc -p tsconfig.json",
+    "test": "node --import tsx src/parsers/cobol/prepare.ts && node --import tsx --test test/*.test.ts",
     "verify": "npm run build && npm test",
-    "start": "node scripts/prepare-cobol-parser.mjs && node --env-file-if-exists=.env dist/cli.js"
+    "start": "node --import tsx src/parsers/cobol/prepare.ts && node --env-file-if-exists=.env dist/cli.js"
   },
   "dependencies": {
     "@microsoft/copilot-sdk": "2.0.15",
     "@tencent-ai/agent-sdk": "^0.3.315",
     "tree-sitter-wasm": "2.0.5",
     "web-tree-sitter": "0.27.3",
-    "yaml": "2.9.1"
+    "yaml": "2.9.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "26.6.12",

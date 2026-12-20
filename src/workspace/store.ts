@@ -3,6 +3,7 @@ import { resolve, basename } from "node:path";
 import { initializeArtifactLayout, readArtifact, writeArtifact, removeArtifact } from "../storage/artifacts.js";
 import type { AgentSkill } from "../skills/loader.js";
 import type { TaskCheck, TasksDocument, WorkspaceContext, WorkspaceTask, WorkflowStepDefinition } from "./types.js";
+import { parseJsonWithSchema, TasksDocumentSchema, WorkspaceContextSchema } from "../contracts/index.js";
 
 const ARTIFACTS = {
   context: "context.json",
@@ -215,8 +216,8 @@ export async function initializeWorkspace(rootPath: string, workflow: AgentSkill
     throw new Error("工作区不完整：context.json 与 tasks.json 不匹配。请先备份并修复。");
   }
   if (contextRaw && tasksRaw) {
-    const context = JSON.parse(contextRaw) as WorkspaceContext;
-    const tasks = JSON.parse(tasksRaw) as TasksDocument;
+    const context = parseJsonWithSchema(contextRaw, WorkspaceContextSchema, "context.json");
+    const tasks = parseJsonWithSchema(tasksRaw, TasksDocumentSchema, "tasks.json");
     const entityGraph = await readArtifact(root, ARTIFACTS.entities);
     if (context.schemaVersion !== 2 || tasks.schemaVersion !== 2 ||
         context.workflow.skill !== workflow.name || context.workflow.version !== workflow.version ||
@@ -263,8 +264,8 @@ export async function loadWorkspace(rootPath: string): Promise<WorkspaceState> {
   const contextRaw = await readArtifact(root, ARTIFACTS.context);
   const tasksRaw = await readArtifact(root, ARTIFACTS.tasks);
   if (!contextRaw || !tasksRaw) throw new Error("工作区不存在。请先执行 npm run dev -- shard " + root + "。");
-  const context = JSON.parse(contextRaw) as WorkspaceContext;
-  const tasks = JSON.parse(tasksRaw) as TasksDocument;
+  const context = parseJsonWithSchema(contextRaw, WorkspaceContextSchema, "context.json");
+  const tasks = parseJsonWithSchema(tasksRaw, TasksDocumentSchema, "tasks.json");
   if (context.schemaVersion !== 2 || tasks.schemaVersion !== 2) {
     throw new Error("工作区结构版本不受支持。请先备份旧工作区并完成显式迁移。");
   }

@@ -26,7 +26,7 @@ npm run dev -- plan /path/to/repository
 npm run dev -- approve plan /path/to/repository
 ```
 
-可选的 `semantic` 命令用于导入编译器、LSP、OpenTelemetry 和跨仓库证据，并提取内置的 COBOL / JCL / DDL 等静态候选关系。它不是扫描的替代品；当前 Tree-sitter 语法包不含 COBOL / JCL 等主机语言，`shard` 会在输出和 `portfolio.json` 的 `coverage.unparsedSourceFiles` 中提示未解析的主机源码。
+可选的 `semantic` 命令用于导入编译器、LSP、OpenTelemetry 和跨仓库证据，并提取 COBOL / JCL / DDL 等静态候选关系。COBOL / Copybook 使用项目自有 Tree-sitter WASM 语法；JCL、BMS、CSD、PSB、DBD 等仍主要由平台语义证据层处理，并在覆盖报告中标记未解析源码。
 
 ## 3. 阶段与门禁
 
@@ -39,7 +39,7 @@ npm run dev -- approve plan /path/to/repository
 7. 迁移计划：提出工作包、依赖顺序、验收、回滚和责任人。
 8. 人工批准计划：批准计划本身，不代表批准执行。
 
-拓扑映射、业务规则抽取、基线执行、版本差异、受控执行、安全加固和独立验证仍为禁用阶段，不得声称已经运行。
+完整拓扑映射、业务规则抽取、基线执行、版本差异、受控执行、安全加固和独立验证仍为未完成阶段。当前仅提供 COBOL 平面 01 级记录到 Java record 的受限试点；不代表业务过程翻译、编译或行为等价验证已经完成。
 
 ## 4. 工作区
 
@@ -65,6 +65,16 @@ npm run dev -- approve plan /path/to/repository
 
 ## 6. 安全边界
 
-扫描只读，不执行目标项目命令。密钥文件和凭据路径在进入模型上下文前排除；日志对敏感字段做结构化遮蔽。模型工具默认关闭。所有迁移修改、构建、安装、测试和部署都需要独立的隔离执行器与明确审批，目前不提供这些执行能力。
+扫描只读，不执行目标项目命令。密钥文件和凭据路径在进入模型上下文前排除；日志对敏感字段做结构化遮蔽。模型工具默认关闭。转换试点只把生成结果写入现代化工作区的 output/java，不修改源仓库。更广泛的迁移修改、目标构建、测试和部署仍需要独立的隔离执行器与明确审批。
 
 测试通过只表示本工具代码通过自动化验证，不代表目标业务系统行为等价。
+
+## 7. 受限代码转换试点
+
+当前唯一开放的转换命令是 COBOL 平面 01 级数据记录到 Java 17+ record：
+
+```bash
+npm run dev -- transform cobol-java /path/to/repository src/CUSTOMER.cbl
+```
+
+执行前必须完成迁移计划人工审批，且源码版本必须与发现快照一致。生成的源 IR、CodeChangeSet、Java 文件和验证报告只写入 `.legacy-modernization/`；任务状态标记为 partial。遇到未支持的数据布局或子句会直接拒绝生成。当前不转换 Paragraph / PERFORM / CALL、CICS、IMS、JCL、DB2 或 VSAM 业务过程，也不执行 Java 编译和行为等价测试。

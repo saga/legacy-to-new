@@ -1,4 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
+import { z } from "zod";
+import { AssessmentOutputSchema, MigrationPlanOutputSchema, SpecialistMemoSchema, TextGenerationResultSchema } from "../contracts/index.js";
+import { generateStructuredOutput } from "../agents/structured.js";
 import type { AgentExecution, AgentProvider, AgentResolver, AgentSelection, TextGenerationRequest } from "../agents/types.js";
 import type { AppConfig } from "../config.js";
 import { summarizeUnparsedSourceFiles, type AstFileResult, type AstSnapshot } from "../discovery/ast.js";
@@ -335,8 +338,8 @@ function buildSystemPrompt(skillInstructions: string, purpose: string): string {
 async function generateForPurpose(
   purpose: string, prompt: string, skillInstructions: string,
   fallbackProvider: AgentProvider, config: AppConfig, options: AgentRunOptions | undefined,
-  context: AgentCallContext,
-): Promise<{ text: string; execution: AgentExecution }> {
+  context: AgentCallContext, outputSchema?: z.ZodType,
+): Promise<{ text: string; execution: AgentExecution; value?: unknown }> {
   const execution = options?.resolveAgent?.(purpose) ?? defaultExecution(fallbackProvider, config);
   const spanId = randomUUID();
   const systemPrompt = buildSystemPrompt(skillInstructions, purpose);
@@ -354,22 +357,28 @@ async function generateForPurpose(
     promptSha256: sha256(prompt), systemPromptSha256: sha256(systemPrompt),
     inputBytes: Buffer.byteLength(prompt + systemPrompt, "utf8"),
     inputRefs: context.inputRefs, historyMode: "isolated-fresh-request",
+    structuredOutput: Boolean(outputSchema),
   });
   try {
-    const result = await execution.provider.generateText(request);
-    // 仅专家摘要受 maxSummaryChars 约束；最终产物（评估 / 计划）必须保留完整输出。
-    const summary = context.maxSummaryChars === undefined
-      ? { text: result.text.trim(), truncated: false }
-      : boundedSummary(result.text, context.maxSummaryChars);
+    const structured = outputSchema
+      ? await generateStructuredOutput(execution.provider, request, outputSchema, purpose.replace(/[^a-z0-9-]/gi, "-"))
+      : undefined;
+    const rawResult = structured?.result ?? await execution.provider.generateText(request);
+    const result = TextGenerationResultSchema.parse(rawResult);
+    const outputText = structured ? JSON.stringify(structured.data, null, 2) : result.text.trim();
+    const summary = context.maxSummaryChars === undefined || outputSchema
+      ? { text: outputText, truncated: false }
+      : boundedSummary(outputText, context.maxSummaryChars);
     await logger?.emit("agent.request.completed", {
       stage: context.stage, purpose, spanId, parentSpanId: context.parentSpanId,
       provider: result.provider, model: result.model ?? execution.selection.model,
       durationMs: result.durationMs, outputBytes: Buffer.byteLength(result.text, "utf8"),
       outputSha256: sha256(result.text), outputTruncated: summary.truncated,
+      structuredOutput: Boolean(outputSchema), repairAttempts: structured?.repairAttempts ?? 0,
       requestId: result.requestId, usage: result.usage ?? { reportedByProvider: false },
       status: "success",
     });
-    return { text: summary.text, execution };
+    return { text: summary.text, execution, ...(structured ? { value: structured.data } : {}) };
   } catch (error) {
     await logger?.emit("agent.request.failed", {
       stage: context.stage, purpose, spanId, parentSpanId: context.parentSpanId,
@@ -404,6 +413,7 @@ async function runSpecialists(
       const generated = await generateForPurpose(
         spec.purpose, prompt, skillInstructions, provider, config, options,
         { stage, cwd: rootPath, inputRefs: [rootPath], parentSpanId, maxSummaryChars },
+        SpecialistMemoSchema,
       );
       results[index] = {
         purpose: spec.purpose, title: spec.title,
@@ -426,6 +436,94 @@ function renderSpecialists(results: SpecialistResult[]): string {
     item.summary,
   ].join("\n\n")).join("\n\n");
 }
+function renderEvidenceReferences(items: Array<{ path: string; startLine: number; endLine: number; detail: string }>): string {
+  return items.length
+    ? items.map((item) => "- " + item.path + ":L" + item.startLine + "-L" + item.endLine + " — " + item.detail).join("\n")
+    : "- 暂无可引用的行级证据";
+}
+
+function renderAssessmentDocument(value: unknown): string {
+  const report = AssessmentOutputSchema.parse(value);
+  const findings = report.findings.map((item) =>
+    "### " + item.title + "\n" + item.description + "\n\n置信度：" + item.confidence + "\n\n" +
+    renderEvidenceReferences(item.evidence)).join("\n\n");
+  const risks = report.risks.map((item) =>
+    "### [" + item.severity + "] " + item.title + "\n" + item.description + "\n\n" +
+    renderEvidenceReferences(item.evidence)).join("\n\n");
+  const options = report.modernizationOptions.map((item) =>
+    "### " + item.name + "\n" + item.description + "\n\n收益：\n" +
+    (item.benefits.map((entry) => "- " + entry).join("\n") || "- 未提供") +
+    "\n\n代价：\n" + (item.tradeoffs.map((entry) => "- " + entry).join("\n") || "- 未提供") +
+    "\n\n前置条件：\n" + (item.prerequisites.map((entry) => "- " + entry).join("\n") || "- 未提供")).join("\n\n");
+  return [
+    "# " + report.title,
+    "",
+    "**评估完整性：** " + (report.completeness === "complete" ? "完整" : "初步"),
+    "",
+    "## 执行摘要",
+    report.executiveSummary,
+    "",
+    "## 主要发现",
+    findings || "尚未给出发现。",
+    "",
+    "## 风险",
+    risks || "尚未给出风险。",
+    "",
+    "## 现代化选项",
+    options || "尚未给出方案。",
+    "",
+    "## 未知事项",
+    report.unknowns.map((item) => "- " + item).join("\n") || "- 无",
+    "",
+    "## 下一步",
+    report.nextSteps.map((item) => "- " + item).join("\n") || "- 无",
+    "",
+  ].join("\n");
+}
+
+function renderMigrationPlanDocument(value: unknown): string {
+  const plan = MigrationPlanOutputSchema.parse(value);
+  const packages = plan.workPackages.map((item) => [
+    "### " + item.id + " — " + item.title,
+    "**类型：** " + item.classification,
+    "",
+    item.objective,
+    "",
+    "**源范围：** " + (item.sourcePaths.join("、") || "待确认"),
+    "**依赖：** " + (item.dependsOn.join("、") || "无"),
+    "",
+    "**步骤**",
+    item.steps.map((step) => "- " + step).join("\n") || "- 未提供",
+    "",
+    "**验收标准**",
+    item.acceptanceCriteria.map((check) => "- " + check).join("\n") || "- 未提供",
+    "",
+    "**回滚**",
+    item.rollback.map((step) => "- " + step).join("\n") || "- 未提供",
+  ].join("\n")).join("\n\n");
+  return [
+    "# " + plan.title,
+    "",
+    "**目标技术栈：** " + (plan.targetStack ?? "待确认"),
+    "",
+    "## 工作包",
+    packages || "尚未定义工作包。",
+    "",
+    "## 验证门禁",
+    plan.validationGates.map((item) => "- " + item).join("\n") || "- 未提供",
+    "",
+    "## 风险",
+    plan.risks.map((item) => "- " + item).join("\n") || "- 无",
+    "",
+    "## 假设",
+    plan.assumptions.map((item) => "- " + item).join("\n") || "- 无",
+    "",
+    "## 总体回滚策略",
+    plan.overallRollback,
+    "",
+  ].join("\n");
+}
+
 const NO_SEMANTIC_GRAPH = {
   supplied: false,
   note: "semantic-graph.json was not generated; semantic evidence is unavailable.",
@@ -567,8 +665,8 @@ export async function createAssessment(
         ".legacy-modernization/entities.json", ...(semanticGraph ? [".legacy-modernization/semantic-graph.json"] : []),
         ...contextFiles.map((item) => item.path)],
       parentSpanId,
-    });
-  return final.text.trim() + "\n";
+    }, AssessmentOutputSchema);
+  return renderAssessmentDocument(final.value) + "\n";
 }
 
 export async function createMigrationPlan(
@@ -673,6 +771,6 @@ export async function createMigrationPlan(
         ".legacy-modernization/ast.json", ".legacy-modernization/entities.json",
         ".legacy-modernization/shards/portfolio.json"],
       parentSpanId,
-    });
-  return final.text.trim() + "\n";
+    }, MigrationPlanOutputSchema);
+  return renderMigrationPlanDocument(final.value) + "\n";
 }

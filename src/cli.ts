@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
-import { dirname, resolve } from "node:path";
+import { readFile } from "node:fs/promises";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "./config.js";
 import { createAgentProvider } from "./agents/factory.js";
@@ -12,13 +13,14 @@ import { buildSemanticGraph, type SemanticGraph } from "./semantic/graph.js";
 import { assertDiscoveryFresh, scanRepository, type DiscoverySnapshot } from "./discovery/scanner.js";
 import { createAssessment, createMigrationPlan } from "./modernization/service.js";
 import { loadCapabilitySkill, loadWorkflowSkill } from "./skills/loader.js";
-import { readArtifact } from "./storage/artifacts.js";
+import { readArtifact, readWorkspaceFile, writeWorkspaceFile } from "./storage/artifacts.js";
+import { generateCobolJavaRecord } from "./transformation/cobol-java.js";
 import { describeError, RunLogger } from "./observability/run-logger.js";
 import {
   approveTask, completeTask, findApprovedArtifactDigest, initializeWorkspace, loadWorkspace, markCheckDone,
   startTask, writeWorkspaceArtifact, invalidateTasksFrom, resetInProgressTasks,
 } from "./workspace/store.js";
-import type { WorkflowStepDefinition } from "./workspace/types.js";
+import type { WorkflowStepDefinition, WorkspaceTask } from "./workspace/types.js";
 import { findUnansweredPreflightFields } from "./workspace/preflight.js";
 
 const APP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -75,6 +77,7 @@ function printHelp(): void {
     "  npm run dev -- approve <阶段> <仓库路径> 人工批准 preflight / assessment / plan",
     "  npm run dev -- assess <仓库路径>         生成现代化评估",
     "  npm run dev -- plan <仓库路径>           生成迁移计划",
+    "  npm run dev -- transform cobol-java <仓库路径> <相对源码路径> 生成受限 Java 数据记录试点",
     "  npm run dev -- status <仓库路径>         查看任务状态",
     "",
     "分片参数：--max-files、--max-depth、--shard-size、--concurrency、--force",
@@ -505,6 +508,82 @@ async function runPlan(root: string, providerName?: string, model?: string, time
     throw error;
   } finally { await logger.flush(); }
 }
+async function runTransform(root: string, mode: string, sourceArgument: string): Promise<void> {
+  if (mode !== "cobol-java") throw new Error("当前只支持 transform cobol-java。");
+  const state = await loadWorkspace(root);
+  const snapshot = await readJsonArtifact<DiscoverySnapshot>(root, "discovery.json");
+  await assertDiscoveryFresh(root, snapshot);
+  await assertApprovalFresh(state, "migration-plan-review", "MODERNIZATION_BRIEF.md");
+
+  const absoluteSource = resolve(root, sourceArgument);
+  const sourcePath = relative(root, absoluteSource);
+  if (isAbsolute(sourcePath) || sourcePath === ".." || sourcePath.startsWith(".." + sep)) {
+    throw new Error("转换源文件必须位于仓库根目录内。");
+  }
+  const normalizedPath = sourcePath.split(sep).join("/");
+  const scanned = snapshot.files.find((file) => file.path === normalizedPath);
+  if (!scanned || ![".cbl", ".cob", ".cobol"].includes(scanned.extension)) {
+    throw new Error("转换源文件必须是已清点的 COBOL 程序文件；Copybook 暂不支持单独转换。");
+  }
+  const source = await readFile(absoluteSource, "utf8");
+  const generated = generateCobolJavaRecord(source, normalizedPath);
+  for (const file of generated.changes.files) {
+    const existing = await readWorkspaceFile(root, file.path);
+    if (existing !== undefined && existing !== file.content) {
+      throw new Error("目标工作区已有不同内容，拒绝覆盖生成文件：" + file.path);
+    }
+  }
+
+  const taskId = "transform-cobol-java-" + createHash("sha256").update(normalizedPath).digest("hex").slice(0, 10);
+  if (!state.tasks.tasks.some((task) => task.id === taskId)) {
+    const at = new Date().toISOString();
+    const task: WorkspaceTask = {
+      id: taskId,
+      title: "COBOL 数据记录到 Java 转换：" + normalizedPath,
+      skill: "transformation-cobol-java",
+      mode: "deterministic",
+      dependsOn: ["migration-plan-review"],
+      enabled: true,
+      status: "pending",
+      checks: [
+        { id: "source-ir-written", description: "源语言 IR 已写入工作区", required: true, status: "pending", evidence: [] },
+        { id: "target-files-written", description: "Java 生成文件已写入隔离目标目录", required: true, status: "pending", evidence: [] },
+        { id: "validation-report-written", description: "转换验证报告已写入工作区", required: true, status: "pending", evidence: [] },
+      ],
+      updatedAt: at,
+      notes: ["当前仅生成数据记录模型；未执行 Java 编译和行为等价验证。"],
+    };
+    state.tasks.tasks.push(task);
+  }
+
+  await startTask(state, taskId);
+  try {
+    await writeWorkspaceFile(root, "transformation/source-ir.json", JSON.stringify(generated.ir, null, 2) + "\n");
+    await markCheckDone(state, taskId, "source-ir-written", [
+      ".legacy-modernization/transformation/source-ir.json",
+    ]);
+    for (const file of generated.changes.files) {
+      const existing = await readWorkspaceFile(root, file.path);
+      if (existing === undefined) await writeWorkspaceFile(root, file.path, file.content);
+    }
+    await markCheckDone(state, taskId, "target-files-written",
+      generated.changes.files.map((file) => ".legacy-modernization/" + file.path));
+    await writeWorkspaceFile(root, "transformation/code-change-set.json", JSON.stringify(generated.changes, null, 2) + "\n");
+    await writeWorkspaceFile(root, "transformation/validation-report.json", JSON.stringify(generated.validation, null, 2) + "\n");
+    await markCheckDone(state, taskId, "validation-report-written", [
+      ".legacy-modernization/transformation/code-change-set.json",
+      ".legacy-modernization/transformation/validation-report.json",
+    ]);
+    await completeTask(state, taskId, {
+      status: "partial",
+      note: "转换产物已生成；Java 编译、测试和业务行为等价验证尚未执行。",
+    });
+  } catch (error) {
+    await resetInProgressTasks(state, "代码生成或产物写入失败；请检查工作区并重新执行。");
+    throw error;
+  }
+}
+
 async function printStatus(root: string): Promise<void> {
   const state = await loadWorkspace(root);
   console.log("工作区：" + resolve(root, ".legacy-modernization"));
@@ -523,11 +602,19 @@ async function main(): Promise<void> {
   if (command === "help" || command === "--help" || command === "-h" || parsed.positionals.includes("--help")) {
     printHelp(); return;
   }
-  if (!["init", "discover", "shard", "semantic", "assess", "approve", "plan", "status"].includes(command)) throw new Error("未知命令：" + command);
+  if (!["init", "discover", "shard", "semantic", "assess", "approve", "plan", "transform", "status"].includes(command)) throw new Error("未知命令：" + command);
   if (command === "approve") {
     const target = parsed.positionals[0], root = resolve(parsed.positionals[1] ?? process.cwd());
     if (!target) throw new Error("用法：npm run dev -- approve preflight|assessment|plan <仓库路径>");
     await recordApproval(root, target); return;
+  }
+  if (command === "transform") {
+    const mode = parsed.positionals[0];
+    const root = resolve(parsed.positionals[1] ?? process.cwd());
+    const sourcePath = parsed.positionals[2];
+    if (!mode || !sourcePath) throw new Error("用法：npm run dev -- transform cobol-java <仓库路径> <相对源码路径>");
+    await runTransform(root, mode, sourcePath);
+    return;
   }
   const root = resolve(parsed.positionals[0] ?? process.cwd());
   if (command === "init") {
