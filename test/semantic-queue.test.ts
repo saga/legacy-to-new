@@ -39,7 +39,7 @@ test("semantic queue emits bounded call evidence packets and redacts source secr
     assert.equal(queue.coverage.byKind["unresolved-call"], 1);
     assert.equal(queue.coverage.emittedCount, 1);
     assert.equal(queue.packets[0]?.sourceExcerpts.length, 1);
-    assert.match(queue.packets[0]?.sourceExcerpts[0]?.content ?? "", /\\[已遮蔽\\]/);
+    assert.match(queue.packets[0]?.sourceExcerpts[0]?.content ?? "", /\[已遮蔽\]/);
     assert.doesNotMatch(queue.packets[0]?.sourceExcerpts[0]?.content ?? "", /secret-value/);
     assert.ok(queue.packets[0]!.estimatedInputTokens > 0);
     assert.equal(queue.coverage.tokenEstimateMethod, "characters-divided-by-four");
