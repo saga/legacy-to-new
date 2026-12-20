@@ -301,7 +301,7 @@ async function runDiscovery(root: string): Promise<void> {
   const state = await initializeWorkspace(root, workflow);
   await invalidateTasksFrom(state, "preflight-review",
     "源码清点、AST 或关系图重新生成，必须重新填写并批准预检。",
-    ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json", "semantic-graph.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
+    ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json", "semantic-graph.json", "semantic-analysis-queue.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
   const logger = new RunLogger(root, { command: "discover", workflowVersion: workflow.version });
   try {
     await logger.emit("run.started", { command: "discover", workflowVersion: workflow.version });
@@ -340,7 +340,7 @@ async function runShardedDiscovery(root: string, parsed: ParsedArgs): Promise<vo
   const state = await initializeWorkspace(root, workflow);
   await invalidateTasksFrom(state, "preflight-review",
     "源码清点、AST 或关系图重新生成，必须重新填写并批准预检。",
-    ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json", "semantic-graph.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
+    ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json", "semantic-graph.json", "semantic-analysis-queue.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
   const logger = new RunLogger(root, { command: "shard", workflowVersion: workflow.version });
   try {
     await logger.emit("run.started", {
@@ -442,7 +442,7 @@ async function runSemantic(root: string): Promise<void> {
     await invalidateTasksFrom(state, "business-reverse-engineering",
       "语义证据重新生成；业务 Claim 和来源追踪依赖的输入已变化，必须重新执行并审批业务反向工程。",
       ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
-        "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json",
+        "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json", "semantic-analysis-queue.json",
         "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
     await writeWorkspaceArtifact(state, "semantic-graph.json", output);
     await writeWorkspaceArtifact(state, "code-evidence-graph.json", JSON.stringify(codeEvidenceGraph, null, 2) + "\n");
