@@ -22,15 +22,25 @@ npm run dev -- shard /path/to/repository
 
 这条命令会自动初始化工作区，完成清点、分片 AST 和实体关系图。小仓库也使用同一入口，不需要选择 discover / shard 或填写默认参数。
 
-随后由负责人填写 INTENT.md、PREFLIGHT.md，并完成业务反向工程及人工审核，之后才能进行最终评估和路径选择。当前 CLI 还没有接入业务反向工程命令及审批门禁；因此下面的 assess / plan 命令目前只代表技术性初步评估流程，不能单独作为最终现代化路径批准的依据：
+随后填写 INTENT.md、PREFLIGHT.md，并按以下顺序执行。业务反向工程和审批是最终评估的强制前置条件：
 
 ```bash
 npm run dev -- approve preflight /path/to/repository
+npm run dev -- business /path/to/repository
+npm run dev -- approve business /path/to/repository
 npm run dev -- assess /path/to/repository
 npm run dev -- approve assessment /path/to/repository
 npm run dev -- plan /path/to/repository
 npm run dev -- approve plan /path/to/repository
 ```
+
+已有 v2 工作区必须显式升级，不能直接沿用旧工作流审批：
+
+```bash
+npm run dev -- migrate /path/to/repository
+```
+
+迁移会追加新任务，并使旧评估、计划及下游审批失效。
 
 可选的 `semantic` 命令用于导入编译器、LSP、OpenTelemetry 和跨仓库证据，并提取 COBOL / JCL / DDL 等静态候选关系。COBOL / Copybook 使用项目自有 Tree-sitter WASM 语法；JCL、BMS、CSD、PSB、DBD 等仍主要由平台语义证据层处理，并在覆盖报告中标记未解析源码。
 
@@ -49,7 +59,7 @@ npm run dev -- approve plan /path/to/repository
 
 业务反向工程对所有路径强制，不能因为选择 1:1 转换而跳过。其产物契约见 [ADR-0010](adr/0010-mandatory-business-reverse-engineering.md)。
 
-当前 CLI 尚未把第 5、6 阶段及其审批失效门禁接入实际命令，因此现有 assess / plan 流程只代表技术性初步分析，不能被当成已完成业务分析或最终路径批准。完整拓扑映射、基线执行、版本差异、受控执行、安全加固和独立验证也仍有未完成部分。当前 COBOL 平面 01 级记录到 Java record 试点不代表业务过程翻译、编译或行为等价验证已经完成。
+CLI 已接入第 5、6 阶段：business 生成五项 artifacts，approve business 校验 manifest 和文件摘要并记录审批；assess、plan、transform 会验证业务审批及产物新鲜度。完整拓扑映射、基线执行、版本差异、受控执行、安全加固和独立验证仍有未完成部分。当前 COBOL 平面 01 级记录到 Java record 试点不代表业务过程翻译、编译或行为等价验证已经完成。
 
 ## 4. 工作区
 
