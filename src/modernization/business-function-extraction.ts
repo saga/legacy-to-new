@@ -158,19 +158,61 @@ function callableSymbols(file: AstFileResult | undefined): AstSymbol[] {
     a.startLine - b.startLine || a.endLine - b.endLine || a.qualifiedName.localeCompare(b.qualifiedName));
 }
 
+interface GraphEvidenceIndex {
+  entityNodesByPath: Map<string, EntityGraph["entities"]>;
+  entityRelationsByPath: Map<string, EntityGraph["relations"]>;
+  entityById: Map<string, EntityGraph["entities"][number]>;
+  semanticNodesByPath: Map<string, NonNullable<SemanticGraph>["nodes"]>;
+  semanticEdgesByPath: Map<string, NonNullable<SemanticGraph>["edges"]>;
+  semanticNodeById: Map<string, NonNullable<SemanticGraph>["nodes"][number]>;
+  cobolFindingsByPath: Map<string, NonNullable<SemanticGraph>["cobolFindings"]>;
+  unresolvedByPath: Map<string, NonNullable<SemanticGraph>["unresolved"]>;
+}
+
+function addToPathIndex<T>(index: Map<string, T[]>, path: string | undefined, item: T): void {
+  if (!path) return;
+  const items = index.get(path) ?? [];
+  items.push(item);
+  index.set(path, items);
+}
+
+function buildGraphEvidenceIndex(entities: EntityGraph, semanticGraph?: SemanticGraph): GraphEvidenceIndex {
+  const entityNodesByPath = new Map<string, EntityGraph["entities"]>();
+  const entityRelationsByPath = new Map<string, EntityGraph["relations"]>();
+  const entityById = new Map(entities.entities.map((item) => [item.id, item]));
+  for (const item of entities.entities) addToPathIndex(entityNodesByPath, item.source?.path, item);
+  for (const item of entities.relations) addToPathIndex(entityRelationsByPath, item.evidence.path, item);
+
+  const semanticNodesByPath = new Map<string, NonNullable<SemanticGraph>["nodes"]>();
+  const semanticEdgesByPath = new Map<string, NonNullable<SemanticGraph>["edges"]>();
+  const semanticNodeById = new Map<string, NonNullable<SemanticGraph>["nodes"][number]>();
+  const cobolFindingsByPath = new Map<string, NonNullable<SemanticGraph>["cobolFindings"]>();
+  const unresolvedByPath = new Map<string, NonNullable<SemanticGraph>["unresolved"]>();
+  if (semanticGraph) {
+    for (const item of semanticGraph.nodes) {
+      semanticNodeById.set(item.id, item);
+      addToPathIndex(semanticNodesByPath, item.source?.path, item);
+    }
+    for (const item of semanticGraph.edges) addToPathIndex(semanticEdgesByPath, item.evidence.path, item);
+    for (const item of semanticGraph.cobolFindings) addToPathIndex(cobolFindingsByPath, item.source.path, item);
+    for (const item of semanticGraph.unresolved) addToPathIndex(unresolvedByPath, item.path, item);
+  }
+  return { entityNodesByPath, entityRelationsByPath, entityById, semanticNodesByPath,
+    semanticEdgesByPath, semanticNodeById, cobolFindingsByPath, unresolvedByPath };
+}
+
 function scopedGraphEvidence(path: string, kind: UnitKind, startLine: number | undefined, endLine: number | undefined,
-  entities: EntityGraph, semanticGraph?: SemanticGraph): Record<string, unknown> {
+  index: GraphEvidenceIndex, semanticSupplied: boolean): Record<string, unknown> {
   const inRange = (line: number | undefined): boolean =>
     line === undefined || startLine === undefined || endLine === undefined || (line >= startLine && line <= endLine);
-  const entityNodes = entities.entities.filter((entity) => entity.source?.path === path &&
+  const entityNodes = (index.entityNodesByPath.get(path) ?? []).filter((entity) =>
     (kind === "module" || entity.source.startLine === undefined || entity.source.endLine === undefined ||
       (entity.source.startLine <= (endLine ?? Number.MAX_SAFE_INTEGER) && entity.source.endLine >= (startLine ?? 1))));
-  const entityRelations = entities.relations.filter((relation) => relation.evidence.path === path &&
+  const entityRelations = (index.entityRelationsByPath.get(path) ?? []).filter((relation) =>
     (kind === "module" || inRange(relation.evidence.line)));
   const entityIds = new Set(entityNodes.map((item) => item.id));
   for (const relation of entityRelations) { entityIds.add(relation.source); entityIds.add(relation.target); }
-  const entityIndex = new Map(entities.entities.map((item) => [item.id, item]));
-  const linkedEntities = [...entityIds].map((id) => entityIndex.get(id)).filter(Boolean);
+  const linkedEntities = [...entityIds].map((id) => index.entityById.get(id)).filter(Boolean);
   const summarize = (value: Record<string, unknown>): Record<string, unknown> => {
     const output: Record<string, unknown> = {};
     const omitted: Record<string, number> = {};
@@ -182,22 +224,21 @@ function scopedGraphEvidence(path: string, kind: UnitKind, startLine: number | u
     }
     return { ...output, evidenceFingerprint: sha256(JSON.stringify(value)), omitted };
   };
-  if (!semanticGraph) return summarize({
+  if (!semanticSupplied) return summarize({
     entityNodes: linkedEntities, entityRelations, semanticSupplied: false,
   });
-  const semanticNodes = semanticGraph.nodes.filter((node) => node.source?.path === path &&
+  const semanticNodes = (index.semanticNodesByPath.get(path) ?? []).filter((node) =>
     (kind === "module" || inRange(node.source.line)));
-  const semanticEdges = semanticGraph.edges.filter((edge) => edge.evidence.path === path &&
+  const semanticEdges = (index.semanticEdgesByPath.get(path) ?? []).filter((edge) =>
     (kind === "module" || inRange(edge.evidence.line)));
   const semanticIds = new Set(semanticNodes.map((item) => item.id));
   for (const edge of semanticEdges) { semanticIds.add(edge.source); semanticIds.add(edge.target); }
-  const semanticIndex = new Map(semanticGraph.nodes.map((item) => [item.id, item]));
-  const linkedSemanticNodes = [...semanticIds].map((id) => semanticIndex.get(id)).filter(Boolean);
+  const linkedSemanticNodes = [...semanticIds].map((id) => index.semanticNodeById.get(id)).filter(Boolean);
   return summarize({
     entityNodes: linkedEntities, entityRelations, semanticNodes: linkedSemanticNodes, semanticEdges,
-    cobolFindings: semanticGraph.cobolFindings.filter((item) => item.source.path === path &&
+    cobolFindings: (index.cobolFindingsByPath.get(path) ?? []).filter((item) =>
       (kind === "module" || inRange(item.source.line))),
-    unresolved: semanticGraph.unresolved.filter((item) => item.path === path &&
+    unresolved: (index.unresolvedByPath.get(path) ?? []).filter((item) =>
       (kind === "module" || inRange(item.line))),
     semanticSupplied: true,
   });
@@ -243,6 +284,7 @@ async function planUnits(
   semanticGraph?: SemanticGraph,
 ): Promise<PlannedUnit[]> {
   const astByPath = getAstFileMap(ast);
+  const graphIndex = buildGraphEvidenceIndex(entities, semanticGraph);
   const raw: Array<Omit<PlannedUnit, "baseFingerprint" | "inputFingerprint" | "dependencyIds" | "graphEvidence">> = [];
   const moduleFingerprints = new Map<string, string>();
 
@@ -313,6 +355,14 @@ async function planUnits(
   }
 
   const functionUnits = raw.filter((unit) => unit.kind === "function");
+  const graphEvidenceByUnit = new Map<string, Record<string, unknown>>();
+  const graphEvidenceFor = (unit: typeof raw[number]): Record<string, unknown> => {
+    const existing = graphEvidenceByUnit.get(unit.id);
+    if (existing) return existing;
+    const evidence = scopedGraphEvidence(unit.path, unit.kind, unit.startLine, unit.endLine, graphIndex, Boolean(semanticGraph));
+    graphEvidenceByUnit.set(unit.id, evidence);
+    return evidence;
+  };
   const baseFingerprints = new Map<string, string>();
   for (const unit of raw) {
     baseFingerprints.set(unit.id, sha256(JSON.stringify({
@@ -321,7 +371,7 @@ async function planUnits(
       startLine: unit.startLine, endLine: unit.endLine,
       source: unit.source, calls: unit.calls, imports: unit.importSpecifiers,
       moduleContextFingerprint: unit.moduleContextFingerprint,
-      graphEvidence: scopedGraphEvidence(unit.path, unit.kind, unit.startLine, unit.endLine, entities, semanticGraph),
+      graphEvidence: graphEvidenceFor(unit),
     })));
   }
 
@@ -378,7 +428,7 @@ async function planUnits(
     }));
     output.push({ ...unit, baseFingerprint: baseFingerprints.get(unit.id)!, inputFingerprint,
       dependencyIds: [...dependencyIds].sort(),
-      graphEvidence: scopedGraphEvidence(unit.path, unit.kind, unit.startLine, unit.endLine, entities, semanticGraph) });
+      graphEvidence: graphEvidenceFor(unit) });
   }
   return output.sort((a, b) => a.id.localeCompare(b.id));
 }
