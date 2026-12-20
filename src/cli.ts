@@ -266,7 +266,7 @@ async function runDeterministicStep(
       await writeWorkspaceArtifact(state, artifactName, JSON.stringify(graph, null, 2) + "\n");
       const codeEvidenceGraph = buildCodeEvidenceGraph(graph);
       await writeWorkspaceArtifact(state, "code-evidence-graph.json", JSON.stringify(codeEvidenceGraph, null, 2) + "\n");
-      const coverageLedger = buildCoverageLedger(snapshot, ast, entities, graph);
+      const coverageLedger = buildCoverageLedger(snapshot, ast, graph);
       await writeWorkspaceArtifact(state, "coverage-ledger.json", JSON.stringify(coverageLedger, null, 2) + "\n");
       const semanticQueue = await writeSemanticAnalysisQueue(root, codeEvidenceGraph);
       console.log("语义预分析候选：" + semanticQueue.coverage.emittedCount + "/" + semanticQueue.coverage.candidateCount + "（未调用模型）");

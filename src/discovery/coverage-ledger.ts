@@ -1,0 +1,173 @@
+import { createHash } from "node:crypto";
+import { isAstSourceFile, summarizeUnparsedSourceFiles, type AstSnapshot } from "./ast.js";
+import type { EntityGraph } from "./entity-graph.js";
+import type { SemanticGraph } from "../semantic/graph.js";
+import type { DiscoverySnapshot } from "./scanner.js";
+
+export type CoverageFileStatus =
+  | "parsed" | "syntax_error" | "parser_error" | "not_analyzed"
+  | "unparsed_source" | "not_ast_source";
+
+export interface CoverageLedger {
+  schemaVersion: 1;
+  generator: "legacy-to-new-coverage-ledger";
+  generatedAt: string;
+  sourceInventoryDigest: string;
+  inventory: {
+    totalFiles: number;
+    truncated: boolean;
+    truncationReasons: string[];
+    exclusions: DiscoverySnapshot["exclusions"];
+    byLanguage: Record<string, number>;
+    byExtension: Record<string, number>;
+  };
+  ast: {
+    candidateFiles: number;
+    analyzedFiles: number;
+    parsedFiles: number;
+    syntaxErrorFiles: number;
+    parserErrorFiles: number;
+    notAnalyzedFiles: number;
+    notAstSourceFiles: number;
+    unparsedSourceFiles: ReturnType<typeof summarizeUnparsedSourceFiles>;
+    byLanguage: Record<string, {
+      analyzed: number; parsed: number; syntaxErrors: number; parserErrors: number; notAnalyzed: number;
+    }>;
+    fileStatuses: Array<{ path: string; language: string; extension: string; status: CoverageFileStatus }>;
+  };
+  entityGraph: {
+    nodes: number;
+    relations: number;
+    byNodeType: Record<string, number>;
+    byRelationType: Record<string, number>;
+    byResolution: Record<string, number>;
+  };
+  semanticGraph?: {
+    nodes: number;
+    edges: number;
+    unresolved: number;
+    compilerLspEdges: number;
+    runtimeSpans: number;
+    byEvidence: Record<string, number>;
+    byRelationType: Record<string, number>;
+  };
+  gaps: Array<{ code: string; severity: "info" | "warning"; count: number; detail: string }>;
+}
+
+function sortedCounts(counts: Record<string, number>): Record<string, number> {
+  return Object.fromEntries(Object.entries(counts).sort(([left], [right]) => left.localeCompare(right)));
+}
+
+export function buildCoverageLedger(
+  snapshot: DiscoverySnapshot,
+  ast: AstSnapshot,
+  entities: EntityGraph,
+  semantic?: SemanticGraph,
+): CoverageLedger {
+  const inventoryByLanguage: Record<string, number> = Object.create(null) as Record<string, number>;
+  const inventoryByExtension: Record<string, number> = Object.create(null) as Record<string, number>;
+  const astByPath = new Map(ast.files.map((file) => [file.path, file]));
+  const byLanguage = new Map<string, {
+    analyzed: number; parsed: number; syntaxErrors: number; parserErrors: number; notAnalyzed: number;
+  }>();
+  const fileStatuses: CoverageLedger["ast"]["fileStatuses"] = [];
+  const pathInventory = snapshot.files.map((file) => ({
+    path: file.path, extension: file.extension, language: file.language, sizeBytes: file.sizeBytes,
+  })).sort((a, b) => a.path.localeCompare(b.path));
+  const sourceInventoryDigest = createHash("sha256").update(JSON.stringify(pathInventory)).digest("hex");
+  let notAnalyzedFiles = 0;
+  let notAstSourceFiles = 0;
+
+  for (const file of snapshot.files) {
+    inventoryByLanguage[file.language] = (inventoryByLanguage[file.language] ?? 0) + 1;
+    inventoryByExtension[file.extension] = (inventoryByExtension[file.extension] ?? 0) + 1;
+    const parsed = astByPath.get(file.path);
+    let status: CoverageFileStatus;
+    if (parsed) status = parsed.status;
+    else if (isAstSourceFile(file)) { status = "not_analyzed"; notAnalyzedFiles += 1; }
+    else { status = "not_ast_source"; notAstSourceFiles += 1; }
+    fileStatuses.push({ path: file.path, language: file.language, extension: file.extension, status });
+    const counts = byLanguage.get(file.language) ?? {
+      analyzed: 0, parsed: 0, syntaxErrors: 0, parserErrors: 0, notAnalyzed: 0,
+    };
+    if (status === "parsed") { counts.analyzed += 1; counts.parsed += 1; }
+    else if (status === "syntax_error") { counts.analyzed += 1; counts.syntaxErrors += 1; }
+    else if (status === "parser_error") { counts.analyzed += 1; counts.parserErrors += 1; }
+    else if (status === "not_analyzed") counts.notAnalyzed += 1;
+    byLanguage.set(file.language, counts);
+  }
+
+  const nodeTypes: Record<string, number> = Object.create(null) as Record<string, number>;
+  const relationTypes: Record<string, number> = Object.create(null) as Record<string, number>;
+  const resolutions: Record<string, number> = Object.create(null) as Record<string, number>;
+  for (const entity of entities.entities) nodeTypes[entity.type] = (nodeTypes[entity.type] ?? 0) + 1;
+  for (const relation of entities.relations) {
+    relationTypes[relation.type] = (relationTypes[relation.type] ?? 0) + 1;
+    const resolution = relation.evidence.resolution ?? (
+      relation.type === "calls" ? "syntactic"
+        : relation.type === "imports" || relation.type === "contains" ? "resolved" : "unknown"
+    );
+    resolutions[resolution] = (resolutions[resolution] ?? 0) + 1;
+  }
+
+  const gaps: CoverageLedger["gaps"] = [];
+  if (snapshot.truncated) gaps.push({
+    code: "INVENTORY_TRUNCATED", severity: "warning", count: 1,
+    detail: "File inventory reached its configured limit; undiscovered files are outside this ledger.",
+  });
+  if (notAnalyzedFiles > 0) gaps.push({
+    code: "AST_NOT_ANALYZED", severity: "warning", count: notAnalyzedFiles,
+    detail: "Files were eligible for AST parsing but were not included in the current AST snapshot.",
+  });
+  if (ast.coverage?.unsupportedFiles) gaps.push({
+    code: "AST_UNSUPPORTED_OR_UNPARSED", severity: "warning", count: ast.coverage.unsupportedFiles,
+    detail: "Source-like files lack a supported parser or parser asset; inspect unparsedSourceFiles.byExtension.",
+  });
+  const unresolvedRelations = (resolutions.unresolved ?? 0) + (resolutions.ambiguous ?? 0);
+  if (unresolvedRelations > 0) gaps.push({
+    code: "RELATIONS_UNRESOLVED_OR_AMBIGUOUS", severity: "warning", count: unresolvedRelations,
+    detail: "These relations are unresolved or ambiguous and must not be treated as confirmed dependencies.",
+  });
+
+  const semanticEvidence: Record<string, number> = Object.create(null) as Record<string, number>;
+  const semanticRelations: Record<string, number> = Object.create(null) as Record<string, number>;
+  if (semantic) {
+    for (const [key, count] of Object.entries(semantic.stats.edgesByEvidence)) semanticEvidence[key] = count;
+    for (const [key, count] of Object.entries(semantic.stats.edgesByType)) semanticRelations[key] = count;
+    if (semantic.unresolved.length > 0) gaps.push({
+      code: "SEMANTIC_EVIDENCE_UNRESOLVED", severity: "warning", count: semantic.unresolved.length,
+      detail: "SemanticGraph contains unresolved evidence entries; inspect each category and source location.",
+    });
+  }
+
+  return {
+    schemaVersion: 1, generator: "legacy-to-new-coverage-ledger",
+    generatedAt: new Date().toISOString(), sourceInventoryDigest,
+    inventory: {
+      totalFiles: snapshot.totalFiles, truncated: snapshot.truncated,
+      truncationReasons: [...snapshot.truncationReasons].sort(), exclusions: snapshot.exclusions,
+      byLanguage: sortedCounts(inventoryByLanguage), byExtension: sortedCounts(inventoryByExtension),
+    },
+    ast: {
+      candidateFiles: ast.candidateFiles, analyzedFiles: ast.analyzedFiles, parsedFiles: ast.parsedFiles,
+      syntaxErrorFiles: ast.coverage?.syntaxErrorFiles ?? ast.files.filter((file) => file.status === "syntax_error").length,
+      parserErrorFiles: ast.coverage?.parserErrorFiles ?? ast.files.filter((file) => file.status === "parser_error").length,
+      notAnalyzedFiles, notAstSourceFiles, unparsedSourceFiles: summarizeUnparsedSourceFiles(snapshot),
+      byLanguage: Object.fromEntries([...byLanguage.entries()].sort(([a], [b]) => a.localeCompare(b))),
+      fileStatuses: fileStatuses.sort((a, b) => a.path.localeCompare(b.path)),
+    },
+    entityGraph: {
+      nodes: entities.entities.length, relations: entities.relations.length,
+      byNodeType: sortedCounts(nodeTypes), byRelationType: sortedCounts(relationTypes),
+      byResolution: sortedCounts(resolutions),
+    },
+    ...(semantic ? {
+      semanticGraph: {
+        nodes: semantic.stats.nodes, edges: semantic.stats.edges, unresolved: semantic.unresolved.length,
+        compilerLspEdges: semantic.coverage.compilerLspEdges, runtimeSpans: semantic.coverage.runtimeSpans,
+        byEvidence: sortedCounts(semanticEvidence), byRelationType: sortedCounts(semanticRelations),
+      },
+    } : {}),
+    gaps,
+  };
+}
