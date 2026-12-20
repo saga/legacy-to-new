@@ -85,12 +85,12 @@ module.exports = grammar({
       ".",
     ),
 
-    data_description_entry: ($) => seq(
+    data_description_entry: ($) => prec.right(seq(
       field("level", $.level_number),
       field("name", choice($.identifier, $.filler)),
       repeat($._data_clause),
       optional("."),
-    ),
+    )),
 
     level_number: ($) => token(prec(3, /(?:0[1-9]|[1-4][0-9]|66|77|78|88)/)),
     filler: ($) => kw("FILLER"),
