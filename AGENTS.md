@@ -59,7 +59,7 @@ Tree-sitter 只提供语法级证据，不等于编译器类型解析或完整�
 
 如果关键业务规则、数据语义、外部副作用或恢复行为仍存在未解决缺口，可以继续只读调查或隔离原型，但不得声称已完成业务反向工程或进入生产实现 / 发布门禁。源代码、Schema、配置、接口、测试或运行证据变化后，必须重新核验受影响的 artifacts、追踪映射和审批。
 
-具体产物契约见 ADR-0010 与 `skills/capabilities/business-reverse-engineering/SKILL.md`。当前 CLI 尚未接入完整门禁；新增或修改流程时必须同步实现状态检查、工作区模板、测试和审批失效，不能仅更新文档后宣称功能已实现。
+具体产物契约见 ADR-0010 与 `skills/capabilities/business-reverse-engineering/SKILL.md`。CLI 已提供 `business` / `approve business`，并在 `assess`、`plan`、`transform` 中强制验证业务产物和审批；已有 v2 工作区必须显式执行 `migrate`。新增或修改门禁时必须同步实现状态检查、工作区模板、测试和审批失效。
 
 ## 现有行为优先与两阶段现代化
 
