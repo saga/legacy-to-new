@@ -42,7 +42,7 @@ const MAX_EXTRACTION_BATCH_CHARS = 72_000;
 const batchExtractionSchema = z.object({
   results: z.array(z.object({
     unitId: z.string().regex(/^BF-[a-f0-9]{18}$/),
-    summary: z.string().min(20),
+    summary: z.string().min(20).max(20_000),
     businessItems: z.array(BusinessFunctionItemSchema).max(40),
   }).strict()).max(MAX_EXTRACTION_BATCH_UNITS),
 }).strict();
@@ -798,7 +798,7 @@ async function extractUnitBatch(
     model: config.model,
     timeoutMs: config.timeoutMs,
   };
-  let generated: Awaited<ReturnType<typeof generateStructuredOutput<z.infer<typeof batchExtractionSchema>>>>;
+  let generated: { data: z.infer<typeof batchExtractionSchema> };
   try {
     generated = await generateStructuredOutput(
       provider, request, batchExtractionSchema, "legacy-business-function-batch-extraction",
