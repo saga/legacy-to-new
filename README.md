@@ -26,7 +26,7 @@ npm run dev -- shard /path/to/repository
 2. 执行 `npm run dev -- approve preflight /path/to/repository`。
 3. 执行 `npm run dev -- business /path/to/repository`，先按 AST 函数/过程和文件级残余上下文增量提取 Business Function，再合并生成五项 AS-IS 业务 artifacts；函数级明细与缓存索引另存为 `BUSINESS_FUNCTIONS.json`，Advisor 审查摘要为 `BUSINESS_FUNCTIONS_REVIEW.md`。
 4. 检查 RISK_REGISTER.json、UNCERTAINTY_REGISTER.json 和 Advisor 多视角审查。先对每项 critical/high 风险执行 decision risk <ID> accepted|mitigating|resolved <仓库路径> --actor <审阅人> --comment <理由>；风险登记变化后运行 review advisor business <仓库路径> 刷新独立审查，再按报告执行 approve advisor business（若需要）和 approve business。
-5. 执行 `npm run dev -- approve business /path/to/repository`，然后执行 `npm run dev -- assess /path/to/repository`。评估会调用架构、安全和 Critical Reviewer 三个独立 Advisor。
+5. 执行 `npm run dev -- approve business /path/to/repository`，然后执行 `npm run dev -- assess /path/to/repository`。评估会调用架构、安全和 Critical Reviewer 三个独立角色的 Advisor 请求；是否使用不同模型由 Advisor 服务端 profile 配置决定。
 6. 检查 `advisor-reviews/assessment.json`；若报告要求人工处置，先执行 `approve advisor assessment <仓库路径> --actor <审阅人> --comment <处置理由>`，再执行 `approve assessment`。
 7. 执行 `npm run dev -- plan /path/to/repository`，审阅迁移计划。
 8. 检查 `advisor-reviews/plan.json`，必要时执行 `approve advisor plan <仓库路径> --actor <审阅人> --comment <处置理由>`，再执行 `approve plan`。
@@ -85,9 +85,9 @@ npm run verify
 
 执行 TypeScript 构建和全部自动化测试。CI 使用 Node.js 26。
 
-## 架构决策
+## 架构决策与审查
 
-关键约束和取舍记录在 [架构决策记录](docs/adr/README.md)。维护流程见 [现代化工作流](docs/modernization-workflow.md)，大仓库策略见 [大仓库操作手册](docs/large-codebase-playbook.md)。
+关键约束和取舍记录在 [架构决策记录](docs/adr/README.md)。维护流程见 [现代化工作流](docs/modernization-workflow.md)，大仓库策略见 [大仓库操作手册](docs/large-codebase-playbook.md)。当前组件关系与命令执行时序见 [当前架构图](docs/architecture/legacy-to-new-current-architecture.md) 和 [关键时序图](docs/architecture/legacy-to-new-sequence-diagrams.md)；几十万至百万行项目的适配性、Sub-agent 与 Advisor 瓶颈见 [大型遗留系统适配性审查](docs/large-codebase-readiness-review.md)。
 
 
 ## C++ 转换
@@ -121,6 +121,6 @@ C++ 工程如有 compile_commands.json，可先运行 npm run dev -- cpp-semanti
 
 同一工作区的 CLI 写操作通过本机文件系统 run lock 串行化，避免多个进程同时覆盖扫描、语义图、业务 artifacts 或转换结果。任务状态使用带 revision 的 `workspace-state.json` 原子快照，并通过 PID/host/token lease 与 heartbeat 表示长阶段所有权。评估和计划内部仍会按 `maxParallelAgents` 并行运行隔离专家；多个 CLI 不应同时修改同一工作区。此锁只适用于单机本地文件系统，不是分布式锁。
 
-business、assessment、plan、transform 会尝试通过 `@saga/advisor-service` 执行多视角独立审查。配置 `ADVISOR_SERVICE_URL`、`ADVISOR_SERVICE_TOKEN`、`ADVISOR_WORKER_MODEL` 和 `ADVISOR_REVIEW_MODE=auto|required|off`。默认 auto：三个独立 profile 并行审查。若服务未配置、审查不可用、存在 critical/high findings、结论不是 accept、存在未决问题、置信度不足或上下文被裁剪，必须通过 `approve advisor` 记录人工处置，然后才能执行对应的业务 / 评估 / 计划审批。Advisor 不能替代人工批准或行为等价测试。
+business、assessment、plan、transform 会尝试通过 `@saga/advisor-service` 执行多视角独立审查。配置 `ADVISOR_SERVICE_URL`、`ADVISOR_SERVICE_TOKEN`、`ADVISOR_WORKER_MODEL` 和 `ADVISOR_REVIEW_MODE=auto|required|off`。默认 auto：三个角色 profile 以独立请求并行审查（客户端使用同一 `ADVISOR_WORKER_MODEL`；不同模型/供应方需要在 Advisor 服务端按 profile 配置）。若服务未配置、审查不可用、存在 critical/high findings、结论不是 accept、存在未决问题、置信度不足或上下文被裁剪，必须通过 `approve advisor` 记录人工处置，然后才能执行对应的业务 / 评估 / 计划审批。Advisor 不能替代人工批准或行为等价测试。
 
 风险和不确定性状态通过 `decision risk|uncertainty` 更新，每次决策追加到 history。当前 CLI actor 是自报值，不是经过身份认证的企业身份。
