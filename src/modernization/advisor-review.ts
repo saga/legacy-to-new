@@ -734,6 +734,40 @@ async function readReviewInput(root: string, sourcePath: string): Promise<string
   return readFile(absolute, "utf8");
 }
 
+export async function loadAdvisorReviewSnapshot(
+  root: string,
+  snapshotPath: string,
+  expectedTaskId?: string,
+): Promise<AdvisorReviewInput[]> {
+  const raw = await readWorkspaceFile(root, snapshotPath);
+  if (!raw) throw new Error("缺少转换阶段 Advisor 输入快照：" + snapshotPath);
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw) as unknown; }
+  catch { throw new Error("转换阶段 Advisor 输入快照不是有效 JSON：" + snapshotPath); }
+  const snapshot = asRecord(parsed);
+  if (snapshot.schemaVersion !== 1 || !snapshot.sourceDigests ||
+      typeof snapshot.sourceDigests !== "object" || Array.isArray(snapshot.sourceDigests)) {
+    throw new Error("转换阶段 Advisor 输入快照结构无效：" + snapshotPath);
+  }
+  if (expectedTaskId && snapshot.taskId !== expectedTaskId) {
+    throw new Error("转换阶段 Advisor 输入快照与请求的任务 ID 不一致。");
+  }
+  const digests = snapshot.sourceDigests as Record<string, unknown>;
+  const inputs: AdvisorReviewInput[] = [];
+  for (const [sourcePath, expectedDigest] of Object.entries(digests)) {
+    if (typeof expectedDigest !== "string" || !/^[a-f0-9]{64}$/.test(expectedDigest)) {
+      throw new Error("转换阶段 Advisor 输入快照包含无效摘要：" + sourcePath);
+    }
+    const current = await readReviewInput(root, sourcePath);
+    if (current === undefined || sha256(current) !== expectedDigest) {
+      throw new Error("转换阶段 Advisor 输入已变化：" + sourcePath + "；请重新执行 transform 生成新产物后再审查。");
+    }
+    inputs.push({ path: sourcePath, content: current });
+  }
+  if (!inputs.length) throw new Error("转换阶段 Advisor 输入快照为空，不能重新审查。");
+  return inputs;
+}
+
 async function assertReviewInputsFresh(root: string, review: AdvisorReviewRecord): Promise<void> {
   for (const [sourcePath, expectedDigest] of Object.entries(review.sourceDigests ?? {})) {
     const current = await readReviewInput(root, sourcePath);

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { initializeArtifactLayout, readArtifact, writeArtifact } from "../src/storage/artifacts.js";
-import { assertHighRiskDisposition, refreshBehaviorAuditRegisters, recordAuditDecision } from "../src/modernization/audit-register.js";
+import { assertHighRiskDisposition, refreshBehaviorAuditRegisters, recordAuditDecision, recordAuditDecisions } from "../src/modernization/audit-register.js";
 
 test("business evidence generates reviewable risk and uncertainty registers", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-audit-register-"));
@@ -161,6 +161,101 @@ test("Business Function 删除、未解析和超长候选进入风险登记，�
       assert.equal(retained.sourceNoLongerDetected, true);
     }
     await assertHighRiskDisposition(root);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
+test("缺少运行时证据按模块聚合，旧逐 Claim 风险进入保留历史的归档区", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-audit-module-aggregation-"));
+  try {
+    await initializeArtifactLayout(root);
+    await writeArtifact(root, "RISK_REGISTER.json", JSON.stringify({
+      schemaVersion: 1,
+      generatedAt: "2026-12-19T00:00:00.000Z",
+      summary: { total: 1, open: 0, criticalOrHigh: 0 },
+      entries: [{
+        id: "risk-legacy-item",
+        category: "production-baseline-gap",
+        title: "旧版单条基线缺口",
+        severity: "medium",
+        status: "accepted",
+        disposition: "accepted",
+        evidenceFingerprint: "a".repeat(64),
+        relatedBusinessItemIds: ["CLAIM-OLD"],
+        decision: "保留原行为",
+        decisionBy: "architect",
+        history: [{ at: "2026-12-19T00:00:00.000Z", event: "human-disposition" }],
+      }],
+    }));
+    await writeArtifact(root, "BUSINESS_TRACEABILITY.json", JSON.stringify({
+      sourceRevision: "r1",
+      analysisFingerprint: "b".repeat(64),
+      inventory: { totalFiles: 3 },
+      businessItems: [
+        { id: "CLAIM-A", kind: "rule", title: "A", description: "A rule", status: "documented",
+          sourceRefs: [{ path: "app/cbl/A.cbl", evidenceType: "code" }], openQuestions: [] },
+        { id: "CLAIM-B", kind: "process", title: "B", description: "A process", status: "documented",
+          sourceRefs: [{ path: "app/cbl/B.cbl", evidenceType: "code" }], openQuestions: [] },
+        { id: "CLAIM-C", kind: "calculation", title: "C", description: "A calculation", status: "documented",
+          sourceRefs: [{ path: "app/jcl/C.jcl", evidenceType: "code" }], openQuestions: [] },
+      ],
+      sourceFiles: [],
+    }));
+    await writeArtifact(root, "BUSINESS_ARTIFACTS.json", JSON.stringify({
+      sourceRevision: "r1", analysisFingerprint: "b".repeat(64),
+      coverage: { status: "complete", inventoryTruncated: false },
+    }));
+    await refreshBehaviorAuditRegisters(root);
+    const register = JSON.parse((await readArtifact(root, "RISK_REGISTER.json"))!) as {
+      entries: Array<{ id: string; category: string; relatedBusinessItemIds: string[] }>;
+      archivedEntries: Array<{ id: string; status: string; history: unknown[]; decision?: string }>;
+    };
+    const aggregate = register.entries.filter((entry) => entry.category === "production-baseline-gap-module");
+    assert.equal(aggregate.length, 2);
+    assert.deepEqual(aggregate.map((entry) => entry.relatedBusinessItemIds.length).sort(), [1, 2]);
+    assert.deepEqual(aggregate.flatMap((entry) => entry.relatedBusinessItemIds).sort(),
+      ["CLAIM-A", "CLAIM-B", "CLAIM-C"]);
+    assert.ok(!register.entries.some((entry) => entry.id === "risk-legacy-item"));
+    const archived = register.archivedEntries.find((entry) => entry.id === "risk-legacy-item");
+    assert.ok(archived);
+    assert.equal(archived.status, "accepted");
+    assert.equal(archived.decision, "保留原行为");
+    assert.equal(archived.history.length, 2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("批量风险处置先验证全部 ID，并逐项追加 history 与审计事件", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-audit-batch-"));
+  try {
+    await initializeArtifactLayout(root);
+    const initial = JSON.stringify({
+      schemaVersion: 1,
+      generatedAt: "2026-12-20T00:00:00.000Z",
+      summary: { total: 2, open: 2, criticalOrHigh: 2 },
+      entries: ["risk-a", "risk-b"].map((id) => ({
+        id, category: "test", title: id, severity: "high", status: "open",
+        disposition: "unreviewed", evidenceFingerprint: id.padEnd(64, "a"), history: [],
+      })),
+    });
+    await writeArtifact(root, "RISK_REGISTER.json", initial);
+    await assert.rejects(
+      recordAuditDecisions(root, "risk", ["risk-a", "missing"], "accepted", "architect", "统一处置理由"),
+      /本次没有修改任何记录/,
+    );
+    assert.equal(await readArtifact(root, "RISK_REGISTER.json"), initial);
+
+    await recordAuditDecisions(root, "risk", ["risk-a", "risk-b"], "accepted", "architect", "逐项保留并监控");
+    const updated = JSON.parse((await readArtifact(root, "RISK_REGISTER.json"))!) as {
+      entries: Array<{ id: string; status: string; decisionBy: string; history: Array<{event:string}> }>;
+    };
+    assert.ok(updated.entries.every((entry) => entry.status === "accepted" &&
+      entry.decisionBy === "architect" && entry.history.at(-1)?.event === "human-batch-disposition"));
+    const audit = await readArtifact(root, "AUDIT_TRAIL.jsonl");
+    assert.equal((audit ?? "").trim().split("\\n").length, 2);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

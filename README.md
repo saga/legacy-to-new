@@ -57,9 +57,9 @@ COBOL / Copybook 已接入项目自有 Tree-sitter WASM 语法（语法源码为
 | `npm run dev -- assess <仓库>` | 生成现代化评估 |
 | `npm run dev -- plan <仓库>` | 生成迁移计划 |
 | `npm run dev -- status <仓库>` | 查看阶段状态 |
-| `npm run dev -- review advisor <阶段> <仓库>` | 对当前 business / assessment / plan artifacts 重新运行多视角审查 |
+| `npm run dev -- review advisor <阶段> <仓库>` | 对当前 business / assessment / plan artifacts 重新运行多视角审查 |\n| `npm run dev -- review advisor transform <仓库> <任务 ID>` | 校验原输入快照后独立重跑转换审查 |
 | `npm run dev -- approve advisor <阶段> <仓库>` | 对 Advisor findings / 不可用结果作人工处置 |
-| `npm run dev -- decision risk|uncertainty <ID> <状态> <仓库>` | 更新风险 / 不确定性登记和决策历史 |
+| `npm run dev -- decision risk|uncertainty <ID> <状态> <仓库>` | 更新单条风险 / 不确定性登记 |\n| `npm run dev -- decision risk-batch|uncertainty-batch <状态> <仓库> --risk-ids|--uncertainty-ids <IDs>` | 批量处置指定记录，并逐项写入决策历史 |
 
 常用开发脚本只有五个：`dev`、`build`、`test`、`verify`、`start`。命令行参数直接传给统一 CLI，不再为每个子命令单独设置 npm 脚本。
 
@@ -143,8 +143,8 @@ npm run benchmark:large-repo -- --loc=1000000
 
 ## 测试
 
-- `npm test`：默认快速回归，61 项。
-- `npm run test:extended`：扩展回归，60 项。
-- `npm run test:all` / `npm run verify:all`：运行全部 121 项；GitHub Actions → Extended Regression Tests 可手动触发。
+- `npm test`：默认快速回归，测试数量以当前分支执行结果为准。
+- `npm run test:extended`：扩展回归，低频边界组合与更细粒度的 parser/provider/transformer 用例。
+- `npm run test:all` / `npm run verify:all`：运行默认与扩展回归；GitHub Actions → Extended Regression Tests 可手动触发。普通 CI 在构建与快速回归后还会执行 `node dist/cli.js --help`，验证发布入口可以启动。
 
 测试分层和删除的慢测试记录见 [测试策略](docs/testing-strategy.md)。

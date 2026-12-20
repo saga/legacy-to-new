@@ -308,6 +308,10 @@ test("生成五项 AS-IS 业务 artifacts，校验 Enhanced Markdown 和来源�
     assert.equal(verified.manifestDigest.length, 64);
     assert.equal(Object.keys(verified.artifactDigests).length, 7);
     assert.match(result.functionReviewText, /BUSINESS_FUNCTIONS.json SHA-256/);
+    assert.match(result.functionReviewText, /模块审查覆盖/);
+    assert.match(result.functionReviewText, /本次未逐条提供的 Claim/);
+    assert.equal(result.functionManifest.execution?.plannedBatches, 1);
+    assert.equal(result.functionManifest.execution?.logicalModelRequests, 1);
     assert.equal(result.functionManifest.stats.units, 2);
     assert.equal(result.functionManifest.businessItems.length, 1);
   } finally {

@@ -23,9 +23,9 @@ import { analyzeCppWithClang, type CppClangAnalysisReport } from "./parsers/cpp/
 import { validateGeneratedCode } from "./transformation/validate.js";
 import { parseJsonWithSchema, TransformationConfigSchema, TransformationTargetSchema, ValidationReportSchema } from "./contracts/index.js";
 import { describeError, RunLogger } from "./observability/run-logger.js";
-import { assertHighRiskDisposition, refreshBehaviorAuditRegisters, recordAuditDecision } from "./modernization/audit-register.js";
+import { assertHighRiskDisposition, refreshBehaviorAuditRegisters, recordAuditDecision, recordAuditDecisions } from "./modernization/audit-register.js";
 import {
-  runAdvisorMultiEyesReview, assertAdvisorReviewDisposition, recordAdvisorReviewDisposition,
+  runAdvisorMultiEyesReview, assertAdvisorReviewDisposition, recordAdvisorReviewDisposition, loadAdvisorReviewSnapshot,
   type AdvisorReviewStage, type AdvisorReviewInput,
 } from "./modernization/advisor-review.js";
 import { withWorkspaceRunLock } from "./storage/workspace-lock.js";
@@ -155,10 +155,10 @@ function printHelp(): void {
     "  npm run dev -- business <仓库路径>       审计风险、增量抽取 Business Function 并合并五项 AS-IS 业务 artifacts",
     "  npm run dev -- baseline import <仓库> phase-a|phase-b <run.json> 导入脱敏、版本固定的行为基线",
     "  npm run dev -- baseline compare <仓库> phase-a|phase-b <candidate.json> 执行新旧行为差异比较",
-    "  npm run dev -- review advisor business|assessment|plan <仓库路径> 基于当前 artifacts 重新执行 multiple-eyes review",
+    "  npm run dev -- review advisor business|assessment|plan <仓库路径> 基于当前 artifacts 重新执行 multiple-eyes review",\n    "  npm run dev -- review advisor transform <仓库路径> <转换任务 ID> 使用原始输入快照重新执行转换审查",
     "  npm run dev -- approve advisor <阶段> <仓库路径> 记录 Advisor 风险处置（必须提供 --actor、--comment）",
     "  npm run dev -- approve <阶段> <仓库路径> 人工批准 preflight / business / assessment / plan（可选 --actor、--comment）",
-    "  npm run dev -- decision risk|uncertainty <ID> <状态> <仓库路径> 更新风险 / 不确定性处置（必须提供 --actor、--comment）",
+    "  npm run dev -- decision risk|uncertainty <ID> <状态> <仓库路径> 更新单条风险 / 不确定性处置",\n    "  npm run dev -- decision risk-batch|uncertainty-batch <状态> <仓库路径> --risk-ids|--uncertainty-ids <ID1,ID2,...> 批量处置（每项独立留痕）",
     "  npm run dev -- exception propose <仓库> <Claim-ID> --phase phase-a|phase-b --change-kind <kind> --baseline <当前行为> --proposed <拟议行为> --evidence <文件1,文件2> --actor <审阅人> --comment <理由>",
     "  npm run dev -- exception approve|reject <仓库> <Exception-ID> --actor <审批人> --comment <理由>",
     "  npm run dev -- exception list <仓库> 查看机器可验证的保真例外登记",
@@ -473,8 +473,32 @@ async function loadAdvisorInputs(root: string, names: string[]): Promise<Advisor
   return inputs;
 }
 
-async function rerunAdvisorReview(root: string, stage: AdvisorReviewStage): Promise<void> {
+async function rerunAdvisorReview(
+  root: string, stage: AdvisorReviewStage, transformTaskId?: string,
+): Promise<void> {
   const state = await loadWorkspace(root);
+  if (stage === "transform") {
+    if (!transformTaskId || !/^transform-(?:cobol-java|cpp-java|cpp-python)-[a-f0-9]{10}$/.test(transformTaskId)) {
+      throw new Error("review advisor transform 必须提供有效的转换任务 ID，例如 transform-cobol-java-0123456789。");
+    }
+    if (!state.tasks.tasks.some((task) => task.id === transformTaskId)) {
+      throw new Error("工作区中不存在转换任务：" + transformTaskId);
+    }
+    const runKey = transformTaskId.slice("transform-".length);
+    const inputs = await loadAdvisorReviewSnapshot(
+      root, "transformation/runs/" + runKey + "/advisor-review-inputs.json", transformTaskId,
+    );
+    const workerModel = process.env.ADVISOR_WORKER_MODEL?.trim() || loadConfig().model;
+    const review = await runAdvisorMultiEyesReview(
+      root, state.context.workspaceId, "transform", workerModel, inputs,
+    );
+    console.log("Transform Advisor review 已重新生成：" + review.status);
+    console.log("审查视角：" + review.profiles.join(", "));
+    console.log(review.decisionRequired
+      ? "当前报告需要人工处置：npm run dev -- approve advisor transform " + root + " --actor <审阅人> --comment <处置理由>"
+      : "本轮审查未触发额外人工处置条件。");
+    return;
+  }
   const names: Record<AdvisorReviewStage, string[]> = {
     business: [
       "BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
@@ -491,9 +515,6 @@ async function rerunAdvisorReview(root: string, stage: AdvisorReviewStage): Prom
     ],
     transform: [],
   };
-  if (stage === "transform") {
-    throw new Error("transform Advisor 审查随 transform 命令自动执行；如需重新审查，请重新运行对应的 transform。");
-  }
   const inputs = await loadAdvisorInputs(root, names[stage]);
   if (!inputs.length) throw new Error("没有可供 Advisor 审查的阶段 artifacts：" + stage);
   const workerModel = process.env.ADVISOR_WORKER_MODEL?.trim() || loadConfig().model;
@@ -1049,6 +1070,18 @@ async function runTransform(
       { path: changeSetPath, content: changeSetText },
       { path: validationPath, content: validationText },
     ];
+    const advisorInputSnapshot = {
+      schemaVersion: 1,
+      taskId,
+      createdAt: new Date().toISOString(),
+      sourceDigests: Object.fromEntries(advisorInputs.map((item) => [
+        item.path, createHash("sha256").update(item.content).digest("hex"),
+      ])),
+    };
+    await writeWorkspaceFile(
+      root, artifactPrefix + "/advisor-review-inputs.json",
+      JSON.stringify(advisorInputSnapshot, null, 2) + "\n",
+    );
     const advisor = await runAdvisorMultiEyesReview(
       root, state.context.workspaceId, "transform",
       process.env.ADVISOR_WORKER_MODEL?.trim() || "deterministic-transformer", advisorInputs,
@@ -1194,13 +1227,13 @@ async function executeCommand(command: string, parsed: ParsedArgs): Promise<void
     throw new Error("exception action 必须是 propose、approve、reject 或 list。");
   }
   if (command === "review") {
-    if (parsed.positionals[0] !== "advisor") throw new Error("用法：npm run dev -- review advisor business|assessment|plan <仓库路径>");
+    if (parsed.positionals[0] !== "advisor") throw new Error("用法：npm run dev -- review advisor business|assessment|plan|transform <仓库路径> [转换任务 ID]");
     const stage = parsed.positionals[1];
     const root = resolve(parsed.positionals[2] ?? process.cwd());
-    if (stage !== "business" && stage !== "assessment" && stage !== "plan") {
-      throw new Error("Advisor review 阶段必须是 business、assessment 或 plan；transform 会随转换命令自动执行。");
+    if (stage !== "business" && stage !== "assessment" && stage !== "plan" && stage !== "transform") {
+      throw new Error("Advisor review 阶段必须是 business、assessment、plan 或 transform。");
     }
-    await rerunAdvisorReview(root, stage);
+    await rerunAdvisorReview(root, stage, parsed.positionals[3]);
     return;
   }
   if (command === "baseline") {
@@ -1234,15 +1267,29 @@ async function executeCommand(command: string, parsed: ParsedArgs): Promise<void
     throw new Error("baseline action 必须是 import 或 compare。");
   }
   if (command === "decision") {
-    const [kind, id, status, rootArgument] = parsed.positionals;
-    if ((kind !== "risk" && kind !== "uncertainty") || !id || !status || !rootArgument) {
+    const [kind, idOrStatus, statusOrRoot, rootArgument] = parsed.positionals;
+    const validStatus = (value: string | undefined): value is "open" | "investigating" | "accepted" | "mitigating" | "resolved" =>
+      value === "open" || value === "investigating" || value === "accepted" ||
+      value === "mitigating" || value === "resolved";
+    if (kind === "risk-batch" || kind === "uncertainty-batch") {
+      const batchStatus = idOrStatus;
+      const batchRoot = statusOrRoot;
+      const ids = (kind === "risk-batch" ? parsed.riskIds : parsed.uncertaintyIds)
+        ?.split(",").map((item) => item.trim()).filter(Boolean) ?? [];
+      if (!validStatus(batchStatus) || !batchRoot || !ids.length) {
+        throw new Error("用法：npm run dev -- decision risk-batch|uncertainty-batch <状态> <仓库路径> --risk-ids|--uncertainty-ids <ID1,ID2,...> --actor <审阅人> --comment <统一处置理由>");
+      }
+      await recordAuditDecisions(resolve(batchRoot), kind === "risk-batch" ? "risk" : "uncertainty",
+        ids, batchStatus, parsed.actor ?? "", parsed.comment ?? "");
+      console.log("审计登记批量处置完成：" + ids.length + " 项 -> " + batchStatus + "；每项均已单独写入 history 和 AUDIT_TRAIL.jsonl。");
+      return;
+    }
+    const id = idOrStatus;
+    const status = statusOrRoot;
+    if ((kind !== "risk" && kind !== "uncertainty") || !id || !validStatus(status) || !rootArgument) {
       throw new Error("用法：npm run dev -- decision risk|uncertainty <ID> open|investigating|accepted|mitigating|resolved <仓库路径> --actor <审阅人> --comment <处置理由>");
     }
-    if (!["open", "investigating", "accepted", "mitigating", "resolved"].includes(status)) {
-      throw new Error("决策状态必须为 open、investigating、accepted、mitigating 或 resolved。");
-    }
-    await recordAuditDecision(resolve(rootArgument), kind, id,
-      status as "open" | "investigating" | "accepted" | "mitigating" | "resolved",
+    await recordAuditDecision(resolve(rootArgument), kind, id, status,
       parsed.actor ?? "", parsed.comment ?? "");
     console.log("审计登记已更新：" + kind + "/" + id + " -> " + status);
     return;
@@ -1324,7 +1371,7 @@ async function main(): Promise<void> {
     ? (parsed.positionals[0] === "advisor" ? parsed.positionals[2] : parsed.positionals[1])
     : command === "transform" ? parsed.positionals[1]
     : command === "cpp-semantic" ? parsed.positionals[0]
-    : command === "decision" ? parsed.positionals[3]
+    : command === "decision" ? (parsed.positionals[0] === "risk-batch" || parsed.positionals[0] === "uncertainty-batch" ? parsed.positionals[2] : parsed.positionals[3])
     : command === "review" ? parsed.positionals[2]
     : command === "exception" ? parsed.positionals[1]
     : command === "baseline" ? parsed.positionals[1]

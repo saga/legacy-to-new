@@ -111,6 +111,14 @@ export interface BusinessFunctionManifest {
     businessItems: number;
     status: "complete" | "partial";
   };
+  execution?: {
+    plannedBatches: number;
+    batchRequests: number;
+    singleUnitRequests: number;
+    fallbackSingleUnitRequests: number;
+    logicalModelRequests: number;
+    note: string;
+  };
   units: UnitManifestEntry[];
   businessItems: BusinessFunctionItem[];
   removedUnits: Array<{ id: string; path: string; symbol?: string; reason: string }>;
@@ -1076,6 +1084,11 @@ export async function extractBusinessFunctions(
 
   const cache = new Map<string, { value: CachedUnit; status: UnitState }>();
   const pending: PlannedUnit[] = [];
+  const executionMetrics = {
+    batchRequests: 0,
+    singleUnitRequests: 0,
+    fallbackSingleUnitRequests: 0,
+  };
   for (const unit of units) {
     const existing = await readCachedUnit(rootPath, unit);
     if (existing) cache.set(unit.id, {
@@ -1085,12 +1098,15 @@ export async function extractBusinessFunctions(
     else pending.push(unit);
   }
 
-  await runPool(groupPendingUnits(pending), concurrency, async (batch) => {
+  const pendingBatches = groupPendingUnits(pending);
+  await runPool(pendingBatches, concurrency, async (batch) => {
     let extracted: Map<string, CachedUnit>;
     if (batch.length === 1) {
+      executionMetrics.singleUnitRequests += 1;
       const unit = batch[0]!;
       extracted = new Map([[unit.id, await extractUnit(rootPath, unit, provider, config)]]);
     } else {
+      executionMetrics.batchRequests += 1;
       try {
         extracted = await extractUnitBatch(rootPath, batch, provider, config);
       } catch (error) {
@@ -1098,6 +1114,7 @@ export async function extractBusinessFunctions(
         // Contract/source-reference errors get a safe per-unit retry. Provider/network
         // failures propagate instead of fanning out into duplicate requests.
         extracted = new Map();
+        executionMetrics.fallbackSingleUnitRequests += batch.length;
         for (const unit of batch) {
           extracted.set(unit.id, await extractUnit(rootPath, unit, provider, config));
         }
@@ -1169,6 +1186,15 @@ export async function extractBusinessFunctions(
         manifestUnits.some((unit) => unit.key.includes("#segment-")) ||
         snapshot.truncated || ast.truncated || ast.coverage?.status === "partial"
         ? "partial" : "complete",
+    },
+    execution: {
+      plannedBatches: pendingBatches.length,
+      batchRequests: executionMetrics.batchRequests,
+      singleUnitRequests: executionMetrics.singleUnitRequests,
+      fallbackSingleUnitRequests: executionMetrics.fallbackSingleUnitRequests,
+      logicalModelRequests: executionMetrics.batchRequests + executionMetrics.singleUnitRequests +
+        executionMetrics.fallbackSingleUnitRequests,
+      note: "逻辑请求数按一次批量调用或一次单元调用计数；不包含 provider 内部 JSON 修复、网络重试或服务端重试次数。",
     },
     units: manifestUnits,
     businessItems: items,
@@ -1272,6 +1298,13 @@ export function renderBusinessFunctionReviewBrief(
     "| 删除/重命名候选 | " + manifest.stats.removed + " |",
     "| AST 未解析历史单元 | " + manifest.stats.unresolvedPrevious + " |",
     "| 业务 Claim 总数 | " + manifest.stats.businessItems + " |",
+    ...(manifest.execution ? [
+      "| 等待执行的批次 | " + manifest.execution.plannedBatches + " |",
+      "| 批量逻辑请求 | " + manifest.execution.batchRequests + " |",
+      "| 单元逻辑请求 | " + manifest.execution.singleUnitRequests + " |",
+      "| Contract 回退为单元请求 | " + manifest.execution.fallbackSingleUnitRequests + " |",
+      "| 逻辑模型请求合计 | " + manifest.execution.logicalModelRequests + " |",
+    ] : []),
     "| 本次提供给 Advisor 的 Claim | " + selected.length + " |",
     "| 本次未逐条提供的 Claim | " + Math.max(0, manifest.businessItems.length - selected.length) + " |",
     "",
