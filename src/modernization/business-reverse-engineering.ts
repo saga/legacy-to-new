@@ -137,7 +137,7 @@ function compactAst(ast: AstSnapshot, summarizedCallLocations: Set<string> = new
     const calls = originalCalls.filter((call) => !summarizedCallLocations.has(file.path + ":" + call.line));
     const removedCalls = originalCalls.filter((call) => summarizedCallLocations.has(file.path + ":" + call.line));
     preAnalyzedCallsOmitted += removedCalls.length;
-    preAnalyzedCallCharactersOmitted += JSON.stringify(removedCalls).length;
+    if (removedCalls.length) preAnalyzedCallCharactersOmitted += JSON.stringify(removedCalls).length;
     return {
       path: file.path, language: file.language, parser: file.parser, status: file.status,
       symbols: file.symbols.slice(0, 50), imports: file.imports.slice(0, 30),
