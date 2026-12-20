@@ -33,7 +33,7 @@ test("legacy hazard audit detects macro/config branches, stale docs, maintenance
     ].join("\n");
     await writeFile(join(root, "src", "main.cpp"), source);
     await writeFile(join(root, "src", "replica.cpp"), source);
-    const orphanSource = "static void orphanedInternalFunction() {}\\n";
+    const orphanSource = "static void orphanedInternalFunction() {}\n";
     await writeFile(join(root, "src", "orphan.cpp"), orphanSource);
     const tick = String.fromCharCode(96);
     await writeFile(join(root, "README.md"), [
@@ -61,7 +61,7 @@ test("legacy hazard audit detects macro/config branches, stale docs, maintenance
       analyzedFiles: 3,
       parsedFiles: 3,
       truncated: false,
-      parserCounts: { "tree-sitter": 2 },
+      parserCounts: { "tree-sitter": 3 },
       unsupportedExtensions: [],
       coverage: {
         status: "complete", discoveredSourceFiles: 3, supportedSourceFiles: 3,
