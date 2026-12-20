@@ -24,10 +24,14 @@ npm run dev -- shard /path/to/repository
 
 1. 填写 `.legacy-modernization/INTENT.md` 和 `PREFLIGHT.md`。
 2. 执行 `npm run dev -- approve preflight /path/to/repository`。
-3. 执行 `npm run dev -- assess /path/to/repository`，审阅评估结果。
-4. 执行 `npm run dev -- approve assessment /path/to/repository`。
-5. 执行 `npm run dev -- plan /path/to/repository`，审阅迁移计划。
-6. 执行 `npm run dev -- approve plan /path/to/repository`。
+3. 执行 `npm run dev -- business /path/to/repository`，生成五项 AS-IS 业务 artifacts。
+4. 审阅五项业务 artifacts 和 `BUSINESS_ARTIFACTS.json` 的覆盖报告，再执行 `npm run dev -- approve business /path/to/repository`。
+5. 执行 `npm run dev -- assess /path/to/repository`，评估必须以已批准的业务理解为输入。
+6. 执行 `npm run dev -- approve assessment /path/to/repository`。
+7. 执行 `npm run dev -- plan /path/to/repository`，审阅迁移计划。
+8. 执行 `npm run dev -- approve plan /path/to/repository`。
+
+已有 v2 工作区必须先执行 `npm run dev -- migrate /path/to/repository`。迁移会使旧评估、计划和下游审批失效，之后重新生成并审批业务 artifacts。
 
 如需补充 SQL、COBOL、JCL、编译器 / LSP 或 OpenTelemetry 证据，可在扫描后执行：
 
@@ -46,7 +50,8 @@ COBOL / Copybook 已接入项目自有 Tree-sitter WASM 语法（语法源码为
 | `npm run dev -- shard <仓库>` | 默认入口：清点、分片、AST 和依赖图 |
 | `npm run dev -- semantic <仓库>` | 构建可选语义证据图 |
 | `npm run dev -- cpp-semantic <仓库> <翻译单元.cpp...>` | 使用 compile_commands.json 执行 Clang C++ 语义解析 |
-| `npm run dev -- business <仓库>` | 反向工程并生成五项 AS-IS 业务 artifacts |\n| `npm run dev -- approve <阶段> <仓库>` | 记录人工审批：preflight / business / assessment / plan |\n| `npm run dev -- migrate <仓库>` | 显式升级已有工作区到当前工作流版本 |
+| `npm run dev -- business <仓库>` | 反向工程并生成五项 AS-IS 业务 artifacts 
+| `npm run dev -- approve <阶段> <仓库>` | 记录人工审批：preflight / business / assessment / plan |\n| `npm run dev -- migrate <仓库>` | 显式升级已有工作区到当前工作流版本 |
 | `npm run dev -- assess <仓库>` | 生成现代化评估 |
 | `npm run dev -- plan <仓库>` | 生成迁移计划 |
 | `npm run dev -- status <仓库>` | 查看阶段状态 |
