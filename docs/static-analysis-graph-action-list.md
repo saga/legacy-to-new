@@ -114,14 +114,14 @@ SEMANTIC_PREANALYSIS_ENABLED=false
 
 ## H. 本轮执行与验证
 
-- [x] H-01 检查 main 的 README、ADR-0014、ADR-0017、风险清单、架构图、EntityGraph、SemanticGraph、Business Function 和 Advisor 实现。
+- [x] H-01 检查 main 的 README、ADR-0014、ADR-0017、ADR-0018、风险清单、架构图、EntityGraph、SemanticGraph、Business Function 和 Advisor 实现。
 - [x] H-02 确认已有确定性扫描、AST、两类关系图、前置 Legacy Hazard Audit 和局部证据索引。
-- [x] H-03 确认当前没有独立的 Haiku semantic pre-analysis 阶段；README 的 model profile routing 不能替代该能力。
+- [x] H-03 已新增独立 economy semantic pre-analysis 阶段：由静态候选队列生成 evidence packet，按 economy profile 批处理、校验引用并缓存；未配置低成本模型时默认跳过。
 - [x] H-04 确认 EntityGraph 与 SemanticGraph 仍为不同 schema；EntityGraph 目前不包含完整变量/字段级 data-flow graph。
 - [x] H-05 检查 main CI run 50628755106：build 成功，测试 71 项中 69 项通过、2 项失败；失败为 Advisor transform snapshot 测试 JSON fixture 换行错误，以及 batch audit 测试把字面反斜杠-n 当作换行分隔符。
 - [x] H-06 修复上述两个测试 fixture（仅修正测试中的换行字面量，不改变生产逻辑）。
 - [x] H-07 本 Action List 与测试修复提交到 main（commit `eeeaef081a5466e2d52e174d147b345a0dc4819a`）。
-- [~] H-08 前一轮修复提交 `72c48ef` 的 CI run #610 已通过；本轮统一图路径/CLI、分片图合并、缓存指纹、语义队列和 economy pre-analysis 已有连续 CI 成功（#623–#637）；当前 HEAD `069675b` 对应 run #639 仍在队列中，最终以最新 main run 结果验收。中间提交 #616–#622 的失败已在后续 main 修复，不作为当前代码失败依据。
+- [~] H-08 前一轮修复提交 `72c48ef` 的 CI run #610 已通过；本轮统一图路径/CLI、分片图合并、缓存指纹、语义队列、economy pre-analysis、Advisor handoff 和上下文压缩已通过连续 CI（#644–#652）；当前 HEAD `5faa3a4` 对应 run #653 仍在队列中，最终以该 run 结果验收。中间提交 #616–#643 的失败均已在后续 main 修复，不作为当前 HEAD 的失败依据。
 - [ ] H-09 真实仓库运行静态分析+Haiku 前置分析 A/B，量化 token/成本与业务识别质量。
 
 ## 本轮审计结论
