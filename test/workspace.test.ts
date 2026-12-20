@@ -73,7 +73,8 @@ test("human approval is a separate required task and disabled execution stays bl
     await startTask(state, "business-reverse-engineering");
     for (const checkId of [
       "business-context-written", "business-logic-written", "business-traceability-written",
-      "business-scenarios-written", "business-gaps-written",
+      "business-scenarios-written", "business-gaps-written", "risk-register-written",
+      "uncertainty-register-written", "advisor-review-recorded",
     ]) {
       await markCheckDone(state, "business-reverse-engineering", checkId, [".legacy-modernization/" + checkId]);
     }
@@ -82,6 +83,7 @@ test("human approval is a separate required task and disabled execution stays bl
     await approveTask(state, "business-reverse-engineering-review", "五项业务 artifacts 已审阅，AS-IS 行为保真基线完整性通过审核");
     await startTask(state, "assessment");
     await markCheckDone(state, "assessment", "assessment-written", [".legacy-modernization/ASSESSMENT.md"]);
+    await markCheckDone(state, "assessment", "advisor-review-recorded", [".legacy-modernization/advisor-reviews/assessment.json"]);
     await completeTask(state, "assessment");
     await assert.rejects(startTask(state, "migration-planning"), /尚未满足依赖：assessment-review/);
     await approveTask(state, "assessment-review", "ASSESSMENT.md manually reviewed");
@@ -123,7 +125,8 @@ test("重新分析会撤销所有下游审批并删除旧产物", async () => {
     await startTask(state, "business-reverse-engineering");
     for (const checkId of [
       "business-context-written", "business-logic-written", "business-traceability-written",
-      "business-scenarios-written", "business-gaps-written",
+      "business-scenarios-written", "business-gaps-written", "risk-register-written",
+      "uncertainty-register-written", "advisor-review-recorded",
     ]) {
       await markCheckDone(state, "business-reverse-engineering", checkId, [checkId]);
     }
@@ -135,6 +138,7 @@ test("重新分析会撤销所有下游审批并删除旧产物", async () => {
     await approveTask(state, "assessment-review", "已审阅评估");
     await startTask(state, "migration-planning");
     await markCheckDone(state, "migration-planning", "plan-written", ["MODERNIZATION_BRIEF.md"]);
+    await markCheckDone(state, "migration-planning", "advisor-review-recorded", ["advisor-reviews/plan.json"]);
     await completeTask(state, "migration-planning");
     await approveTask(state, "migration-plan-review", "已批准计划");
 
@@ -223,7 +227,7 @@ test("v2 工作区必须显式迁移，旧评估和计划审批失效", async ()
     await writeArtifact(root, "MODERNIZATION_BRIEF.md", "# 老计划\n");
 
     const migrated = await migrateWorkspace(root, workflow);
-    assert.equal(migrated.context.workflow.version, 4);
+    assert.equal(migrated.context.workflow.version, 5);
     assert.equal(migrated.tasks.tasks.find((task) => task.id === "business-reverse-engineering")?.enabled, true);
     assert.equal(migrated.tasks.tasks.find((task) => task.id === "business-reverse-engineering-review")?.status, "pending");
     for (const id of ["assessment", "assessment-review", "migration-planning", "migration-plan-review"]) {

@@ -43,10 +43,11 @@ async function ensureDirectory(path: string): Promise<void> {
  * It deliberately fails closed for a lock owned by another host; use a distributed
  * coordinator/database rather than assuming a shared filesystem is a safe lock service.
  */
-export async function withWorkspaceLock<T>(
+async function withNamedWorkspaceLock<T>(
   rootPath: string,
   operation: () => Promise<T>,
-  options: WorkspaceLockOptions = {},
+  options: WorkspaceLockOptions,
+  lockName: "workspace" | "run",
 ): Promise<T> {
   const root = resolve(rootPath);
   const rootInfo = await lstat(root);
@@ -59,8 +60,8 @@ export async function withWorkspaceLock<T>(
   await ensureDirectory(workDir);
   await ensureDirectory(lockDir);
 
-  const lockPath = join(lockDir, "workspace.lock");
-  const reclaimPath = join(lockDir, "workspace.reclaim");
+  const lockPath = join(lockDir, lockName + ".lock");
+  const reclaimPath = join(lockDir, lockName + ".reclaim");
   const waitMs = options.waitMs ?? 30_000;
   const abandonedLockMs = options.abandonedLockMs ?? 60_000;
   const startedWaiting = Date.now();
@@ -171,4 +172,25 @@ export async function withWorkspaceLock<T>(
       if (current.token === token) await unlink(lockPath);
     } catch { /* another process may already have reclaimed a dead-owner lock */ }
   }
+}
+
+/** 短事务状态锁：保护 workspace-state.json 的读取、修改和提交。 */
+export function withWorkspaceLock<T>(
+  rootPath: string,
+  operation: () => Promise<T>,
+  options: WorkspaceLockOptions = {},
+): Promise<T> {
+  return withNamedWorkspaceLock(rootPath, operation, options, "workspace");
+}
+
+/**
+ * 整个 mutating CLI command 的独占锁。同一工作区不允许两个命令同时改写产物；
+ * 同一个命令内部的 Specialist Agents 仍可按配置并行运行。
+ */
+export function withWorkspaceRunLock<T>(
+  rootPath: string,
+  operation: () => Promise<T>,
+  options: WorkspaceLockOptions = {},
+): Promise<T> {
+  return withNamedWorkspaceLock(rootPath, operation, options, "run");
 }

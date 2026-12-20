@@ -19,11 +19,13 @@
 ## 工作区与审批
 
 - 每个目标仓库使用 `.legacy-modernization/`。
-- `context.json` 是工作区清单，`tasks.json` 是唯一任务状态来源。
+- `workspace-state.json` 是 context + tasks 的 canonical 原子快照，带 revision；`context.json` 与 `tasks.json` 仅保留为兼容镜像。
 - 所有工作区目录和文件路径都必须拒绝符号链接，防止路径逃逸。
 - 发现、AST 或语义证据更新后，必须撤销所有依赖旧证据的审批及产物。
 - 审批证据必须包含被审批文件的 SHA-256；文件内容变化后审批立即失效。
-- 失败任务不得残留 `in_progress` 状态；必须能从安全状态重试。
+- 失败任务不得残留 `in_progress` 状态；任务必须通过 PID/host/token lease 和 heartbeat 表示所有权，并在确认执行进程退出后安全恢复。
+- 同一工作区的一次 mutating CLI invocation 持有 run lock；不同 CLI 不能并发修改同一工作区。多 Agent 并行仅发生在协调器控制的阶段内部，使用隔离证据输入和单一汇总写入者。
+- 本机锁不支持跨主机共享文件系统协调；多主机执行必须使用数据库 / 分布式协调器，不能把本地文件锁宣称为分布式锁。
 - 不得静默升级旧工作区结构。任何结构变更都必须同步模板、验证和 ADR。
 
 ## 安全与扫描
@@ -77,3 +79,11 @@ Tree-sitter 只提供语法级证据，不等于编译器类型解析或完整�
 - 任何工作流或架构决策变更都必须更新对应 Skill、文档和 ADR。
 - 所有自有文档和注释使用中文；第三方镜像和引用原文不得伪装成项目自有说明。
 - 提交前运行 `npm run verify`。
+
+
+## 风险、不确定性和 Advisor 审查
+
+- business 必须生成 `RISK_REGISTER.json` 和 `UNCERTAINTY_REGISTER.json`；未知、推断、冲突、未映射源文件、缺少 runtime/test 证据和覆盖不完整都必须留下可追溯记录。
+- 重跑时保留已有人工状态和决策历史；不得将风险登记自动解释为缺陷，也不得在保真翻新中静默改变行为。
+- business / assessment / plan / transform 阶段必须持久化 Advisor 多视角审查结果。非 accept、critical/high、未解决问题、低置信度、审查失败或上下文截断都需要人工处置。
+- Advisor 是只读咨询方，不能授权业务变更、部署或替代人工决策。当前 CLI actor 仍是自报字符串，不是企业认证身份。

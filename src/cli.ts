@@ -21,9 +21,15 @@ import { analyzeCppWithClang, type CppClangAnalysisReport } from "./parsers/cpp/
 import { validateGeneratedCode } from "./transformation/validate.js";
 import { parseJsonWithSchema, TransformationConfigSchema, TransformationTargetSchema, ValidationReportSchema } from "./contracts/index.js";
 import { describeError, RunLogger } from "./observability/run-logger.js";
+import { refreshBehaviorAuditRegisters, recordAuditDecision } from "./modernization/audit-register.js";
+import {
+  runAdvisorMultiEyesReview, assertAdvisorReviewDisposition, recordAdvisorReviewDisposition,
+  type AdvisorReviewStage, type AdvisorReviewInput,
+} from "./modernization/advisor-review.js";
+import { withWorkspaceRunLock } from "./storage/workspace-lock.js";
 import {
   approveTask, completeTask, findApprovedArtifactDigest, initializeWorkspace, loadWorkspace, markCheckDone,
-  startTask, writeWorkspaceArtifact, invalidateTasksFrom, resetInProgressTasks, migrateWorkspace,
+  startTask, writeWorkspaceArtifact, invalidateTasksFrom, resetInProgressTasks, migrateWorkspace, registerTask,
 } from "./workspace/store.js";
 import type { WorkflowStepDefinition, WorkspaceTask } from "./workspace/types.js";
 import { findUnansweredPreflightFields } from "./workspace/preflight.js";
@@ -101,7 +107,9 @@ function printHelp(): void {
     "  npm run dev -- semantic <仓库路径>       可选：叠加编译器、LSP、运行时和主机系统证据",
     "  npm run dev -- cpp-semantic <仓库路径> <翻译单元.cpp...> [--compilation-database 路径] [--clang clang++] [--command-index N] 运行 Clang 语义解析",
     "  npm run dev -- business <仓库路径>       反向工程并生成五项 AS-IS 业务 artifacts",
+    "  npm run dev -- approve advisor <阶段> <仓库路径> 记录 Advisor 风险处置（必须提供 --actor、--comment）",
     "  npm run dev -- approve <阶段> <仓库路径> 人工批准 preflight / business / assessment / plan（可选 --actor、--comment）",
+    "  npm run dev -- decision risk|uncertainty <ID> <状态> <仓库路径> 更新风险 / 不确定性处置（必须提供 --actor、--comment）",
     "  npm run dev -- assess <仓库路径>         生成现代化评估",
     "  npm run dev -- plan <仓库路径>           生成迁移计划",
     "  npm run dev -- transform cobol-java <仓库路径> <相对源码路径> 生成受限 Java 数据记录试点",
@@ -394,6 +402,15 @@ async function assertBusinessApprovalFresh(
   await assertApprovalFresh(state, "business-reverse-engineering-review", "BUSINESS_ARTIFACTS.json");
 }
 
+async function loadAdvisorInputs(root: string, names: string[]): Promise<AdvisorReviewInput[]> {
+  const inputs: AdvisorReviewInput[] = [];
+  for (const name of names) {
+    const content = await readArtifact(root, name);
+    if (content !== undefined) inputs.push({ path: ".legacy-modernization/" + name, content });
+  }
+  return inputs;
+}
+
 async function runBusinessReverseEngineering(
   root: string, providerName?: string, model?: string, timeoutMs?: number,
 ): Promise<void> {
@@ -438,18 +455,17 @@ async function runBusinessReverseEngineering(
       graph: entities.stats,
     });
     await logger.emit("stage.started", { stage: step.id, skill: step.skill });
-    console.log("正在从固定版本的源码、静态图和可用语义证据恢复 AS-IS 业务行为...");
-    const result = await createBusinessReverseEngineeringArtifacts(
-      root, snapshot, ast, entities, execution.provider, stageConfig, semanticGraph,
-    );
-
-    // 只有新产物全部生成并通过结构验证后，才使旧审核及其下游结果失效。
+    // 先持有任务租约再执行可能持续很久的模型调用；生成前撤销旧审批和下游产物。
     await invalidateTasksFrom(state, step.id,
       "业务反向工程产物重新生成；必须重新审核并重新评估现代化路径。",
       ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
         "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_ARTIFACTS.json",
-        "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
+        "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
     await startTask(state, step.id);
+    console.log("正在从固定版本的源码、静态图和可用语义证据恢复 AS-IS 业务行为...");
+    const result = await createBusinessReverseEngineeringArtifacts(
+      root, snapshot, ast, entities, execution.provider, stageConfig, semanticGraph,
+    );
     for (const name of [
       "BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
       "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md",
@@ -464,6 +480,27 @@ async function runBusinessReverseEngineering(
     }
     await writeWorkspaceArtifact(state, "BUSINESS_ARTIFACTS.json",
       JSON.stringify(result.manifest, null, 2) + "\n");
+    const audit = await refreshBehaviorAuditRegisters(root);
+    await markCheckDone(state, step.id, "risk-register-written", [audit.riskPath]);
+    await markCheckDone(state, step.id, "uncertainty-register-written", [audit.uncertaintyPath]);
+    const advisorInputs = await loadAdvisorInputs(root, [
+      "BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
+      "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_ARTIFACTS.json",
+      "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json",
+    ]);
+    const advisor = await runAdvisorMultiEyesReview(
+      root, state.context.workspaceId, "business", stageConfig.model, advisorInputs,
+    );
+    const advisorPath = ".legacy-modernization/advisor-reviews/business.json";
+    await markCheckDone(state, step.id, "advisor-review-recorded", [advisorPath, advisor.reviewId]);
+    await logger.emit("advisor.review.recorded", {
+      stage: "business", status: advisor.status, profiles: advisor.profiles,
+      decisionRequired: advisor.decisionRequired, decisionReasons: advisor.decisionReasons,
+    }, advisor.decisionRequired ? "warn" : "info");
+    await logger.emit("audit.registers.generated", {
+      risks: audit.risks, uncertainties: audit.uncertainties,
+      riskPath: audit.riskPath, uncertaintyPath: audit.uncertaintyPath,
+    });
     await completeTask(state, step.id, result.manifest.coverage.status === "partial"
       ? {
           status: "partial",
@@ -541,7 +578,22 @@ async function runAssessment(root: string, providerName?: string, model?: string
       });
     const artifact = ".legacy-modernization/ASSESSMENT.md";
     await writeWorkspaceArtifact(state, "ASSESSMENT.md", result);
-    for (const check of step.checks) await markCheckDone(state, step.id, check.id, [artifact, assessmentSkill.path]);
+    const advisorInputs = await loadAdvisorInputs(root, [
+      "ASSESSMENT.md", "BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md",
+      "BUSINESS_TRACEABILITY.json", "BUSINESS_GAPS.md", "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json",
+    ]);
+    const advisor = await runAdvisorMultiEyesReview(
+      root, state.context.workspaceId, "assessment", stageConfig.model, advisorInputs,
+    );
+    const advisorPath = ".legacy-modernization/advisor-reviews/assessment.json";
+    for (const check of step.checks) {
+      await markCheckDone(state, step.id, check.id,
+        check.id === "advisor-review-recorded" ? [advisorPath, advisor.reviewId] : [artifact, assessmentSkill.path]);
+    }
+    await logger.emit("advisor.review.recorded", {
+      stage: "assessment", status: advisor.status, profiles: advisor.profiles,
+      decisionRequired: advisor.decisionRequired, decisionReasons: advisor.decisionReasons,
+    }, advisor.decisionRequired ? "warn" : "info");
     await completeTask(state, step.id);
     await logger.emit("artifact.written", { artifact, sha256: createHash("sha256").update(result).digest("hex"),
       bytes: Buffer.byteLength(result, "utf8") });
@@ -564,6 +616,7 @@ async function recordApproval(
     : target === "assessment" ? "assessment-review"
     : target === "plan" ? "migration-plan-review" : undefined;
   if (!taskId) throw new Error("审批阶段必须为 preflight、business、assessment 或 plan");
+  if (target !== "preflight") await assertAdvisorReviewDisposition(root, target as AdvisorReviewStage);
   const workflow = await loadWorkflowSkill(APP_ROOT);
   const logger = new RunLogger(root, { command: "approve", workflowVersion: workflow.version });
   const startedAt = Date.now();
@@ -671,7 +724,22 @@ async function runPlan(root: string, providerName?: string, model?: string, time
       });
     const artifact = ".legacy-modernization/MODERNIZATION_BRIEF.md";
     await writeWorkspaceArtifact(state, "MODERNIZATION_BRIEF.md", result);
-    for (const check of step.checks) await markCheckDone(state, step.id, check.id, [artifact, planningSkill.path]);
+    const advisorInputs = await loadAdvisorInputs(root, [
+      "MODERNIZATION_BRIEF.md", "ASSESSMENT.md", "BUSINESS_LOGIC.md",
+      "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json",
+    ]);
+    const advisor = await runAdvisorMultiEyesReview(
+      root, state.context.workspaceId, "plan", stageConfig.model, advisorInputs,
+    );
+    const advisorPath = ".legacy-modernization/advisor-reviews/plan.json";
+    for (const check of step.checks) {
+      await markCheckDone(state, step.id, check.id,
+        check.id === "advisor-review-recorded" ? [advisorPath, advisor.reviewId] : [artifact, planningSkill.path]);
+    }
+    await logger.emit("advisor.review.recorded", {
+      stage: "plan", status: advisor.status, profiles: advisor.profiles,
+      decisionRequired: advisor.decisionRequired, decisionReasons: advisor.decisionReasons,
+    }, advisor.decisionRequired ? "warn" : "info");
     await completeTask(state, step.id);
     await logger.emit("artifact.written", { artifact, sha256: createHash("sha256").update(result).digest("hex"),
       bytes: Buffer.byteLength(result, "utf8") });
@@ -721,105 +789,92 @@ async function runTransform(
     }
     sourceUnits.push({ path: normalizedPath, source: await readFile(absoluteSource, "utf8") });
   }
+
   const normalizedPaths = sourceUnits.map((item) => item.path);
   const normalizedPath = normalizedPaths.join(", ");
-  let clangSemantics: CppClangAnalysisReport | undefined;
-  if (isCpp) {
-    let compilationDatabase = clangOptions.compilationDatabase;
-    if (!compilationDatabase) {
-      try {
-        await readFile(resolve(root, "compile_commands.json"), "utf8");
-        compilationDatabase = "compile_commands.json";
-      } catch (error) {
-        if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) throw error;
-      }
-    }
-    const translationUnits = sourceUnits
-      .filter((item) => [".cc", ".cpp", ".cxx"].includes(item.path.slice(item.path.lastIndexOf(".")).toLowerCase()))
-      .map((item) => item.path);
-    if (compilationDatabase && translationUnits.length) {
-      clangSemantics = await analyzeCppWithClang(root, translationUnits, {
-        compilationDatabasePath: compilationDatabase,
-        ...(clangOptions.clang ? { clangExecutable: clangOptions.clang } : {}),
-        ...(clangOptions.commandIndex !== undefined ? { commandIndex: clangOptions.commandIndex } : {}),
-      });
-      await writeWorkspaceFile(root, "evidence/ast/cpp-clang-semantic.json",
-        JSON.stringify(clangSemantics, null, 2) + "\n");
-      if (clangSemantics.status !== "passed") {
-        throw new Error("Clang 语义分析失败，已阻断 C++ 代码生成；请检查 .legacy-modernization/evidence/ast/cpp-clang-semantic.json。");
-      }
-    } else if (clangOptions.compilationDatabase) {
-      throw new Error("指定了编译数据库，但转换输入中没有可用于编译数据库匹配的 .cc/.cpp/.cxx 翻译单元。");
-    }
-  }
-
   let targetLanguage: "java" | "python" = "java";
-  let generated: ReturnType<typeof generateCobolJavaRecord> | Awaited<ReturnType<typeof generateCppProject>>;
+  let targetOptions: CppTargetOptions | undefined;
   if (isCobol) {
     if (targetOverride) throw new Error("当前 COBOL 数据记录试点固定生成 Java，不接受 --target。");
-    generated = generateCobolJavaRecord(sourceUnits[0]!.source, normalizedPath);
   } else {
     const configText = await readArtifact(root, "transformation.json");
     const config = configText
       ? parseJsonWithSchema(configText, TransformationConfigSchema, "transformation.json")
       : TransformationConfigSchema.parse({ schemaVersion: 1 });
     const modeTarget = mode === "cpp-java" ? "java" : mode === "cpp-python" ? "python" : undefined;
-    const selectedTarget = targetOverride ?? modeTarget ?? config.defaults.cpp;
-    targetLanguage = TransformationTargetSchema.parse(selectedTarget);
-    const targetOptions: CppTargetOptions = targetLanguage === "java" ? config.cpp.java : config.cpp.python;
-    generated = await generateCppProject(sourceUnits, targetLanguage, targetOptions);
-  }
-
-  for (const file of generated.changes.files) {
-    const existing = await readWorkspaceFile(root, file.path);
-    if (existing !== undefined && existing !== file.content) {
-      throw new Error("目标工作区已有不同内容，拒绝覆盖生成文件：" + file.path);
-    }
+    targetLanguage = TransformationTargetSchema.parse(targetOverride ?? modeTarget ?? config.defaults.cpp);
+    targetOptions = targetLanguage === "java" ? config.cpp.java : config.cpp.python;
   }
 
   const conversionId = isCobol ? "cobol-java" : "cpp-" + targetLanguage;
-  const sourceDigest = createHash("sha256").update(normalizedPath).digest("hex").slice(0, 10);
+  const sourceDigest = createHash("sha256").update(normalizedPaths.join("\0")).digest("hex").slice(0, 10);
   const artifactPrefix = "transformation/runs/" + conversionId + "-" + sourceDigest;
   const taskId = "transform-" + conversionId + "-" + sourceDigest;
-  if (!state.tasks.tasks.some((task) => task.id === taskId)) {
-    const at = new Date().toISOString();
-    const targetTitle = targetLanguage === "java" ? "Java" : "Python";
-    const task: WorkspaceTask = {
-      id: taskId,
-      title: (isCobol ? "COBOL 数据记录到 Java 转换：" : "C++ 数据类到 " + targetTitle + " 转换：") + normalizedPath,
-      skill: "transformation-" + conversionId,
-      mode: "deterministic",
-      dependsOn: ["migration-plan-review"],
-      enabled: true,
-      status: "pending",
-      checks: [
-        { id: "source-ir-written", description: "语言无关或源语言 IR 已写入工作区", required: true, status: "pending", evidence: [] },
-        { id: "transformation-spec-written", description: "转换规格已写入工作区", required: true, status: "pending", evidence: [] },
-        { id: "target-files-written", description: "目标语言生成文件已写入隔离目录", required: true, status: "pending", evidence: [] },
-        { id: "validation-report-written", description: "转换验证报告已写入工作区", required: true, status: "pending", evidence: [] },
-      ],
-      updatedAt: at,
-      notes: [isCobol
-        ? "当前仅生成 COBOL 平面数据记录模型；业务过程和行为等价验证尚未实现。"
-        : "当前仅转换受限 C++ class/struct 数据成员；方法、控制流、ABI 和业务行为等价验证尚未实现。"],
-    };
-    state.tasks.tasks.push(task);
-  }
-
-  const task = state.tasks.tasks.find((item) => item.id === taskId);
-  if (!task) throw new Error("转换任务初始化失败：" + taskId);
-  if (!task.checks.some((check) => check.id === "transformation-spec-written")) {
-    task.checks.push({
-      id: "transformation-spec-written",
-      description: "转换规格已写入工作区",
-      required: true,
-      status: "pending",
-      evidence: [],
-    });
-  }
-
+  const at = new Date().toISOString();
+  const targetTitle = targetLanguage === "java" ? "Java" : "Python";
+  await registerTask(state, {
+    id: taskId,
+    title: (isCobol ? "COBOL 数据记录到 Java 转换：" : "C++ 数据类到 " + targetTitle + " 转换：") + normalizedPath,
+    skill: "transformation-" + conversionId,
+    mode: "deterministic",
+    dependsOn: ["migration-plan-review"],
+    enabled: true,
+    status: "pending",
+    checks: [
+      { id: "source-ir-written", description: "语言无关或源语言 IR 已写入工作区", required: true, status: "pending", evidence: [] },
+      { id: "transformation-spec-written", description: "转换规格已写入工作区", required: true, status: "pending", evidence: [] },
+      { id: "target-files-written", description: "目标语言生成文件已写入隔离目录", required: true, status: "pending", evidence: [] },
+      { id: "validation-report-written", description: "转换验证报告已写入工作区", required: true, status: "pending", evidence: [] },
+      { id: "advisor-review-recorded", description: "独立 Advisor 多视角审查已记录；未解决风险留待人工处置", required: true, status: "pending", evidence: [] },
+    ],
+    updatedAt: at,
+    notes: [isCobol
+      ? "当前仅生成 COBOL 平面数据记录模型；业务过程和行为等价验证尚未实现。"
+      : "当前仅转换受限 C++ class/struct 数据成员；方法、控制流、ABI 和业务行为等价验证尚未实现。"],
+  });
   await startTask(state, taskId);
+
   try {
+    let clangSemantics: CppClangAnalysisReport | undefined;
+    if (isCpp) {
+      let compilationDatabase = clangOptions.compilationDatabase;
+      if (!compilationDatabase) {
+        try {
+          await readFile(resolve(root, "compile_commands.json"), "utf8");
+          compilationDatabase = "compile_commands.json";
+        } catch (error) {
+          if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) throw error;
+        }
+      }
+      const translationUnits = sourceUnits
+        .filter((item) => [".cc", ".cpp", ".cxx"].includes(item.path.slice(item.path.lastIndexOf(".")).toLowerCase()))
+        .map((item) => item.path);
+      if (compilationDatabase && translationUnits.length) {
+        clangSemantics = await analyzeCppWithClang(root, translationUnits, {
+          compilationDatabasePath: compilationDatabase,
+          ...(clangOptions.clang ? { clangExecutable: clangOptions.clang } : {}),
+          ...(clangOptions.commandIndex !== undefined ? { commandIndex: clangOptions.commandIndex } : {}),
+        });
+        await writeWorkspaceFile(root, "evidence/ast/cpp-clang-semantic.json",
+          JSON.stringify(clangSemantics, null, 2) + "\n");
+        if (clangSemantics.status !== "passed") {
+          throw new Error("Clang 语义分析失败，已阻断 C++ 代码生成；请检查 .legacy-modernization/evidence/ast/cpp-clang-semantic.json。");
+        }
+      } else if (clangOptions.compilationDatabase) {
+        throw new Error("指定了编译数据库，但转换输入中没有可用于编译数据库匹配的 .cc/.cpp/.cxx 翻译单元。");
+      }
+    }
+
+    const generated = isCobol
+      ? generateCobolJavaRecord(sourceUnits[0]!.source, normalizedPath)
+      : await generateCppProject(sourceUnits, targetLanguage, targetOptions!);
+    for (const file of generated.changes.files) {
+      const existing = await readWorkspaceFile(root, file.path);
+      if (existing !== undefined && existing !== file.content) {
+        throw new Error("目标工作区已有不同内容，拒绝覆盖生成文件：" + file.path);
+      }
+    }
+
     const sourceIrPath = ".legacy-modernization/" + artifactPrefix + "/source-ir.json";
     const specPath = ".legacy-modernization/" + artifactPrefix + "/spec.json";
     const changeSetPath = ".legacy-modernization/" + artifactPrefix + "/code-change-set.json";
@@ -848,6 +903,22 @@ async function runTransform(
     await writeWorkspaceFile(root, artifactPrefix + "/code-change-set.json", JSON.stringify(generated.changes, null, 2) + "\n");
     await writeWorkspaceFile(root, artifactPrefix + "/validation-report.json", JSON.stringify(validation, null, 2) + "\n");
     await markCheckDone(state, taskId, "validation-report-written", [changeSetPath, validationPath]);
+
+    const advisorInputs: AdvisorReviewInput[] = [
+      ...sourceUnits.map((item) => ({ path: item.path, content: item.source })),
+      { path: sourceIrPath, content: JSON.stringify(generated.programIR, null, 2) },
+      { path: specPath, content: JSON.stringify(generated.spec, null, 2) },
+      { path: changeSetPath, content: JSON.stringify(generated.changes, null, 2) },
+      { path: validationPath, content: JSON.stringify(validation, null, 2) },
+    ];
+    const advisor = await runAdvisorMultiEyesReview(
+      root, state.context.workspaceId, "transform",
+      process.env.ADVISOR_WORKER_MODEL?.trim() || "deterministic-transformer", advisorInputs,
+    );
+    const advisorPath = ".legacy-modernization/advisor-reviews/transform.json";
+    await markCheckDone(state, taskId, "advisor-review-recorded", [advisorPath, advisor.reviewId]);
+    console.log("Advisor multiple-eyes review: " + advisor.status +
+      (advisor.decisionRequired ? "；需要执行 approve advisor transform 并记录人工处置。" : "。"));
     await completeTask(state, taskId, {
       status: validation.status === "blocked" ? "blocked" : "partial",
       note: validation.status === "blocked"
@@ -857,7 +928,7 @@ async function runTransform(
           : "C++ 数据类产物已生成；目标语言编译/语法检查已记录，但业务行为等价验证尚未执行。",
     });
   } catch (error) {
-    await resetInProgressTasks(state, "代码生成或产物写入失败；请检查工作区并重新执行。");
+    await resetInProgressTasks(state, "代码生成、Clang 或 Advisor 审查失败；请检查工作区并重新执行。");
     throw error;
   }
 }
@@ -909,20 +980,44 @@ async function printStatus(root: string): Promise<void> {
       check.id + (check.evidence.length ? " — " + check.evidence.join("、") : ""));
   }
 }
-async function main(): Promise<void> {
-  const command = process.argv[2] ?? "help";
-  const parsed = parseArgs(process.argv.slice(3));
+async function executeCommand(command: string, parsed: ParsedArgs): Promise<void> {
   if (command === "help" || command === "--help" || command === "-h" || parsed.positionals.includes("--help")) {
     printHelp(); return;
   }
-  if (!["init", "migrate", "discover", "shard", "semantic", "cpp-semantic", "business", "assess", "approve", "plan", "transform", "status"].includes(command)) throw new Error("未知命令：" + command);
+  if (!["init", "migrate", "discover", "shard", "semantic", "cpp-semantic", "business", "assess", "approve", "plan", "transform", "status", "decision"].includes(command)) throw new Error("未知命令：" + command);
   if (Number(process.versions.node.split(".")[0]) < 26) {
     console.warn("警告：当前 Node.js " + process.version + " 低于最低要求 >=26.0.0，建议升级后再运行。");
   }
   if (command === "approve") {
-    const target = parsed.positionals[0], root = resolve(parsed.positionals[1] ?? process.cwd());
+    const target = parsed.positionals[0];
     if (!target) throw new Error("用法：npm run dev -- approve preflight|business|assessment|plan <仓库路径>");
+    if (target === "advisor") {
+      const stage = parsed.positionals[1];
+      const root = resolve(parsed.positionals[2] ?? process.cwd());
+      if (!stage || !["business", "assessment", "plan", "transform"].includes(stage)) {
+        throw new Error("用法：npm run dev -- approve advisor business|assessment|plan|transform <仓库路径> --actor <审阅人> --comment <处置理由>");
+      }
+      await recordAdvisorReviewDisposition(root, stage as AdvisorReviewStage,
+        parsed.actor ?? "", parsed.comment ?? "");
+      console.log("已记录 Advisor review 人工处置：" + stage + "。");
+      return;
+    }
+    const root = resolve(parsed.positionals[1] ?? process.cwd());
     await recordApproval(root, target, { actor: parsed.actor, comment: parsed.comment }); return;
+  }
+  if (command === "decision") {
+    const [kind, id, status, rootArgument] = parsed.positionals;
+    if ((kind !== "risk" && kind !== "uncertainty") || !id || !status || !rootArgument) {
+      throw new Error("用法：npm run dev -- decision risk|uncertainty <ID> open|investigating|accepted|mitigating|resolved <仓库路径> --actor <审阅人> --comment <处置理由>");
+    }
+    if (!["open", "investigating", "accepted", "mitigating", "resolved"].includes(status)) {
+      throw new Error("决策状态必须为 open、investigating、accepted、mitigating 或 resolved。");
+    }
+    await recordAuditDecision(resolve(rootArgument), kind, id,
+      status as "open" | "investigating" | "accepted" | "mitigating" | "resolved",
+      parsed.actor ?? "", parsed.comment ?? "");
+    console.log("审计登记已更新：" + kind + "/" + id + " -> " + status);
+    return;
   }
   if (command === "cpp-semantic") {
     const root = resolve(parsed.positionals[0] ?? process.cwd());
@@ -982,6 +1077,29 @@ async function main(): Promise<void> {
   else if (command === "assess") await runAssessment(root, parsed.provider, parsed.model, parsed.timeoutMs);
   else if (command === "plan") await runPlan(root, parsed.provider, parsed.model, parsed.timeoutMs);
   else await printStatus(root);
+}
+async function main(): Promise<void> {
+  const command = process.argv[2] ?? "help";
+  const parsed = parseArgs(process.argv.slice(3));
+  if (command === "help" || command === "--help" || command === "-h" ||
+      parsed.positionals.includes("--help") || command === "status") {
+    await executeCommand(command, parsed);
+    return;
+  }
+  const allowed = ["init", "migrate", "discover", "shard", "semantic", "cpp-semantic",
+    "business", "assess", "approve", "plan", "transform", "decision"];
+  if (!allowed.includes(command)) {
+    await executeCommand(command, parsed);
+    return;
+  }
+  const rootArgument = command === "approve"
+    ? (parsed.positionals[0] === "advisor" ? parsed.positionals[2] : parsed.positionals[1])
+    : command === "transform" ? parsed.positionals[1]
+    : command === "cpp-semantic" ? parsed.positionals[0]
+    : command === "decision" ? parsed.positionals[3]
+    : parsed.positionals[0];
+  const root = resolve(rootArgument ?? process.cwd());
+  await withWorkspaceRunLock(root, () => executeCommand(command, parsed), { waitMs: 30_000 });
 }
 main().catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : String(error));

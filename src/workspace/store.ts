@@ -475,6 +475,32 @@ function assertDependenciesDone(state: WorkspaceState, task: WorkspaceTask): voi
   if (incomplete.length) throw new Error("任务 " + task.id + " 尚未满足依赖：" + incomplete.join(", "));
 }
 
+/** 注册并持久化动态任务；startTask 不会接受只存在于进程内存中的任务。 */
+export async function registerTask(state: WorkspaceState, definition: WorkspaceTask): Promise<void> {
+  await mutateLatestWorkspace(state, (latest) => {
+    const existing = latest.tasks.tasks.find((item) => item.id === definition.id);
+    if (!existing) {
+      latest.tasks.tasks.push({
+        ...definition,
+        checks: definition.checks.map((check) => ({ ...check, evidence: [...check.evidence] })),
+        dependsOn: [...definition.dependsOn],
+        notes: [...definition.notes],
+      });
+      return;
+    }
+    if (existing.lease) throw new Error("动态任务仍由执行器持有租约：" + definition.id);
+    resetTask(existing, "重新生成转换任务；旧验证和 Advisor 结论不能沿用。");
+    existing.title = definition.title;
+    existing.skill = definition.skill;
+    existing.mode = definition.mode;
+    existing.dependsOn = [...definition.dependsOn];
+    existing.enabled = definition.enabled;
+    existing.checks = definition.checks.map((check) => ({ ...check, evidence: [...check.evidence] }));
+    existing.notes = [...new Set([...existing.notes, ...definition.notes])];
+    existing.updatedAt = now();
+  });
+}
+
 export async function startTask(state: WorkspaceState, taskId: string): Promise<void> {
   let leaseId: string | undefined;
   await mutateLatestWorkspace(state, (latest) => {

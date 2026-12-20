@@ -3,7 +3,7 @@ name: legacy-modernization
 description: 以证据优先方式管理遗留系统现代化；所有路径必须先完成人工预检、业务需求反向工程及审核，再进行最终评估和路径选择。
 metadata:
   kind: workflow
-  version: 4
+  version: 5
   steps:
     - id: workspace-init
       title: 初始化项目工作区与决策记录
@@ -71,6 +71,12 @@ metadata:
           description: 已生成 BUSINESS_SCENARIOS.md，覆盖正常、边界、异常、恢复和可观察副作用
         - id: business-gaps-written
           description: 已生成 BUSINESS_GAPS.md，登记未知、冲突、推断和待确认问题
+        - id: risk-register-written
+          description: 已生成 RISK_REGISTER.json，登记覆盖、保真、运行时证据和高风险缺口
+        - id: uncertainty-register-written
+          description: 已生成 UNCERTAINTY_REGISTER.json，登记 unknown / inferred / conflict 和开放问题
+        - id: advisor-review-recorded
+          description: 已保存独立 Advisor 多视角审查记录；高风险发现或审查不可用必须经过人工处置
     - id: business-reverse-engineering-review
       title: 人工审核业务理解与反向工程产物
       skill: human-review
@@ -90,6 +96,8 @@ metadata:
       checks:
         - id: assessment-written
           description: 评估区分事实、假设、未知、风险、路径和有界试点
+        - id: advisor-review-recorded
+          description: 架构、安全和 Critical Reviewer 的独立意见已被记录
     - id: assessment-review
       title: 人工审阅评估与现代化路径
       skill: human-review
@@ -106,6 +114,8 @@ metadata:
       checks:
         - id: plan-written
           description: 计划定义工作包、保真边界、业务 Claim、验收证据、回滚和负责人
+        - id: advisor-review-recorded
+          description: 架构、安全和 Critical Reviewer 的独立意见已被记录
     - id: migration-plan-review
       title: 人工批准现代化计划
       skill: human-review

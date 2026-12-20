@@ -25,11 +25,11 @@ npm run dev -- shard /path/to/repository
 1. 填写 `.legacy-modernization/INTENT.md` 和 `PREFLIGHT.md`。
 2. 执行 `npm run dev -- approve preflight /path/to/repository`。
 3. 执行 `npm run dev -- business /path/to/repository`，生成五项 AS-IS 业务 artifacts。
-4. 审阅五项业务 artifacts 和 `BUSINESS_ARTIFACTS.json` 的覆盖报告，再执行 `npm run dev -- approve business /path/to/repository`。
-5. 执行 `npm run dev -- assess /path/to/repository`，评估必须以已批准的业务理解为输入。
-6. 执行 `npm run dev -- approve assessment /path/to/repository`。
+4. 检查 `RISK_REGISTER.json`、`UNCERTAINTY_REGISTER.json` 和 Advisor 多视角审查；若存在高风险发现或 Advisor 不可用，先执行 `approve advisor business <仓库路径> --actor <审阅人> --comment <处置理由>`，再审批业务理解。
+5. 执行 `npm run dev -- approve business /path/to/repository`，然后执行 `npm run dev -- assess /path/to/repository`。评估会调用架构、安全和 Critical Reviewer 三个独立 Advisor。
+6. 检查 `advisor-reviews/assessment.json`；若报告要求人工处置，先执行 `approve advisor assessment <仓库路径> --actor <审阅人> --comment <处置理由>`，再执行 `approve assessment`。
 7. 执行 `npm run dev -- plan /path/to/repository`，审阅迁移计划。
-8. 执行 `npm run dev -- approve plan /path/to/repository`。
+8. 检查 `advisor-reviews/plan.json`，必要时执行 `approve advisor plan <仓库路径> --actor <审阅人> --comment <处置理由>`，再执行 `approve plan`。
 
 已有 v2 工作区必须先执行 `npm run dev -- migrate /path/to/repository`。迁移会使旧评估、计划和下游审批失效，之后重新生成并审批业务 artifacts。
 
@@ -55,6 +55,8 @@ COBOL / Copybook 已接入项目自有 Tree-sitter WASM 语法（语法源码为
 | `npm run dev -- assess <仓库>` | 生成现代化评估 |
 | `npm run dev -- plan <仓库>` | 生成迁移计划 |
 | `npm run dev -- status <仓库>` | 查看阶段状态 |
+| `npm run dev -- approve advisor <阶段> <仓库>` | 对 Advisor findings / 不可用结果作人工处置 |
+| `npm run dev -- decision risk|uncertainty <ID> <状态> <仓库>` | 更新风险 / 不确定性登记和决策历史 |
 
 常用开发脚本只有五个：`dev`、`build`、`test`、`verify`、`start`。命令行参数直接传给统一 CLI，不再为每个子命令单独设置 npm 脚本。
 
@@ -104,3 +106,12 @@ npm run dev -- transform cpp <仓库路径> <相对源码路径> --target python
 
 
 C++ 工程如有 compile_commands.json，可先运行 npm run dev -- cpp-semantic <仓库> <翻译单元.cpp...> 生成 Clang 语义证据。transform cpp 会在发现根目录编译数据库时自动执行 Clang 检查；无数据库时只运行受限 Tree-sitter 试点，不具备编译器级语义证明。
+
+
+## 并发、长任务与独立审查
+
+同一工作区的 CLI 写操作通过本机文件系统 run lock 串行化，避免多个进程同时覆盖扫描、语义图、业务 artifacts 或转换结果。任务状态使用带 revision 的 `workspace-state.json` 原子快照，并通过 PID/host/token lease 与 heartbeat 表示长阶段所有权。评估和计划内部仍会按 `maxParallelAgents` 并行运行隔离专家；多个 CLI 不应同时修改同一工作区。此锁只适用于单机本地文件系统，不是分布式锁。
+
+business、assessment、plan、transform 会尝试通过 `@saga/advisor-service` 执行多视角独立审查。配置 `ADVISOR_SERVICE_URL`、`ADVISOR_SERVICE_TOKEN`、`ADVISOR_WORKER_MODEL` 和 `ADVISOR_REVIEW_MODE=auto|required|off`。默认 auto：三个独立 profile 并行审查。若服务未配置、审查不可用、存在 critical/high findings、结论不是 accept、存在未决问题、置信度不足或上下文被裁剪，必须通过 `approve advisor` 记录人工处置，然后才能执行对应的业务 / 评估 / 计划审批。Advisor 不能替代人工批准或行为等价测试。
+
+风险和不确定性状态通过 `decision risk|uncertainty` 更新，每次决策追加到 history。当前 CLI actor 是自报值，不是经过身份认证的企业身份。
