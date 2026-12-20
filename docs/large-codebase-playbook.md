@@ -54,7 +54,25 @@ JCL 分析必须考虑 JOB / EXEC / DD、PROC 展开、符号参数、DISP、CON
 
 每一波都需要版本固定、责任人、契约测试、数据副作用对照、回滚条件和新的人工审批。
 
-## 8. 当前能力边界
+## 8. 容量基准工具
+
+项目提供可重复生成的 TypeScript 合成仓库基准。它用于量化 scanner、AST shard、全局 EntityGraph 重建、缓存复用和峰值 RSS；不能用它替代真实 COBOL/JCL 语料或模型端到端成本测试。
+
+在项目根目录执行：
+
+```bash
+npm run benchmark:large-repo -- --loc=100000
+npm run benchmark:large-repo -- --loc=500000
+npm run benchmark:large-repo -- --loc=1000000
+```
+
+可调整 `--files`、`--shard-size` 和 `--concurrency`。默认会运行一次冷缓存分析和一次缓存回放，输出 JSON 指标后删除临时仓库；传入 `--keep` 会保留生成的合成源码和工作区，便于进一步分析。
+
+输出包括扫描/分析耗时、文件数、源码字节数、分片数、AST symbols/imports/calls、EntityGraph nodes/relations、缓存命中以及 RSS / heap。基准结果必须与 Node.js 版本、机器 CPU / RAM、存储介质、参数和 commit SHA 一起保存，才可比较。
+
+**解释限制：** 合成 TypeScript 结果只代表该语法与图密度下的工具链开销；它不覆盖 C++ 编译数据库解析、COBOL COPY/JCL 作业语义、Business Function Provider 请求、Advisor 调用、人工证据补充或真实仓库脏数据。不要根据 synthetic benchmark 直接推算百万行遗留主机系统的完整处理成本。
+
+## 9. 当前能力边界
 
 分片器已实现稳定 ID、输入 / 输出哈希、检查点、增量重算、AST 合并和跨片相对导入关系。编译器 / LSP 索引、运行时血缘、完整多仓库图、完整主机语义分析、业务规则复核、基线执行、受控转换和独立验证尚未实现。
 
