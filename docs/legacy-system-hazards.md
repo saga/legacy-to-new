@@ -120,3 +120,6 @@
 - [OWASP Component Analysis](https://community.owasp.org/Component_Analysis)
 - [OWASP Top 10:2025 — Software Supply Chain Failures](https://top10.owasp.org/2025/A03_2025-Software_Supply_Chain_Failures/)
 - [OWASP Software Component Verification Standard — Inventory](https://scvs.owasp.org/scvs/v1-inventory/)
+- [CMU/SEI：Information Technology Systems Modernization](https://sei.cmu.edu/blog/information-technology-systems-modernization/)（死代码、死表、死字段、重复属性、克隆代码和实时流量）
+- [CMU/SEI：Missed Architectural Dependencies](https://sei.cmu.edu/library/missed-architectural-dependencies-the-elephant-in-the-room/)（不同架构视图之间遗漏的依赖）
+- [CMU/SEI：Congressional Report on Software Technical Debt](https://insights.sei.cmu.edu/documents/5806/Congressional_Report_Sect835_Tech_Debt_CMU-SEI-2023-TR-003.pdf)（技术债分类、聚类和静态工具误报噪声）
