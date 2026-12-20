@@ -165,7 +165,7 @@ function compactSemanticPreAnalysis(raw: string | undefined): Record<string, unk
     const run = JSON.parse(raw) as {
       status?: string; enabled?: boolean; provider?: string; model?: string;
       coverage?: Record<string, unknown>; usage?: Record<string, unknown>;
-      packets?: Array<{ status?: string; finding?: {
+      packets?: Array<{ status?: string; requiresStrongReview?: boolean; finding?: {
         packetId?: string; assessment?: string; confidence?: string; summary?: string;
         evidenceNodeIds?: string[]; evidenceEdgeIds?: string[];
         sourceRefs?: Array<{ path: string; line: number }>; openQuestions?: string[];
@@ -175,6 +175,7 @@ function compactSemanticPreAnalysis(raw: string | undefined): Record<string, unk
     return {
       supplied: true, status: run.status, enabled: run.enabled, provider: run.provider, model: run.model,
       coverage: run.coverage, usage: run.usage, findings,
+      escalationCandidates: (run.packets ?? []).filter((item) => item.requiresStrongReview).map((item) => item.finding?.packetId ?? "unresolved").slice(0, 120),
       omittedFindings: Math.max(0, (run.packets?.filter((item) => item.finding).length ?? 0) - findings.length),
       policy: "这些是低成本模型对静态候选的分类提示，不是运行时事实或已确认业务 Claim；引用仅用于定位原始证据。",
     };

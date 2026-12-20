@@ -23,6 +23,7 @@ interface PacketResult {
   packetId: string;
   status: "completed" | "unknown" | "failed" | "skipped";
   cacheHit: boolean;
+  requiresStrongReview: boolean;
   cacheKey: string;
   finding?: SemanticPreAnalysisFinding;
   error?: string;
@@ -44,6 +45,7 @@ export interface SemanticPreAnalysisRun {
     selectedPackets: number;
     completedPackets: number;
     cacheHits: number;
+    escalationCandidates: number;
     failedPackets: number;
     skippedPackets: number;
     byAssessment: Record<string, number>;
@@ -137,7 +139,7 @@ export async function runSemanticPreAnalysis(
         const validated = validateFinding(cached, packet);
         if (validated) {
           results.set(packet.id, { packetId: packet.id, status: validated.assessment === "unknown" ? "unknown" : "completed",
-            cacheHit: true, cacheKey: key, finding: validated });
+            cacheHit: true, requiresStrongReview: validated.assessment !== "supported" || validated.confidence === "low", cacheKey: key, finding: validated });
           continue;
         }
       } catch { /* invalid cache is ignored and rebuilt */ }
@@ -181,20 +183,20 @@ export async function runSemanticPreAnalysis(
         const validated = candidate ? validateFinding(candidate, packet) : undefined;
         if (!validated) {
           results.set(packet.id, {
-            packetId: packet.id, status: "failed", cacheHit: false, cacheKey: key,
+            packetId: packet.id, status: "failed", cacheHit: false, requiresStrongReview: true, cacheKey: key,
             error: candidate ? "模型引用了 packet 之外的证据，或未提供可验证引用。" : "模型未返回该 packet 的结果。",
           });
           continue;
         }
         const status = validated.assessment === "unknown" ? "unknown" : "completed";
-        results.set(packet.id, { packetId: packet.id, status, cacheHit: false, cacheKey: key, finding: validated });
+        results.set(packet.id, { packetId: packet.id, status, cacheHit: false, requiresStrongReview: validated.assessment !== "supported" || validated.confidence === "low", cacheKey: key, finding: validated });
         await writeWorkspaceFile(root, "semantic-preanalysis-cache/" + key + ".json", JSON.stringify(validated, null, 2) + "\n");
       }
     } catch (error) {
       durationMs += Date.now() - started;
       for (const packet of batch) {
         results.set(packet.id, {
-          packetId: packet.id, status: "failed", cacheHit: false, cacheKey: cacheKey(packet, selection),
+          packetId: packet.id, status: "failed", cacheHit: false, requiresStrongReview: true, cacheKey: cacheKey(packet, selection),
           error: (error instanceof Error ? error.message : String(error)).slice(0, 500),
         });
       }
@@ -206,7 +208,7 @@ export async function runSemanticPreAnalysis(
     const result = results.get(packet.id);
     if (result) packets.push(result);
     else packets.push({
-      packetId: packet.id, status: "skipped", cacheHit: false, cacheKey: cacheKey(packet, selection),
+      packetId: packet.id, status: "skipped", cacheHit: false, requiresStrongReview: true, cacheKey: cacheKey(packet, selection),
       error: enabled ? "超出本轮 pre-analysis packet 上限。" : "语义预分析已禁用或未配置 economy model。",
     });
   }
@@ -226,6 +228,7 @@ export async function runSemanticPreAnalysis(
     coverage: {
       queuedPackets: queue.packets.length, selectedPackets: selectedPackets.length,
       completedPackets, cacheHits: packets.filter((item) => item.cacheHit).length,
+      escalationCandidates: packets.filter((item) => item.requiresStrongReview).length,
       failedPackets, skippedPackets, byAssessment,
     },
     usage: {
