@@ -29,6 +29,7 @@ interface AdvisorReviewOutcome {
   metadata?: unknown;
   models?: string[];
   chunkCoverage?: { total: number; completed: number };
+  synthesisCoverage?: { total: number; completed: number };
 }
 
 function sha256(value: string): string {
@@ -155,6 +156,171 @@ function mergeChunkOutcomes(outcomes: AdvisorReviewOutcome[], totalChunks: numbe
   };
 }
 
+const ADVISOR_SYNTHESIS_GROUP_SIZE = 20;
+
+function shortText(value: unknown, maxChars: number): string {
+  return typeof value === "string" ? value.slice(0, maxChars) : "";
+}
+
+function compactFinding(finding: unknown): Record<string, unknown> {
+  const item = asRecord(finding);
+  const evidence = Array.isArray(item.evidence) ? item.evidence.slice(0, 2).map((entry) => shortText(entry, 100)) : [];
+  return {
+    severity: shortText(item.severity, 24),
+    issue: shortText(item.issue, 160),
+    impact: shortText(item.impact, 120),
+    recommendation: shortText(item.recommendation, 120),
+    evidence,
+  };
+}
+
+function compactChunkReview(outcome: AdvisorReviewOutcome, index: number): Record<string, unknown> {
+  const response = outcome.response;
+  const findings = response?.findings ?? [];
+  const severityCounts: Record<string, number> = {};
+  for (const finding of findings) {
+    const severity = shortText(asRecord(finding).severity, 24).toLowerCase() || "unspecified";
+    severityCounts[severity] = (severityCounts[severity] ?? 0) + 1;
+  }
+  const priority = (finding: unknown): number => {
+    const severity = shortText(asRecord(finding).severity, 24).toLowerCase();
+    return severity === "critical" ? 0 : severity === "high" ? 1 : severity === "medium" ? 2 : 3;
+  };
+  const representatives = [...findings].sort((a, b) => priority(a) - priority(b))
+    .slice(0, 2).map(compactFinding);
+  return {
+    batch: index + 1,
+    status: outcome.status,
+    recommendation: response?.recommendation ?? "unknown",
+    confidence: response?.confidence ?? null,
+    summary: shortText(response?.executiveSummary, 110),
+    findingCounts: severityCounts,
+    totalFindings: findings.length,
+    representativeFindings: representatives,
+    unresolvedCount: response?.unresolvedQuestions?.length ?? 0,
+  };
+}
+
+function groupCrossBatchDigests(outcomes: AdvisorReviewOutcome[]): AdvisorReviewInput[][] {
+  const groups: AdvisorReviewInput[][] = [];
+  for (let offset = 0; offset < outcomes.length; offset += ADVISOR_SYNTHESIS_GROUP_SIZE) {
+    const records = outcomes.slice(offset, offset + ADVISOR_SYNTHESIS_GROUP_SIZE)
+      .map((outcome, index) => compactChunkReview(outcome, offset + index));
+    groups.push([{
+      path: "advisor-cross-batch/chunk-digests-" + (groups.length + 1),
+      content: JSON.stringify({
+        purpose: "Cross-batch synthesis input. Each record represents one fully reviewed source-evidence batch.",
+        records,
+      }),
+    }]);
+  }
+  return groups;
+}
+
+function synthesisQuestion(
+  stage: AdvisorReviewStage,
+  profile: string,
+  kind: "group" | "final",
+): string {
+  return [
+    "你继续担任 " + profile + " 视角的独立审查者。",
+    "本轮不是重新审查源码，而是对 " + stage + " 阶段已完成的多个 Advisor 批次结论做跨批次挑战与综合。",
+    kind === "group"
+      ? "识别这一组批次中的重复风险、相互矛盾的判断、共同依赖、系统性缺口和可能被局部审查忽视的问题。"
+      : "综合所有批次组的结果，识别跨模块/跨批次共同原因、矛盾、风险传递链、优先级和证据缺口。",
+    "不要因为不同批次都没有报告问题就推断全系统不存在问题；所有结论必须保留它们对应的批次证据编号。",
+    "任何 critical/high finding 都不得静默删除或降级；若不同批次结论冲突，使用 insufficient_information 或 revise，而不是简单多数表决。",
+    "区分批次直接发现、跨批次推断和仍未解决的问题。不要批准实施或生产变更。",
+  ].join("\n");
+}
+
+function conservativeRecommendation(values: Array<string | undefined>): string | undefined {
+  const recommendations = values.filter((value): value is string => Boolean(value));
+  if (recommendations.includes("reject")) return "reject";
+  if (recommendations.includes("insufficient_information")) return "insufficient_information";
+  if (recommendations.includes("revise")) return "revise";
+  return recommendations.length ? "accept" : undefined;
+}
+
+function combineChunkAndSynthesis(
+  chunks: AdvisorReviewOutcome,
+  synthesis: AdvisorReviewOutcome,
+): AdvisorReviewOutcome {
+  const source = chunks.response;
+  const final = synthesis.response;
+  if (!source || !final) {
+    return {
+      ...chunks,
+      status: "advice_unavailable",
+      reason: synthesis.reason ?? "Cross-batch synthesis returned no structured response.",
+      synthesisCoverage: synthesis.synthesisCoverage,
+    };
+  }
+  const uniqueStrings = (items: Array<string | undefined>): string[] =>
+    [...new Set(items.filter((item): item is string => Boolean(item)))];
+  const findings = [...(source.findings ?? []), ...(final.findings ?? [])];
+  const synthesizedResponse = {
+    recommendation: conservativeRecommendation([source.recommendation, final.recommendation]),
+    executiveSummary: final.executiveSummary || source.executiveSummary || "",
+    findings,
+    alternatives: uniqueStrings([...(source.alternatives ?? []), ...(final.alternatives ?? [])]),
+    assumptions: uniqueStrings([...(source.assumptions ?? []), ...(final.assumptions ?? [])]),
+    unresolvedQuestions: uniqueStrings([...(source.unresolvedQuestions ?? []), ...(final.unresolvedQuestions ?? [])]),
+    confidence: Math.min(source.confidence ?? 0, final.confidence ?? 0),
+  };
+  const models = [...new Set([...(chunks.models ?? (chunks.model ? [chunks.model] : [])),
+    ...(synthesis.models ?? (synthesis.model ? [synthesis.model] : []))])];
+  const consultationIds = [chunks.consultationId, synthesis.consultationId].filter(Boolean);
+  return {
+    ...chunks,
+    status: synthesis.status === "completed" ? "completed" : "advice_unavailable",
+    ...(consultationIds.length ? { consultationId: consultationIds.join(",") } : {}),
+    ...(models.length ? { model: models.join(", "), models } : {}),
+    response: synthesizedResponse,
+    usage: [...(Array.isArray(chunks.usage) ? chunks.usage : []),
+      ...(Array.isArray(synthesis.usage) ? synthesis.usage : [])],
+    synthesisCoverage: synthesis.synthesisCoverage,
+    reason: synthesis.reason,
+  };
+}
+
+async function synthesizeAcrossBatches(
+  endpoint: URL,
+  token: string,
+  timeoutMs: number,
+  workerModel: string,
+  stage: AdvisorReviewStage,
+  profile: string,
+  workspaceId: string,
+  inputDigest: string,
+  chunkOutcomes: AdvisorReviewOutcome[],
+): Promise<AdvisorReviewOutcome> {
+  const digestGroups = groupCrossBatchDigests(chunkOutcomes);
+  const groupOutcomes: AdvisorReviewOutcome[] = [];
+  if (digestGroups.length > 1) {
+    for (let index = 0; index < digestGroups.length; index += 1) {
+      const result = await consult(
+        endpoint, token, timeoutMs, workerModel, stage, profile, workspaceId,
+        digestGroups[index]!, sha256(inputDigest + ":group:" + index), chunkOutcomes.length + index,
+        synthesisQuestion(stage, profile, "group"),
+      );
+      groupOutcomes.push(result);
+    }
+  }
+  const finalInputs = digestGroups.length === 1
+    ? digestGroups[0]!
+    : groupOutcomes.map((outcome, index) => ({
+      path: "advisor-cross-batch/group-summary-" + (index + 1),
+      content: JSON.stringify(compactChunkReview(outcome, index)),
+    }));
+  const finalOutcome = await consult(
+    endpoint, token, timeoutMs, workerModel, stage, profile, workspaceId,
+    finalInputs, sha256(inputDigest + ":final-synthesis"), chunkOutcomes.length + digestGroups.length,
+    synthesisQuestion(stage, profile, "final"),
+  );
+  return mergeChunkOutcomes([...groupOutcomes, finalOutcome], groupOutcomes.length + 1);
+}
+
 function reviewQuestion(stage: AdvisorReviewStage, profile: string): string {
   return [
     "你是独立于实现 Agent 的审查者。请从 " + profile + " 视角审查 " + stage + " 阶段证据。",
@@ -247,9 +413,10 @@ async function consult(
   evidence: AdvisorReviewInput[],
   inputDigest: string,
   chunkIndex: number,
+  questionOverride?: string,
 ): Promise<AdvisorReviewOutcome> {
   const body = JSON.stringify({
-    question: reviewQuestion(stage, profile),
+    question: questionOverride ?? reviewQuestion(stage, profile),
     contextMode: "curated",
     workerModel,
     currentDecision: currentDecision(stage),
@@ -318,6 +485,7 @@ export interface AdvisorReviewRecord {
   actualWorkerModels: Record<string, string[]>;
   sourceDigests: Record<string, string>;
   contextChunks: { total: number; submitted: number; completedByProfile: Record<string, number> };
+  synthesisChunks: { total: number; completedByProfile: Record<string, number> };
   contextTruncated: boolean;
   decisionRequired: boolean;
   decisionReasons: string[];
@@ -341,7 +509,8 @@ export async function runAdvisorMultiEyesReview(
     const disabled: AdvisorReviewRecord = {
       schemaVersion: 1, reviewId: randomUUID(), stage, status: "disabled", createdAt, workspaceId,
       workerModel, profiles: profileList, requestedWorkerModels: {}, actualWorkerModels: {}, sourceDigests,
-      contextChunks: { total: 0, submitted: 0, completedByProfile: {} }, contextTruncated: false,
+      contextChunks: { total: 0, submitted: 0, completedByProfile: {} },
+      synthesisChunks: { total: 0, completedByProfile: {} }, contextTruncated: false,
       decisionRequired: true,
       decisionReasons: ["ADVISOR_REVIEW_MODE=off：高风险审查被显式禁用；必须由人工记录例外处置。"],
       reviews: [],
@@ -362,7 +531,8 @@ export async function runAdvisorMultiEyesReview(
         profile, workerModelForProfile(profile, configuredWorkerModel),
       ])),
       actualWorkerModels: {}, sourceDigests,
-      contextChunks: { total: 0, submitted: 0, completedByProfile: {} }, contextTruncated: false,
+      contextChunks: { total: 0, submitted: 0, completedByProfile: {} },
+      synthesisChunks: { total: 0, completedByProfile: {} }, contextTruncated: false,
       decisionRequired: true,
       decisionReasons: [!urlRaw ? "ADVISOR_SERVICE_URL 未配置。" : "ADVISOR_SERVICE_TOKEN 未配置。"],
       reviews: [],
@@ -390,6 +560,8 @@ export async function runAdvisorMultiEyesReview(
   const requestedWorkerModels = Object.fromEntries(profileList.map((profile) => [
     profile, workerModelForProfile(profile, configuredWorkerModel),
   ]));
+  const synthesisGroupCount = Math.ceil(batches.length / ADVISOR_SYNTHESIS_GROUP_SIZE);
+  const plannedSynthesisCalls = synthesisGroupCount > 1 ? synthesisGroupCount + 1 : 1;
   const outcomes = await Promise.all(profileList.map(async (profile) => {
     const profileWorkerModel = requestedWorkerModels[profile]!;
     const chunkOutcomes: AdvisorReviewOutcome[] = [];
@@ -405,8 +577,41 @@ export async function runAdvisorMultiEyesReview(
         });
       }
     }
-    const result = mergeChunkOutcomes(chunkOutcomes, batches.length);
-    return { profile, status: result.status, result } as const;
+    const chunkResult = mergeChunkOutcomes(chunkOutcomes, batches.length);
+    if (chunkResult.status !== "completed" || contextTruncated) {
+      return {
+        profile,
+        status: chunkResult.status,
+        result: {
+          ...chunkResult,
+          synthesisCoverage: { total: plannedSynthesisCalls, completed: 0 },
+        },
+      } as const;
+    }
+    try {
+      const synthesisResult = await synthesizeAcrossBatches(
+        endpoint, token, timeoutValue, profileWorkerModel, stage, profile,
+        workspaceId, inputDigest, chunkOutcomes,
+      );
+      const completedSynthesis = synthesisResult.status === "completed"
+        ? plannedSynthesisCalls : (synthesisResult.chunkCoverage?.completed ?? 0);
+      const combined = combineChunkAndSynthesis(chunkResult, {
+        ...synthesisResult,
+        synthesisCoverage: { total: plannedSynthesisCalls, completed: completedSynthesis },
+      });
+      return { profile, status: combined.status, result: combined } as const;
+    } catch (error) {
+      return {
+        profile,
+        status: "advice_unavailable" as const,
+        result: {
+          ...chunkResult,
+          status: "advice_unavailable" as const,
+          reason: "Cross-batch synthesis failed: " + (error instanceof Error ? error.message : String(error)),
+          synthesisCoverage: { total: plannedSynthesisCalls, completed: 0 },
+        },
+      } as const;
+    }
   }));
 
   const decisionReasons: string[] = [];
@@ -453,6 +658,12 @@ export async function runAdvisorMultiEyesReview(
       submitted: batches.length,
       completedByProfile: Object.fromEntries(outcomes.map((item) => [
         item.profile, item.result?.chunkCoverage?.completed ?? 0,
+      ])),
+    },
+    synthesisChunks: {
+      total: plannedSynthesisCalls,
+      completedByProfile: Object.fromEntries(outcomes.map((item) => [
+        item.profile, item.result?.synthesisCoverage?.completed ?? 0,
       ])),
     },
     contextTruncated,
