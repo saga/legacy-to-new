@@ -25,8 +25,8 @@ export interface TargetDeclaration {
 }
 
 export interface TargetRenderOptions {
-  packageName?: string;
-  moduleName?: string;
+  packageName?: string | undefined;
+  moduleName?: string | undefined;
 }
 
 export interface RenderedTargetFile {

@@ -193,8 +193,8 @@ export const ProgramFieldIRSchema = z.object({
 export type ProgramFieldIR = z.infer<typeof ProgramFieldIRSchema>;
 export interface ProgramExpressionIR {
   kind: "identifier" | "literal" | "binary" | "unary" | "member" | "call" | "parenthesized" | "unsupported";
-  value?: string;
-  operator?: string;
+  value?: string | undefined;
+  operator?: string | undefined;
   children: ProgramExpressionIR[];
 }
 export const ProgramExpressionIRSchema: z.ZodType<ProgramExpressionIR> = z.object({
