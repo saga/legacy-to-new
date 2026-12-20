@@ -5,11 +5,12 @@ import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "./config.js";
 import { createAgentProvider } from "./agents/factory.js";
-import { createAgentResolver, loadAgentRouting } from "./agents/routing.js";
+import { createAgentResolver, loadAgentRouting, resolveAgentSelection } from "./agents/routing.js";
 import { analyzeRepositoryAst, summarizeUnparsedSourceFiles, type AstSnapshot } from "./discovery/ast.js";
 import { buildEntityGraph, type EntityGraph } from "./discovery/entity-graph.js";
 import { buildCodeEvidenceGraph, findCodeEvidencePaths, getCodeEvidenceImpact, queryCodeEvidenceGraph, type CodeEvidenceGraph } from "./discovery/evidence-graph.js";
-import { writeSemanticAnalysisQueue } from "./discovery/semantic-queue.js";
+import { writeSemanticAnalysisQueue, type SemanticAnalysisQueue } from "./discovery/semantic-queue.js";
+import { runSemanticPreAnalysis } from "./modernization/semantic-preanalysis.js";
 import { runShardedAnalysis } from "./discovery/shards.js";
 import { buildSemanticGraph, type SemanticGraph } from "./semantic/graph.js";
 import { assertDiscoveryFresh, scanRepository, type DiscoverySnapshot } from "./discovery/scanner.js";
@@ -601,8 +602,34 @@ async function runBusinessReverseEngineering(
       ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
         "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_FUNCTIONS_REVIEW.md",
         "BUSINESS_ARTIFACTS.json", "LEGACY_HAZARDS.json", "LEGACY_HAZARDS.md",
-        "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
+        "semantic-pre-analysis.json", "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
     await startTask(state, step.id);
+    const semanticQueueRaw = await readArtifact(root, "semantic-analysis-queue.json");
+    if (semanticQueueRaw) {
+      try {
+        const semanticQueue = JSON.parse(semanticQueueRaw) as SemanticAnalysisQueue;
+        const economySelection = resolveAgentSelection(config, routing, step.skill, "semantic.pre-analysis");
+        const economyConfigured = economySelection.modelSource === "profile" || economySelection.modelSource === "env";
+        const enabled = process.env.SEMANTIC_PREANALYSIS_ENABLED?.trim().toLowerCase() !== "false" && economyConfigured;
+        const preAnalysis = await runSemanticPreAnalysis(
+          root, semanticQueue, createAgentProvider(economySelection.provider), economySelection, { enabled },
+        );
+        await logger.emit("semantic.pre-analysis.completed", {
+          ...preAnalysis.coverage, status: preAnalysis.status, provider: preAnalysis.provider,
+          model: preAnalysis.model, usage: preAnalysis.usage,
+          artifact: ".legacy-modernization/semantic-pre-analysis.json",
+        }, preAnalysis.status === "partial" ? "warn" : "info");
+        console.log("低成本语义预分析：" + preAnalysis.coverage.completedPackets + " 已完成 / " +
+          preAnalysis.coverage.cacheHits + " 缓存命中 / " + preAnalysis.coverage.failedPackets +
+          " 失败；状态 " + preAnalysis.status);
+      } catch (error) {
+        await logger.emit("semantic.pre-analysis.failed", {
+          error: describeError(error), fallback: "继续使用确定性静态证据和 unknown，不阻断业务反向工程。",
+        }, "warn");
+      }
+    } else {
+      await logger.emit("semantic.pre-analysis.skipped", { reason: "semantic-analysis-queue.json 不存在" }, "warn");
+    }
     const hazards = await analyzeLegacyHazards(root, snapshot, ast, entities, semanticGraph);
     await logger.emit("legacy.hazards.generated", {
       findings: hazards.summary.findings,

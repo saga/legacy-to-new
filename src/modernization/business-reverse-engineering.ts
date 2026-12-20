@@ -158,6 +158,30 @@ function compactEntities(graph: EntityGraph): Record<string, unknown> {
   };
 }
 
+function compactSemanticPreAnalysis(raw: string | undefined): Record<string, unknown> {
+  if (!raw) return { supplied: false, note: "未运行低成本语义预分析；静态候选仍保持 unknown/syntactic。" };
+  try {
+    const run = JSON.parse(raw) as {
+      status?: string; enabled?: boolean; provider?: string; model?: string;
+      coverage?: Record<string, unknown>; usage?: Record<string, unknown>;
+      packets?: Array<{ status?: string; finding?: {
+        packetId?: string; assessment?: string; confidence?: string; summary?: string;
+        evidenceNodeIds?: string[]; evidenceEdgeIds?: string[];
+        sourceRefs?: Array<{ path: string; line: number }>; openQuestions?: string[];
+      } }>;
+    };
+    const findings = (run.packets ?? []).filter((item) => item.finding).slice(0, 120).map((item) => item.finding);
+    return {
+      supplied: true, status: run.status, enabled: run.enabled, provider: run.provider, model: run.model,
+      coverage: run.coverage, usage: run.usage, findings,
+      omittedFindings: Math.max(0, (run.packets?.filter((item) => item.finding).length ?? 0) - findings.length),
+      policy: "这些是低成本模型对静态候选的分类提示，不是运行时事实或已确认业务 Claim；引用仅用于定位原始证据。",
+    };
+  } catch {
+    return { supplied: false, note: "语义预分析 artifact 无法解析；忽略该产物并保留静态 unknown。" };
+  }
+}
+
 function compactLegacyHazards(raw: string | undefined): Record<string, unknown> {
   if (!raw) return { supplied: false, note: "未执行遗留风险审计；静态风险未知，不代表不存在。" };
   const report = JSON.parse(raw) as {
@@ -490,11 +514,12 @@ export async function createBusinessReverseEngineeringArtifacts(
   maxParallelAgents = 3,
 ): Promise<BusinessReverseEngineeringResult> {
   await assertDiscoveryFresh(rootPath, snapshot);
-  const [discoveryRaw, astRaw, entitiesRaw, semanticRaw, intent, preflight, portfolio, contextFiles, legacyHazardsRaw] = await Promise.all([
+  const [discoveryRaw, astRaw, entitiesRaw, semanticRaw, semanticPreAnalysisRaw, intent, preflight, portfolio, contextFiles, legacyHazardsRaw] = await Promise.all([
     readArtifact(rootPath, "discovery.json"),
     readArtifact(rootPath, "ast.json"),
     readArtifact(rootPath, "entities.json"),
     readArtifact(rootPath, "semantic-graph.json"),
+    readArtifact(rootPath, "semantic-pre-analysis.json"),
     readArtifact(rootPath, "INTENT.md"),
     readArtifact(rootPath, "PREFLIGHT.md"),
     readWorkspaceFile(rootPath, "shards/portfolio.json"),
@@ -618,6 +643,7 @@ export async function createBusinessReverseEngineeringArtifacts(
     ast: compactAst(ast),
     entityGraph: compactEntities(entities),
     semanticGraph: compactSemantic(semanticGraph),
+    semanticPreAnalysis: compactSemanticPreAnalysis(semanticPreAnalysisRaw),
     legacyHazardAudit: compactLegacyHazards(legacyHazardsRaw),
     shardPortfolio: portfolio ? JSON.parse(portfolio) : { supplied: false },
     sourceFileDigests,
@@ -667,6 +693,7 @@ export async function createBusinessReverseEngineeringArtifacts(
       "必须专门核对 inline comments、README、设计文档、接口文档、数据字典和 runbook 与当前源码中的入口、分支、字段、默认值、调用、副作用及异常处理是否一致。不要把注释或历史文档自动当作当前真值。",
       "历史系统中 comment/document lagging behind source 很常见，但也不能反过来假设源码一定正确。对每个具体不一致，BUSINESS_GAPS 必须同时给出文档/注释路径与行号、源码路径与行号，分别标记 documented 与 source-derived；若没有生产/测试证据，只能标记 conflict 或 unknown，不能直接裁定某一方正确。",
       "对已确认只是文档落后于当前稳定生产行为的情况，登记 documentation-drift candidate，提出需要更新的文档范围，但不要自动改写注释、README、接口契约或 runbook。代码缺陷与文档过期是不同问题，不能混在一起。",
+      "semanticPreAnalysis 是 economy model 对静态候选的辅助分类，不是生产观察或已确认业务事实；必须回看其引用的原始证据，不能将其直接提升为 observed/confirmed。",
       "legacyHazardAudit 是独立静态规则生成的候选清单。未使用的静态符号、#if/#ifdef 分支、断链或 TODO 均不得直接认定为 dead code 或真实缺陷；必须考虑宏配置、编译变体、函数指针、注册表、反射、调度器和外部调用。",
       "businessItems 必须返回空数组；业务条目只来自前置 Business Function 独立抽取，并在确定性合并后写入最终产物。不要在此全局汇总阶段重新生成或覆盖函数级 businessItems。",
       "全局叙述输入中的函数单元与业务项可能被摘要裁剪；必须明确说明完整明细以 BUSINESS_FUNCTIONS.json 和 BUSINESS_TRACEABILITY.json 为准，不得把 omitted 当作不存在。",
