@@ -422,7 +422,7 @@ async function runSemantic(root: string): Promise<void> {
     await invalidateTasksFrom(state, "business-reverse-engineering",
       "语义证据重新生成；业务 Claim 和来源追踪依赖的输入已变化，必须重新执行并审批业务反向工程。",
       ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
-        "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_ARTIFACTS.json",
+        "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json",
         "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
     await writeWorkspaceArtifact(state, "semantic-graph.json", output);
     await logger.emit("artifact.written", {
@@ -556,7 +556,7 @@ async function runBusinessReverseEngineering(
     await invalidateTasksFrom(state, step.id,
       "业务反向工程产物重新生成；必须重新审核并重新评估现代化路径。",
       ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
-        "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_ARTIFACTS.json",
+        "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json",
         "LEGACY_HAZARDS.json", "LEGACY_HAZARDS.md",
         "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
     await startTask(state, step.id);
@@ -604,7 +604,7 @@ async function runBusinessReverseEngineering(
     await markCheckDone(state, step.id, "uncertainty-register-written", [audit.uncertaintyPath]);
     const advisorInputs = await loadAdvisorInputs(root, [
       "BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
-      "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_ARTIFACTS.json",
+      "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json",
       "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json", "LEGACY_HAZARDS.json",
     ]);
     const advisor = await runAdvisorMultiEyesReview(
