@@ -207,6 +207,8 @@ test("Advisor 全部源批次完成后执行跨批综合，并保留局部高风
   const originalFetch = globalThis.fetch;
   const calls = new Map<string, number>();
   let synthesisCalls = 0;
+  let oversizedEvidenceItems = 0;
+  let oversizedEvidenceBatches = 0;
   try {
     await initializeArtifactLayout(root);
     process.env.ADVISOR_REVIEW_MODE = "required";
