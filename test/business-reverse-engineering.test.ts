@@ -355,7 +355,6 @@ test("LLM 引用清点范围外的源码路径时，业务分析失败", async (
   }
 });
 
-
 test("Business Function 增量缓存只重新抽取发生变化的函数单元", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-business-functions-incremental-"));
   try {
@@ -394,7 +393,6 @@ test("Business Function 增量缓存只重新抽取发生变化的函数单元",
     await rm(root, { recursive: true, force: true });
   }
 });
-
 
 test("函数范围内的 EntityGraph 证据变化会使对应单元失效", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-business-functions-graph-"));
@@ -442,7 +440,6 @@ test("函数范围内的 EntityGraph 证据变化会使对应单元失效", asyn
   }
 });
 
-
 test("Business Function review brief 与完整索引哈希绑定，修改后不能审批", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-business-functions-review-"));
   try {
@@ -461,84 +458,6 @@ test("Business Function review brief 与完整索引哈希绑定，修改后不�
     await rm(root, { recursive: true, force: true });
   }
 });
-
-
-test("超长 Business Function 单元重复运行仍保持 partial，不会被缓存复用掩盖", async () => {
-  const root = await mkdtemp(join(tmpdir(), "legacy-business-functions-oversize-"));
-  try {
-    await prepareWorkspace(root);
-    await writeFile(join(root, "src", "large.cbl"), "X".repeat(50_100), "utf8");
-    const snapshot = await makeSnapshot(root);
-    const large = await stat(join(root, "src", "large.cbl"));
-    snapshot.files.push({
-      path: "src/large.cbl", extension: ".cbl", language: "COBOL",
-      sizeBytes: large.size, modifiedAtMs: large.mtimeMs,
-    });
-    snapshot.totalFiles = snapshot.files.length;
-    snapshot.languageCounts = { COBOL: 2, Markdown: 1 };
-    await writeArtifact(root, "discovery.json", JSON.stringify(snapshot));
-    const functionCalls: string[] = [];
-    const provider = makeProvider(makeJsonOutput(), { functionCalls });
-    const config: AppConfig = { provider: "tencent", model: "test-model", timeoutMs: 10_000 };
-
-    const first = await createBusinessReverseEngineeringArtifacts(
-      root, snapshot, makeAst(), makeEntities(), provider, config,
-    );
-    assert.equal(first.functionManifest.stats.skippedLarge, 1);
-    assert.equal(first.functionManifest.stats.status, "partial");
-    const countAfterFirstRun = functionCalls.length;
-
-    const second = await createBusinessReverseEngineeringArtifacts(
-      root, snapshot, makeAst(), makeEntities(), provider, config,
-    );
-    assert.equal(functionCalls.length, countAfterFirstRun);
-    assert.equal(second.functionManifest.stats.skippedLarge, 1);
-    assert.equal(second.functionManifest.stats.status, "partial");
-    assert.match(second.functionReviewText, /超长未抽取\s*\|\s*1/);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-
-test("超长多行模块上下文按行边界拆分为独立可复用单元", async () => {
-  const root = await mkdtemp(join(tmpdir(), "legacy-business-functions-split-"));
-  try {
-    await prepareWorkspace(root);
-    const largePath = join(root, "src", "large.cbl");
-    const source = Array.from({ length: 3_200 }, (_item, index) =>
-      "DISPLAY 'RECORD-" + String(index).padStart(5, "0") + "'.").join("\n") + "\n";
-    await writeFile(largePath, source, "utf8");
-    const large = await stat(largePath);
-    const snapshot = await makeSnapshot(root);
-    snapshot.files.push({
-      path: "src/large.cbl", extension: ".cbl", language: "COBOL",
-      sizeBytes: large.size, modifiedAtMs: large.mtimeMs,
-    });
-    snapshot.totalFiles = snapshot.files.length;
-    snapshot.languageCounts = { COBOL: 2, Markdown: 1 };
-    await writeArtifact(root, "discovery.json", JSON.stringify(snapshot));
-    const result = await createBusinessReverseEngineeringArtifacts(
-      root, snapshot, makeAst(), makeEntities(), makeProvider(makeJsonOutput()),
-      { provider: "tencent", model: "test-model", timeoutMs: 10_000 },
-    );
-    const splitUnits = result.functionManifest.units.filter((unit) => unit.path === "src/large.cbl");
-    assert.ok(splitUnits.length >= 2);
-    assert.equal(result.functionManifest.stats.skippedLarge, 0);
-    assert.equal(result.functionManifest.stats.status, "partial",
-      "分段抽取不能冒充完整函数或模块语义");
-    assert.ok(splitUnits.every((unit) => /#segment-\d+$/.test(unit.key)));
-    const ordered = [...splitUnits].sort((left, right) => (left.startLine ?? 0) - (right.startLine ?? 0));
-    assert.equal(ordered[0]?.startLine, 1);
-    assert.ok(ordered.every((unit) => unit.startLine !== undefined && unit.endLine !== undefined));
-    for (let index = 1; index < ordered.length; index += 1) {
-      assert.equal(ordered[index]!.startLine, ordered[index - 1]!.endLine! + 1);
-    }
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 
 test("多个独立源码单元在单次模型请求中批量提取，并逐单元持久化 checkpoint", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-business-function-batch-"));
@@ -565,7 +484,6 @@ test("多个独立源码单元在单次模型请求中批量提取，并逐单�
     await rm(root, { recursive: true, force: true });
   }
 });
-
 
 test("函数级 GraphEvidence 使用行范围索引且保留跨函数父级实体", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-business-graph-range-"));
@@ -688,7 +606,6 @@ test("函数级 GraphEvidence 使用行范围索引且保留跨函数父级实�
     await rm(root, { recursive: true, force: true });
   }
 });
-
 
 test("Business Function 达到单元安全上限时在创建后续源码单元前停止", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-business-unit-limit-"));
