@@ -128,7 +128,7 @@ function mergeChunkOutcomes(outcomes: AdvisorReviewOutcome[], totalChunks: numbe
   const unique = (values: Array<string | undefined>): string[] =>
     [...new Set(values.filter((value): value is string => Boolean(value)))];
   const mergedResponse = responses.length ? {
-    recommendation,
+    ...(recommendation ? { recommendation } : {}),
     executiveSummary: responses.map((item) => item.executiveSummary).filter(Boolean).join("\n\n"),
     findings: responses.flatMap((item) => item.findings ?? []),
     alternatives: unique(responses.flatMap((item) => item.alternatives ?? [])),
@@ -136,14 +136,14 @@ function mergeChunkOutcomes(outcomes: AdvisorReviewOutcome[], totalChunks: numbe
     unresolvedQuestions: unique(responses.flatMap((item) => item.unresolvedQuestions ?? [])),
     confidence: Math.min(...responses.map((item) => item.confidence ?? 0)),
   } : undefined;
+  const consultationIds = outcomes.map((item) => item.consultationId).filter((value): value is string => Boolean(value));
+  const profileId = outcomes.find((item) => item.profileId)?.profileId;
+  const profileName = outcomes.find((item) => item.profileName)?.profileName;
   return {
     status: completed.length === totalChunks && totalChunks > 0 ? "completed" : "advice_unavailable",
-    ...(outcomes.some((item) => item.consultationId)
-      ? { consultationId: outcomes.map((item) => item.consultationId).filter(Boolean).join(",") } : {}),
-    ...(outcomes.some((item) => item.profileId)
-      ? { profileId: outcomes.find((item) => item.profileId)?.profileId } : {}),
-    ...(outcomes.some((item) => item.profileName)
-      ? { profileName: outcomes.find((item) => item.profileName)?.profileName } : {}),
+    ...(consultationIds.length ? { consultationId: consultationIds.join(",") } : {}),
+    ...(profileId ? { profileId } : {}),
+    ...(profileName ? { profileName } : {}),
     ...(models.length ? { model: models.join(", "), models } : {}),
     ...(mergedResponse ? { response: mergedResponse } : {}),
     usage: completed.map((item) => item.usage).filter(Boolean),
@@ -414,7 +414,7 @@ export async function runAdvisorMultiEyesReview(
       profile: item.profile,
       status: item.status,
       ...(item.result ? { result: item.result } : {}),
-      ...("error" in item && item.error ? { error: item.error } : {}),
+      ...(item.result?.reason ? { error: item.result.reason } : {}),
     })),
   };
   await writeWorkspaceFile(root, "advisor-reviews/" + stage + ".json", JSON.stringify(record, null, 2) + "\n");
