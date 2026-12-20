@@ -154,14 +154,15 @@ sequenceDiagram
     S2-->>Builder: structured memo
     Builder->>S3: Business rules evidence pack
     S3-->>Builder: structured memo
-    Builder->>S4: Risk challenger（排队直到有 worker 空位）
-    S4-->>Builder: structured memo
   end
+  Note over Builder,S4: Assessment 实际有 4 个 Specialist；maxParallelAgents 默认 3。Risk challenger 会在任一 worker 释放后开始，不是 4 个请求同时运行。
+  Builder->>S4: Risk challenger（等待 worker slot）
+  S4-->>Builder: structured memo
   Builder->>Synth: deterministic evidence + all specialist memos
   Synth-->>CLI: ASSESSMENT.md
   CLI->>WS: 保存评估产物
   CLI->>Advisor: architect + security + critical-reviewer
-  par 3 个独立 profile consultation
+  par 3 个并发 profile 请求
     Advisor-->>WS: architect result
     Advisor-->>WS: security result
     Advisor-->>WS: critical-reviewer result
@@ -176,7 +177,7 @@ sequenceDiagram
   CLI->>Gate: 核验产物摘要和审批新鲜度
 
   Note over CLI,Advisor: Plan 阶段类似，但有 3 个 Specialist：sequence、verification、operations；最终由 planning.synthesis 生成 MODERNIZATION_BRIEF.md。
-  Note over Advisor,WS: 默认 auto；服务缺配置时写 unavailable 并要求人工处置。required 模式会阻断阶段。
+  Note over Advisor,WS: 三个 profile 使用同一个 workerModel 参数，不保证不同模型/供应方。默认 auto；服务缺配置时写 unavailable 并要求人工处置。required 模式会阻断阶段。
 ```
 
 ## 4. Advisor 真实工作方式与边界
@@ -202,11 +203,11 @@ sequenceDiagram
     end
   else Advisor 服务可用
     Review->>Review: 脱敏并按总计 60,000 字符、单文档 20,000 字符裁剪
-    par domain-specific profiles
-      Review->>Service: POST /v1/consult(profile=domain/architect/security...)
+    par 当前 stage 对应的 profiles
+      Review->>Service: POST /v1/consult(profile=stage-specific profile)
       Service-->>Review: structured findings / recommendation
     and second profile
-      Review->>Service: POST /v1/consult(profile=architect/security...)
+      Review->>Service: POST /v1/consult(profile=stage-specific profile)
       Service-->>Review: structured findings / recommendation
     and third profile
       Review->>Service: POST /v1/consult(profile=critical-reviewer)
