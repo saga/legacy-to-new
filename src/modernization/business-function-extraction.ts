@@ -445,6 +445,23 @@ async function planUnits(
   return output.sort((a, b) => a.id.localeCompare(b.id));
 }
 
+function sanitizeExtraction(extraction: z.infer<typeof extractionSchema>): z.infer<typeof extractionSchema> {
+  return {
+    summary: redactSensitiveValues(extraction.summary),
+    businessItems: extraction.businessItems.map((item) => ({
+      ...item,
+      title: redactSensitiveValues(item.title),
+      description: redactSensitiveValues(item.description),
+      sourceRefs: item.sourceRefs.map((reference) => ({
+        ...reference,
+        ...(reference.symbol ? { symbol: redactSensitiveValues(reference.symbol) } : {}),
+        ...(reference.note ? { note: redactSensitiveValues(reference.note) } : {}),
+      })),
+      openQuestions: item.openQuestions.map(redactSensitiveValues),
+    })),
+  };
+}
+
 function normalizeExtraction(
   unit: PlannedUnit,
   extraction: z.infer<typeof extractionSchema>,
@@ -544,7 +561,7 @@ async function extractUnit(
           startLine: unit.startLine, endLine: unit.endLine,
           calls: unit.calls, importSpecifiers: unit.importSpecifiers,
           dependencyIds: unit.dependencyIds,
-          graphEvidence: unit.graphEvidence,
+          graphEvidence: redactSensitiveValues(JSON.stringify(unit.graphEvidence)),
         },
         source: excerpt,
       }),
@@ -563,7 +580,7 @@ async function extractUnit(
   const generated = await generateStructuredOutput(
     provider, request, extractionSchema, "legacy-business-function-extraction",
   );
-  const normalized = normalizeExtraction(unit, generated.data);
+  const normalized = normalizeExtraction(unit, sanitizeExtraction(generated.data));
   return {
     schemaVersion: 1, unitId: unit.id, inputFingerprint: unit.inputFingerprint,
     resultDigest: sha256(JSON.stringify(normalized)), extraction: normalized,
