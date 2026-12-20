@@ -71,6 +71,7 @@ CLI 已接入业务、风险、不确定性与 Advisor 门禁：business 生成�
 - `INTENT.md`：业务问题、预期结果、约束和非目标。
 - `PREFLIGHT.md`：源码边界、版本、工具链、负责人和禁止操作。
 - `BASELINE.md`：基线状态；初始化不会执行构建或测试。
+- `LEGACY_HAZARDS.json`、`LEGACY_HAZARDS.md`：静态遗留风险候选报告，与业务 artifacts、风险登记和审批指纹绑定。
 - `BUSINESS_CONTEXT.md`、`BUSINESS_LOGIC.md`、`BUSINESS_TRACEABILITY.json`、`BUSINESS_SCENARIOS.md`、`BUSINESS_GAPS.md`：所有路径必需的业务反向工程 artifacts；证据不足时也必须存在并明确标注缺口。
 - `discovery.json`、`ast.json`、`entities.json`：确定性证据。
 - `semantic-graph.json`：可选语义证据叠加层。
