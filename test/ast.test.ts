@@ -77,7 +77,7 @@ test("Tree-sitter parses multiple languages and builds a provenance-backed entit
     const importedNormalize = graph.entities.find((entity) =>
       entity.type === "symbol" && entity.name === "normalize" && entity.source?.path === "src/util.ts");
     const localHelper = graph.entities.find((entity) =>
-      entity.type === "symbol" && entity.name === "Application.start.localHelper");
+      entity.type === "symbol" && entity.name === "localHelper");
     assert.ok(importedNormalize && localHelper);
     assert.ok(graph.relations.some((relation) =>
       relation.type === "calls" && relation.target === localHelper.id &&

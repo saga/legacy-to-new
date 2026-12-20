@@ -93,7 +93,8 @@ function collectCandidates(graph: CodeEvidenceGraph): CandidateDraft[] {
   const candidates = new Map<string, CandidateDraft>();
   for (const edge of graph.edges) {
     const provenance = edge.provenance;
-    const unresolved = provenance.filter((item) => item.resolution === "unresolved");
+    const unresolved = provenance.filter((item) =>
+      item.resolution === "unresolved" || item.resolution === "ambiguous");
     const syntacticCall = edge.type === "calls"
       ? provenance.filter((item) => item.resolution === "syntactic")
       : [];

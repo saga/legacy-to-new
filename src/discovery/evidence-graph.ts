@@ -59,6 +59,8 @@ export interface CodeEvidenceGraph {
     byPath: Record<string, string[]>;
     outgoing: Record<string, string[]>;
     incoming: Record<string, string[]>;
+    nodePosition: Record<string, number>;
+    edgePosition: Record<string, number>;
   };
   coverage: {
     entityGraphNodes: number;
@@ -239,11 +241,17 @@ export function buildCodeEvidenceGraph(entityGraph: EntityGraph, semanticGraph?:
   for (const index of [byName, byPath, outgoing, incoming]) {
     for (const key of Object.keys(index)) index[key]!.sort();
   }
-  const unresolvedEdges = edgeList.filter((edge) => edge.provenance.some((p) => p.resolution === "unresolved")).length;
+  const unresolvedEdges = edgeList.filter((edge) => edge.provenance.some((p) =>
+    p.resolution === "unresolved" || p.resolution === "ambiguous")).length;
   const syntacticEdges = edgeList.filter((edge) => edge.provenance.some((p) => p.resolution === "syntactic")).length;
   return {
     schemaVersion: 1, generator: "legacy-to-new-code-evidence-graph",
-    nodes: nodeList, edges: edgeList, indexes: { byName, byPath, outgoing, incoming },
+    nodes: nodeList, edges: edgeList,
+    indexes: {
+      byName, byPath, outgoing, incoming,
+      nodePosition: Object.fromEntries(nodeList.map((node, index) => [node.id, index])),
+      edgePosition: Object.fromEntries(edgeList.map((edge, index) => [edge.id, index])),
+    },
     coverage: {
       entityGraphNodes: entityGraph.entities.length, entityGraphEdges: entityGraph.relations.length,
       semanticGraphNodes: semanticGraph?.nodes.length ?? 0, semanticGraphEdges: semanticGraph?.edges.length ?? 0,
@@ -268,15 +276,33 @@ export interface EvidenceGraphTraversalResult {
   visitedNodes: number;
   visitedEdges: number;
 }
+function nodeLookup(graph: CodeEvidenceGraph): (id: string) => CodeEvidenceNode | undefined {
+  const positions = graph.indexes.nodePosition;
+  if (positions) return (id) => {
+    const position = positions[id];
+    return position === undefined ? undefined : graph.nodes[position];
+  };
+  const map = new Map(graph.nodes.map((node) => [node.id, node]));
+  return (id) => map.get(id);
+}
+function edgeLookup(graph: CodeEvidenceGraph): (id: string) => CodeEvidenceEdge | undefined {
+  const positions = graph.indexes.edgePosition;
+  if (positions) return (id) => {
+    const position = positions[id];
+    return position === undefined ? undefined : graph.edges[position];
+  };
+  const map = new Map(graph.edges.map((edge) => [edge.id, edge]));
+  return (id) => map.get(id);
+}
 export function queryCodeEvidenceGraph(graph: CodeEvidenceGraph, query: EvidenceGraphQuery): EvidenceGraphTraversalResult {
   const maxDepth = Math.max(0, Math.min(8, Math.floor(query.maxDepth ?? 1)));
   const maxNodes = Math.max(1, Math.min(100_000, Math.floor(query.maxNodes ?? 20_000)));
   const maxEdges = Math.max(1, Math.min(500_000, Math.floor(query.maxEdges ?? 50_000)));
   const direction = query.direction ?? "both";
   const relationTypes = query.relationTypes ? new Set(query.relationTypes) : undefined;
-  const nodesById = new Map(graph.nodes.map((node) => [node.id, node]));
-  const edgesById = new Map(graph.edges.map((edge) => [edge.id, edge]));
-  if (!nodesById.has(query.nodeId)) {
+  const getNode = nodeLookup(graph);
+  const getEdge = edgeLookup(graph);
+  if (!getNode(query.nodeId)) {
     return { nodes: [], edges: [], depthByNode: {}, truncated: false, visitedNodes: 0, visitedEdges: 0 };
   }
   const depthByNode: Record<string, number> = { [query.nodeId]: 0 };
@@ -284,6 +310,7 @@ export function queryCodeEvidenceGraph(graph: CodeEvidenceGraph, query: Evidence
   const queue = [query.nodeId];
   let cursor = 0;
   let visitedEdges = 0;
+  let visitedNodes = 1;
   let truncated = false;
   while (cursor < queue.length && !truncated) {
     const current = queue[cursor++]!;
@@ -295,23 +322,24 @@ export function queryCodeEvidenceGraph(graph: CodeEvidenceGraph, query: Evidence
     ];
     for (const edgeId of candidates) {
       if (selectedEdges.has(edgeId)) continue;
-      const edge = edgesById.get(edgeId);
+      const edge = getEdge(edgeId);
       if (!edge || (relationTypes && !relationTypes.has(edge.type))) continue;
       visitedEdges += 1;
       if (visitedEdges > maxEdges) { truncated = true; break; }
       selectedEdges.add(edgeId);
       const next = edge.source === current ? edge.target : edge.source;
       if (depthByNode[next] === undefined) {
-        if (Object.keys(depthByNode).length >= maxNodes) { truncated = true; break; }
+        if (visitedNodes >= maxNodes) { truncated = true; break; }
         depthByNode[next] = depth + 1;
+        visitedNodes += 1;
         queue.push(next);
       }
     }
   }
   return {
-    nodes: Object.keys(depthByNode).sort().map((id) => nodesById.get(id)!).filter(Boolean),
-    edges: [...selectedEdges].sort().map((id) => edgesById.get(id)!).filter(Boolean),
-    depthByNode, truncated, visitedNodes: Object.keys(depthByNode).length, visitedEdges,
+    nodes: Object.keys(depthByNode).sort().map((id) => getNode(id)!).filter(Boolean),
+    edges: [...selectedEdges].sort().map((id) => getEdge(id)!).filter(Boolean),
+    depthByNode, truncated, visitedNodes, visitedEdges,
   };
 }
 
@@ -348,8 +376,9 @@ export function findCodeEvidencePathsDetailed(graph: CodeEvidenceGraph, query: E
   const maxEdges = Math.max(1, Math.min(500_000, Math.floor(query.maxVisitedEdges ?? 50_000)));
   const direction = query.direction ?? "outgoing";
   const allowed = query.relationTypes ? new Set(query.relationTypes) : undefined;
-  const nodeIds = new Set(graph.nodes.map((node) => node.id));
-  if (!nodeIds.has(query.fromNodeId) || !nodeIds.has(query.toNodeId)) {
+  const getNode = nodeLookup(graph);
+  const getEdge = edgeLookup(graph);
+  if (!getNode(query.fromNodeId) || !getNode(query.toNodeId)) {
     return { paths: [], truncated: false, visitedNodes: 0, visitedEdges: 0 };
   }
   if (query.fromNodeId === query.toNodeId) {
@@ -357,7 +386,6 @@ export function findCodeEvidencePathsDetailed(graph: CodeEvidenceGraph, query: E
       truncated: false, visitedNodes: 1, visitedEdges: 0 };
   }
 
-  const edgesById = new Map(graph.edges.map((edge) => [edge.id, edge]));
   const distance = new Map<string, number>([[query.fromNodeId, 0]]);
   const predecessors = new Map<string, Array<{ nodeId: string; edgeId: string }>>();
   const queue = [query.fromNodeId];
@@ -374,7 +402,7 @@ export function findCodeEvidencePathsDetailed(graph: CodeEvidenceGraph, query: E
       ...(direction !== "outgoing" ? (graph.indexes.incoming[current] ?? []) : []),
     ].sort();
     for (const edgeId of candidates) {
-      const edge = edgesById.get(edgeId);
+      const edge = getEdge(edgeId);
       if (!edge || (allowed && !allowed.has(edge.type))) continue;
       visitedEdges += 1;
       if (visitedEdges > maxEdges) { truncated = true; break; }

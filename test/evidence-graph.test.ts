@@ -61,7 +61,7 @@ test("evidence graph query traverses indexed neighbors and filters relation type
 
 
 test("evidence graph finds shortest bounded paths deterministically", async () => {
-  const { findCodeEvidencePaths } = await import("../src/discovery/evidence-graph.js");
+  const { findCodeEvidencePaths, findCodeEvidencePathsDetailed } = await import("../src/discovery/evidence-graph.js");
   const graph = buildCodeEvidenceGraph(entities, semantic);
   const main = graph.nodes.find((node) => node.kind === "symbol" && node.name === "main");
   const calculate = graph.nodes.find((node) => node.kind === "symbol" && node.name === "calculate");
@@ -71,6 +71,12 @@ test("evidence graph finds shortest bounded paths deterministically", async () =
   assert.deepEqual(paths[0]?.nodeIds, [main.id, calculate.id]);
   assert.equal(findCodeEvidencePaths(graph, { fromNodeId: calculate.id, toNodeId: main.id, direction: "outgoing", maxDepth: 2 }).length, 0);
   assert.equal(findCodeEvidencePaths(graph, { fromNodeId: main.id, toNodeId: calculate.id, direction: "outgoing", maxDepth: 0 }).length, 0);
+  const limited = findCodeEvidencePathsDetailed(graph, {
+    fromNodeId: main.id, toNodeId: calculate.id, direction: "outgoing",
+    maxDepth: 2, maxVisitedNodes: 1,
+  });
+  assert.equal(limited.truncated, true);
+  assert.equal(limited.paths.length, 0);
 });
 
 test("evidence graph impact query returns incoming dependencies with depth", async () => {

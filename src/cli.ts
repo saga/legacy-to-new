@@ -8,7 +8,7 @@ import { createAgentProvider } from "./agents/factory.js";
 import { createAgentResolver, loadAgentRouting, resolveAgentSelection } from "./agents/routing.js";
 import { analyzeRepositoryAst, summarizeUnparsedSourceFiles, type AstSnapshot } from "./discovery/ast.js";
 import { buildEntityGraph, type EntityGraph } from "./discovery/entity-graph.js";
-import { buildCodeEvidenceGraph, findCodeEvidencePaths, getCodeEvidenceImpact, queryCodeEvidenceGraph, type CodeEvidenceGraph } from "./discovery/evidence-graph.js";
+import { buildCodeEvidenceGraph, findCodeEvidencePathsDetailed, getCodeEvidenceImpact, queryCodeEvidenceGraph, type CodeEvidenceGraph } from "./discovery/evidence-graph.js";
 import { writeSemanticAnalysisQueue, type SemanticAnalysisQueue } from "./discovery/semantic-queue.js";
 import { renderSemanticPreAnalysisReview, runSemanticPreAnalysis } from "./modernization/semantic-preanalysis.js";
 import { runShardedAnalysis } from "./discovery/shards.js";
@@ -1221,7 +1221,7 @@ async function executeCommand(command: string, parsed: ParsedArgs): Promise<void
     const graph = await readJsonArtifact<CodeEvidenceGraph>(root, "code-evidence-graph.json");
     if (action === "path") {
       if (!targetId) throw new Error("graph path 缺少终点节点 ID。");
-      console.log(JSON.stringify(findCodeEvidencePaths(graph, {
+      console.log(JSON.stringify(findCodeEvidencePathsDetailed(graph, {
         fromNodeId: nodeId, toNodeId: targetId, direction: parsed.direction ?? "outgoing",
         maxDepth: parsed.maxDepth ?? 4,
       }), null, 2));

@@ -26,8 +26,8 @@ export type { LegacyHazardReport, LegacyHazardFinding } from "./modernization/le
 export { buildCodeEvidenceGraph, queryCodeEvidenceGraph } from "./discovery/evidence-graph.js";
 export type { CodeEvidenceGraph, CodeEvidenceNode, CodeEvidenceEdge, EvidenceProvenance, EvidenceGraphQuery } from "./discovery/evidence-graph.js";
 
-export { findCodeEvidencePaths, getCodeEvidenceImpact } from "./discovery/evidence-graph.js";
-export type { EvidencePathQuery, EvidenceGraphPath } from "./discovery/evidence-graph.js";
+export { findCodeEvidencePaths, findCodeEvidencePathsDetailed, getCodeEvidenceImpact } from "./discovery/evidence-graph.js";
+export type { EvidencePathQuery, EvidenceGraphPath, EvidencePathSearchResult, EvidenceGraphTraversalResult } from "./discovery/evidence-graph.js";
 
 export { buildSemanticAnalysisQueue, writeSemanticAnalysisQueue } from "./discovery/semantic-queue.js";
 export type { SemanticAnalysisQueue, SemanticEvidencePacket, SemanticCandidateKind } from "./discovery/semantic-queue.js";
