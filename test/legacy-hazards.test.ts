@@ -26,6 +26,9 @@ test("legacy hazard audit detects macro/config branches, stale docs, maintenance
       "#ifdef CUSTOMER_VARIANT",
       "void customerFeature() {}",
       "#endif",
+      "#ifdef OLD_FEATURE",
+      "void disabledByBuildProfile() {}",
+      "#endif",
       "int main() { return 0; }",
       "// TODO: remove temporary compatibility branch after rollout",
       "",
@@ -46,7 +49,7 @@ test("legacy hazard audit detects macro/config branches, stale docs, maintenance
     await writeFile(join(root, "compile_commands.json"), JSON.stringify([{
       directory: root,
       file: "src/main.cpp",
-      arguments: ["clang++", "-DFEATURE_FLAG=1", "-c", "src/main.cpp"],
+      arguments: ["clang++", "-DFEATURE_FLAG=1", "-UOLD_FEATURE", "-c", "src/main.cpp"],
     }]));
     await initializeArtifactLayout(root);
     const snapshot = await scanRepository(root, 1_000, 24);
@@ -83,6 +86,7 @@ test("legacy hazard audit detects macro/config branches, stale docs, maintenance
 
     const report = await analyzeLegacyHazards(root, snapshot, ast, entities);
     assert.ok(report.findings.some((item) => item.rule === "literal-disabled-branch"));
+    assert.ok(report.findings.some((item) => item.rule === "inactive-build-profile-branch"));
     assert.ok(report.findings.some((item) => item.rule === "contradictory-macro-branch"));
     assert.ok(report.findings.some((item) => item.rule === "configuration-dependent-branch"));
     assert.ok(report.findings.some((item) => item.rule === "unreferenced-internal-symbol"));
