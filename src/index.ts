@@ -34,3 +34,6 @@ export type { SemanticAnalysisQueue, SemanticEvidencePacket, SemanticCandidateKi
 
 export { renderSemanticPreAnalysisReview, runSemanticPreAnalysis } from "./modernization/semantic-preanalysis.js";
 export type { SemanticPreAnalysisRun, SemanticPreAnalysisFinding } from "./modernization/semantic-preanalysis.js";
+
+export { buildCoverageLedger } from "./discovery/coverage-ledger.js";
+export type { CoverageLedger, CoverageFileStatus } from "./discovery/coverage-ledger.js";

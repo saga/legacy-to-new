@@ -4,6 +4,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { isAstSourceFile, analyzeRepositoryAst, summarizeUnparsedSourceFiles, type AstCoverage, type AstSnapshot } from "./ast.js";
 import { buildEntityGraph, mergeEntityGraphs, type EntityGraph } from "./entity-graph.js";
 import { buildCodeEvidenceGraph } from "./evidence-graph.js";
+import { buildCoverageLedger, type CoverageLedger } from "./coverage-ledger.js";
 import { writeSemanticAnalysisQueue } from "./semantic-queue.js";
 import type { DiscoverySnapshot, ScannedFile } from "./scanner.js";
 import { readWorkspaceFile, removeWorkspaceDirectory, writeWorkspaceFile } from "../storage/artifacts.js";
@@ -76,6 +77,7 @@ export interface ShardRunResult {
   entities: EntityGraph;
   cacheHits: number;
   rebuiltShards: number;
+  coverageLedger: CoverageLedger;
 }
 
 function sha256(value: string | Uint8Array): string {
@@ -484,10 +486,12 @@ export async function runShardedAnalysis(
   const codeEvidenceGraph = buildCodeEvidenceGraph(entities);
   await writeWorkspaceFile(root, "code-evidence-graph.json", JSON.stringify(codeEvidenceGraph, null, 2) + "\n");
   const semanticQueue = await writeSemanticAnalysisQueue(root, codeEvidenceGraph);
+  const coverageLedger = buildCoverageLedger(snapshot, mergedAst, entities);
+  await writeWorkspaceFile(root, "coverage-ledger.json", JSON.stringify(coverageLedger, null, 2) + "\n");
   await logger?.emit("shard.run.completed", {
     manifestHash, cacheHits, rebuiltShards, shardCount: shards.length,
     crossShardDependencyCount: dependencies.length, graphRefreshes,
     coverage: portfolio.coverage, graph: entities.stats, semanticQueue: semanticQueue.coverage,
   });
-  return { manifest, portfolio, ast: mergedAst, entities, cacheHits, rebuiltShards };
+  return { manifest, portfolio, ast: mergedAst, entities, cacheHits, rebuiltShards, coverageLedger };
 }

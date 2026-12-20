@@ -9,6 +9,7 @@ import { createAgentResolver, loadAgentRouting, resolveAgentSelection } from "./
 import { analyzeRepositoryAst, summarizeUnparsedSourceFiles, type AstSnapshot } from "./discovery/ast.js";
 import { buildEntityGraph, type EntityGraph } from "./discovery/entity-graph.js";
 import { buildCodeEvidenceGraph, findCodeEvidencePathsDetailed, getCodeEvidenceImpact, queryCodeEvidenceGraph, type CodeEvidenceGraph } from "./discovery/evidence-graph.js";
+import { buildCoverageLedger, type CoverageLedger } from "./discovery/coverage-ledger.js";
 import { writeSemanticAnalysisQueue, type SemanticAnalysisQueue } from "./discovery/semantic-queue.js";
 import { renderSemanticPreAnalysisReview, runSemanticPreAnalysis } from "./modernization/semantic-preanalysis.js";
 import { runShardedAnalysis } from "./discovery/shards.js";
@@ -162,6 +163,7 @@ function printHelp(): void {
     "  npm run dev -- shard <仓库路径>          初始化并完成清点、分片 AST 和关系图",
     "  npm run dev -- graph neighbors|impact <仓库> <节点 ID> [--direction incoming|outgoing|both] [--max-depth N]",
     "  npm run dev -- graph path <仓库> <起点 ID> <终点 ID> [--max-depth N] 查找最短证据路径",
+    "  npm run dev -- coverage <仓库路径>       查看 inventory / AST / graph / SemanticGraph 覆盖率与缺口",
     "  npm run dev -- migrate <仓库路径>        显式升级现有工作区到当前工作流版本",
     "  npm run dev -- semantic <仓库路径>       可选：叠加编译器、LSP、运行时和主机系统证据",
     "  npm run dev -- cpp-semantic <仓库路径> <翻译单元.cpp...> [--compilation-database 路径] [--clang clang++] [--command-index N] 运行 Clang 语义解析",
@@ -264,6 +266,8 @@ async function runDeterministicStep(
       await writeWorkspaceArtifact(state, artifactName, JSON.stringify(graph, null, 2) + "\n");
       const codeEvidenceGraph = buildCodeEvidenceGraph(graph);
       await writeWorkspaceArtifact(state, "code-evidence-graph.json", JSON.stringify(codeEvidenceGraph, null, 2) + "\n");
+      const coverageLedger = buildCoverageLedger(snapshot, ast, entities, graph);
+      await writeWorkspaceArtifact(state, "coverage-ledger.json", JSON.stringify(coverageLedger, null, 2) + "\n");
       const semanticQueue = await writeSemanticAnalysisQueue(root, codeEvidenceGraph);
       console.log("语义预分析候选：" + semanticQueue.coverage.emittedCount + "/" + semanticQueue.coverage.candidateCount + "（未调用模型）");
       console.log("统一代码证据图：" + codeEvidenceGraph.coverage.mergedNodes + " 个节点 / " + codeEvidenceGraph.coverage.mergedEdges + " 条关系");
@@ -1208,9 +1212,30 @@ async function executeCommand(command: string, parsed: ParsedArgs): Promise<void
   if (command === "help" || command === "--help" || command === "-h" || parsed.positionals.includes("--help")) {
     printHelp(); return;
   }
-  if (!["init", "migrate", "discover", "shard", "semantic", "cpp-semantic", "business", "baseline", "graph", "assess", "approve", "plan", "transform", "status", "decision", "review", "exception"].includes(command)) throw new Error("未知命令：" + command);
+  if (!["init", "migrate", "discover", "shard", "semantic", "cpp-semantic", "business", "baseline", "coverage", "graph", "assess", "approve", "plan", "transform", "status", "decision", "review", "exception"].includes(command)) throw new Error("未知命令：" + command);
   if (Number(process.versions.node.split(".")[0]) < 26) {
     console.warn("警告：当前 Node.js " + process.version + " 低于最低要求 >=26.0.0，建议升级后再运行。");
+  }
+  if (command === "coverage") {
+    const root = resolve(parsed.positionals[0] ?? process.cwd());
+    const ledger = await readJsonArtifact<CoverageLedger>(root, "coverage-ledger.json");
+    console.log(JSON.stringify({
+      inventory: ledger.inventory,
+      ast: {
+        candidateFiles: ledger.ast.candidateFiles,
+        analyzedFiles: ledger.ast.analyzedFiles,
+        parsedFiles: ledger.ast.parsedFiles,
+        syntaxErrorFiles: ledger.ast.syntaxErrorFiles,
+        parserErrorFiles: ledger.ast.parserErrorFiles,
+        notAnalyzedFiles: ledger.ast.notAnalyzedFiles,
+        notAstSourceFiles: ledger.ast.notAstSourceFiles,
+        unparsedSourceFiles: ledger.ast.unparsedSourceFiles,
+      },
+      entityGraph: ledger.entityGraph,
+      semanticGraph: ledger.semanticGraph,
+      gaps: ledger.gaps,
+    }, null, 2));
+    return;
   }
   if (command === "graph") {
     const [action, rootArgument, nodeId, targetId] = parsed.positionals;
