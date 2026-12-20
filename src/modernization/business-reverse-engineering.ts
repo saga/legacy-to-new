@@ -131,12 +131,13 @@ function numberedLines(content: string): string {
 function compactAst(ast: AstSnapshot, summarizedCallLocations: Set<string> = new Set()): Record<string, unknown> {
   let preAnalyzedCallsOmitted = 0;
   const files = ast.files.slice(0, 350).map((file) => {
-    const calls = file.calls.filter((call) => !summarizedCallLocations.has(file.path + ":" + call.line));
-    preAnalyzedCallsOmitted += file.calls.length - calls.length;
+    const originalCalls = file.calls.slice(0, 40);
+    const calls = originalCalls.filter((call) => !summarizedCallLocations.has(file.path + ":" + call.line));
+    preAnalyzedCallsOmitted += originalCalls.length - calls.length;
     return {
       path: file.path, language: file.language, parser: file.parser, status: file.status,
       symbols: file.symbols.slice(0, 50), imports: file.imports.slice(0, 30),
-      calls: calls.slice(0, 40), preAnalyzedCallsOmitted: file.calls.length - calls.length,
+      calls, preAnalyzedCallsOmitted: originalCalls.length - calls.length,
       diagnostics: file.diagnostics.slice(0, 10),
     };
   });

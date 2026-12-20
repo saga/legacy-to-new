@@ -64,7 +64,7 @@
 - [~] D-05 每个 packet 已计算 `requiresStrongReview`；unsupported/ambiguous/conflict/unknown、低置信度和失败项会进入升级候选，并以压缩摘要交给 Business Advisor。跳过项保留 pending，不会全部升级。尚未实现独立 strong-model 二次判断和跨模块风险聚合。
 - [~] D-06 已按 packet 内容 hash + prompt version + provider/model 建立持久缓存；重复执行跳过命中 packet。缓存清理策略、跨版本迁移和并发 lease 仍待补齐。
 - [~] D-07 单批模型失败、schema/引用校验失败时记录 failed/unknown，不阻断 business 流程；当前批次内其它 packet 仍独立记录。
-- [~] D-08 pre-analysis prompt 明确只做静态候选分类，不复述 AST、不重做静态检查、不确认生产事实；Business synthesis prompt 明确其输出只是提示。强模型升级策略仍待实现。
+- [~] D-08 pre-analysis prompt 明确只做静态候选分类，不复述 AST、不重做静态检查、不确认生产事实；Business synthesis 仅压缩有精确引用的 high-confidence supported 调用摘要，原始图 artifact 保留。强模型升级策略仍待实现。
 - [~] D-09 `SEMANTIC_PREANALYSIS_ENABLED=false` 可禁用；未配置显式 economy model 时默认跳过，不阻断业务流程并保留静态候选。每个 skipped packet 记录原因；项目级配置文件开关待补。
 
 ### Economy model 配置
@@ -87,7 +87,7 @@ SEMANTIC_PREANALYSIS_ENABLED=false
 ## E. Token 与模型成本治理
 
 - [~] E-01 semantic pre-analysis 已记录模型、任务、真实 usage（若 provider 返回）、字符/4 估算、repair 次数、缓存命中和 packet cache key；尚未统一覆盖全部模型调用与费用估算。
-- [ ] E-02 Business Function 抽取按图子集和局部源码上下文构建 prompt；比较优化前后输入 token/function、请求数/function、输出 token/function。
+- [~] E-02 Business Function 抽取已有按图子集和局部源码上下文；Business 全局 synthesis 现会把 high-confidence supported 且有精确引用的调用点从 AST 摘要压缩为 economy 摘要，原始 AST 不变。尚未对 function-level prompt 做同类压缩，也未比较 token/function。
 - [~] E-03 semantic pre-analysis 已按最多 8 个 packet/批和 28k 输入字符预算批处理；单包/总队列预算由 deterministic queue 限制。
 - [ ] E-04 强模型升级必须记录原因：cross-module、low-confidence、conflict、high-risk、unsupported-language 或 reviewer challenge。
 - [ ] E-05 通过相同固定语料进行 A/B：现有流程 vs 静态图+Haiku；比较 Claim precision/recall、未解析率、人工修正量、输入/输出 token、总成本和耗时。
