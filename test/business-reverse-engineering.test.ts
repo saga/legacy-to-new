@@ -443,7 +443,7 @@ test("超长 Business Function 单元重复运行仍保持 partial，不会被�
     assert.equal(functionCalls.length, countAfterFirstRun);
     assert.equal(second.functionManifest.stats.skippedLarge, 1);
     assert.equal(second.functionManifest.stats.status, "partial");
-    assert.match(second.functionReviewText, /超长未抽取\| 1/);
+    assert.match(second.functionReviewText, /超长未抽取\s*\|\s*1/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
