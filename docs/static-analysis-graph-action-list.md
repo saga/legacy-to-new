@@ -103,7 +103,7 @@
 - [x] H-04 确认 EntityGraph 与 SemanticGraph 仍为不同 schema；EntityGraph 目前不包含完整变量/字段级 data-flow graph。
 - [x] H-05 检查 main CI run 50628755106：build 成功，测试 71 项中 69 项通过、2 项失败；失败为 Advisor transform snapshot 测试 JSON fixture 换行错误，以及 batch audit 测试把字面反斜杠-n 当作换行分隔符。
 - [x] H-06 修复上述两个测试 fixture（仅修正测试中的换行字面量，不改变生产逻辑）。
-- [ ] H-07 本 Action List 与测试修复提交到 main。
+- [x] H-07 本 Action List 与测试修复提交到 main（commit `eeeaef081a5466e2d52e174d147b345a0dc4819a`）。
 - [ ] H-08 修复提交后的 CI 通过；CLI smoke test 通过。
 - [ ] H-09 真实仓库运行静态分析+Haiku 前置分析 A/B，量化 token/成本与业务识别质量。
 
