@@ -80,7 +80,7 @@ metadata:
       checks:
         - id: business-artifacts-reviewed
           description: 审核五项业务 artifacts 的范围、证据、覆盖、关键 Claim、冲突和未决问题
-        - id: business-claims-confirmed
+        - id: business-preservation-reviewed
           description: 审核关键 AS-IS 行为及来源覆盖；业务专家不可获得时由项目 / 系统负责人和架构师审核，任何偏离当前稳定行为的例外必须单独授权
     - id: assessment
       title: 生成证据驱动的现代化评估
