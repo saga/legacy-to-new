@@ -253,14 +253,15 @@ function combineChunkAndSynthesis(
       ...chunks,
       status: "advice_unavailable",
       reason: synthesis.reason ?? "Cross-batch synthesis returned no structured response.",
-      synthesisCoverage: synthesis.synthesisCoverage,
+      ...(synthesis.synthesisCoverage ? { synthesisCoverage: synthesis.synthesisCoverage } : {}),
     };
   }
   const uniqueStrings = (items: Array<string | undefined>): string[] =>
     [...new Set(items.filter((item): item is string => Boolean(item)))];
   const findings = [...(source.findings ?? []), ...(final.findings ?? [])];
+  const recommendation = conservativeRecommendation([source.recommendation, final.recommendation]);
   const synthesizedResponse = {
-    recommendation: conservativeRecommendation([source.recommendation, final.recommendation]),
+    ...(recommendation ? { recommendation } : {}),
     executiveSummary: final.executiveSummary || source.executiveSummary || "",
     findings,
     alternatives: uniqueStrings([...(source.alternatives ?? []), ...(final.alternatives ?? [])]),
@@ -279,8 +280,8 @@ function combineChunkAndSynthesis(
     response: synthesizedResponse,
     usage: [...(Array.isArray(chunks.usage) ? chunks.usage : []),
       ...(Array.isArray(synthesis.usage) ? synthesis.usage : [])],
-    synthesisCoverage: synthesis.synthesisCoverage,
-    reason: synthesis.reason,
+    ...(synthesis.synthesisCoverage ? { synthesisCoverage: synthesis.synthesisCoverage } : {}),
+    ...(synthesis.reason ? { reason: synthesis.reason } : {}),
   };
 }
 
