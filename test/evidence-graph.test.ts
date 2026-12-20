@@ -145,5 +145,5 @@ test("ambiguous call evidence retains candidate symbols for low-cost semantic re
   const graph = buildCodeEvidenceGraph(ambiguous);
   const edge = graph.edges.find((item) => item.provenance.some((itemProvenance) => itemProvenance.resolution === "ambiguous"));
   assert.ok(edge);
-  assert.deepEqual(edge.candidateTargetIds, [graph.nodes.find((node) => node.name === "main")?.id, graph.nodes.find((node) => node.name === "calculate")?.id].sort());
+  assert.deepEqual(edge.candidateTargetIds, [graph.nodes.find((node) => node.name === "main")?.id, graph.nodes.find((node) => node.kind === "symbol" && node.name === "calculate")?.id].sort());
 });

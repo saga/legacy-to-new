@@ -137,7 +137,7 @@ export function buildClangAstArguments(command: CompilationCommand): string[] {
   const input = command.arguments.slice(1);
   const outputOptions = new Set(["-o", "-MF", "-MT", "-MQ", "-MJ", "--serialize-diagnostics"]);
   const noOutputOptions = new Set(["-c", "-MD", "-MMD", "-MP", "-M", "-MM", "-save-temps"]);
-  const dangerousExact = new Set(["-load", "-plugin", "-add-plugin"]);
+  const dangerousExact = new Set(["-load", "-plugin", "-add-plugin", "-fpass-plugin"]);
   const result: string[] = [];
 
   for (let index = 0; index < input.length; index += 1) {
@@ -150,14 +150,15 @@ export function buildClangAstArguments(command: CompilationCommand): string[] {
     if (arg.startsWith("@")) {
       throw new Error("编译命令使用响应文件 " + arg + "；为避免隐藏参数执行，Clang 语义分析拒绝该命令");
     }
-    if (dangerousExact.has(arg) || arg.startsWith("-fplugin") || arg.startsWith("-plugin-arg")) {
+    if (dangerousExact.has(arg) || arg.startsWith("-fplugin") || arg.startsWith("-plugin-arg") ||
+        arg.startsWith("-fpass-plugin=")) {
       throw new Error("编译命令包含 Clang 插件加载参数，语义分析拒绝执行：" + arg);
     }
     if (arg === "-Xclang") {
       const next = input[index + 1];
       if (next && (
         dangerousExact.has(next) || next.startsWith("-load") ||
-        next.startsWith("-plugin") || next.startsWith("-fplugin")
+        next.startsWith("-plugin") || next.startsWith("-fplugin") || next.startsWith("-fpass-plugin")
       )) {
         throw new Error("编译命令通过 -Xclang 加载插件，语义分析拒绝执行");
       }

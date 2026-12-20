@@ -239,8 +239,10 @@ export function buildCodeEvidenceGraph(entityGraph: EntityGraph, semanticGraph?:
 
   const nodeList = [...nodes.values()].sort((a,b)=>a.id.localeCompare(b.id));
   const edgeList = [...edges.values()].sort((a,b)=>a.id.localeCompare(b.id));
-  const byName: Record<string,string[]> = {}, byPath: Record<string,string[]> = {};
-  const outgoing: Record<string,string[]> = {}, incoming: Record<string,string[]> = {};
+  const byName: Record<string,string[]> = Object.create(null) as Record<string, string[]>;
+  const byPath: Record<string,string[]> = Object.create(null) as Record<string, string[]>;
+  const outgoing: Record<string,string[]> = Object.create(null) as Record<string, string[]>;
+  const incoming: Record<string,string[]> = Object.create(null) as Record<string, string[]>;
   for (const node of nodeList) {
     for (const label of [node.name, ...node.aliases]) (byName[label] ??= []).push(node.id);
     if (node.source?.path) (byPath[node.source.path] ??= []).push(node.id);
@@ -327,24 +329,27 @@ export function queryCodeEvidenceGraph(graph: CodeEvidenceGraph, query: Evidence
     const current = queue[cursor++]!;
     const depth = depthByNode[current]!;
     if (depth >= maxDepth) continue;
-    const candidates = [
-      ...(direction !== "incoming" ? (graph.indexes.outgoing[current] ?? []) : []),
-      ...(direction !== "outgoing" ? (graph.indexes.incoming[current] ?? []) : []),
+    const adjacency = [
+      direction !== "incoming" ? graph.indexes.outgoing[current] ?? [] : [],
+      direction !== "outgoing" ? graph.indexes.incoming[current] ?? [] : [],
     ];
-    for (const edgeId of candidates) {
-      if (selectedEdges.has(edgeId)) continue;
-      const edge = getEdge(edgeId);
-      if (!edge || (relationTypes && !relationTypes.has(edge.type))) continue;
-      visitedEdges += 1;
-      if (visitedEdges > maxEdges) { truncated = true; break; }
-      selectedEdges.add(edgeId);
-      const next = edge.source === current ? edge.target : edge.source;
-      if (depthByNode[next] === undefined) {
-        if (visitedNodes >= maxNodes) { truncated = true; break; }
-        depthByNode[next] = depth + 1;
-        visitedNodes += 1;
-        queue.push(next);
+    for (const edgeIds of adjacency) {
+      for (const edgeId of edgeIds) {
+        if (selectedEdges.has(edgeId)) continue;
+        const edge = getEdge(edgeId);
+        if (!edge || (relationTypes && !relationTypes.has(edge.type))) continue;
+        visitedEdges += 1;
+        if (visitedEdges > maxEdges) { truncated = true; break; }
+        selectedEdges.add(edgeId);
+        const next = edge.source === current ? edge.target : edge.source;
+        if (depthByNode[next] === undefined) {
+          if (visitedNodes >= maxNodes) { truncated = true; break; }
+          depthByNode[next] = depth + 1;
+          visitedNodes += 1;
+          queue.push(next);
+        }
       }
+      if (truncated) break;
     }
   }
   return {
@@ -408,32 +413,35 @@ export function findCodeEvidencePathsDetailed(graph: CodeEvidenceGraph, query: E
     const current = queue[cursor++]!;
     const depth = distance.get(current)!;
     if (depth >= maxDepth || (foundDepth !== undefined && depth >= foundDepth)) continue;
-    const candidates = [
-      ...(direction !== "incoming" ? (graph.indexes.outgoing[current] ?? []) : []),
-      ...(direction !== "outgoing" ? (graph.indexes.incoming[current] ?? []) : []),
-    ].sort();
-    for (const edgeId of candidates) {
-      const edge = getEdge(edgeId);
-      if (!edge || (allowed && !allowed.has(edge.type))) continue;
-      visitedEdges += 1;
-      if (visitedEdges > maxEdges) { truncated = true; break; }
-      const next = edge.source === current ? edge.target : edge.source;
-      const nextDepth = depth + 1;
-      const knownDepth = distance.get(next);
-      if (knownDepth === undefined) {
-        if (distance.size >= maxNodes) { truncated = true; break; }
-        distance.set(next, nextDepth);
-        predecessors.set(next, [{ nodeId: current, edgeId }]);
-        queue.push(next);
-      } else if (knownDepth === nextDepth) {
-        const parents = predecessors.get(next) ?? [];
-        if (parents.length < maxPaths && !parents.some((item) => item.edgeId === edgeId)) {
-          parents.push({ nodeId: current, edgeId });
-          parents.sort((a, b) => a.edgeId.localeCompare(b.edgeId));
-          predecessors.set(next, parents);
+    const adjacency = [
+      direction !== "incoming" ? graph.indexes.outgoing[current] ?? [] : [],
+      direction !== "outgoing" ? graph.indexes.incoming[current] ?? [] : [],
+    ];
+    for (const edgeIds of adjacency) {
+      for (const edgeId of edgeIds) {
+        const edge = getEdge(edgeId);
+        if (!edge || (allowed && !allowed.has(edge.type))) continue;
+        visitedEdges += 1;
+        if (visitedEdges > maxEdges) { truncated = true; break; }
+        const next = edge.source === current ? edge.target : edge.source;
+        const nextDepth = depth + 1;
+        const knownDepth = distance.get(next);
+        if (knownDepth === undefined) {
+          if (distance.size >= maxNodes) { truncated = true; break; }
+          distance.set(next, nextDepth);
+          predecessors.set(next, [{ nodeId: current, edgeId }]);
+          queue.push(next);
+        } else if (knownDepth === nextDepth) {
+          const parents = predecessors.get(next) ?? [];
+          if (parents.length < maxPaths && !parents.some((item) => item.edgeId === edgeId)) {
+            parents.push({ nodeId: current, edgeId });
+            parents.sort((a, b) => a.edgeId.localeCompare(b.edgeId));
+            predecessors.set(next, parents);
+          }
         }
+        if (next === query.toNodeId) foundDepth = Math.min(foundDepth ?? nextDepth, nextDepth);
       }
-      if (next === query.toNodeId) foundDepth = Math.min(foundDepth ?? nextDepth, nextDepth);
+      if (truncated) break;
     }
   }
 
