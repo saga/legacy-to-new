@@ -68,6 +68,7 @@ test("semantic pre-analysis validates evidence references and reuses packet cach
     const first = await runSemanticPreAnalysis(root, queue, provider, selection);
     assert.equal(calls, 1);
     assert.equal(first.coverage.completedPackets, 1);
+    assert.equal(first.coverage.escalationCandidates, 0);
     assert.equal(first.usage.inputTokens, 120);
     const second = await runSemanticPreAnalysis(root, queue, provider, selection);
     assert.equal(calls, 1);
@@ -95,6 +96,8 @@ test("semantic pre-analysis rejects model references outside the evidence packet
     };
     const result = await runSemanticPreAnalysis(root, queue, provider, selection);
     assert.equal(result.coverage.failedPackets, 1);
+    assert.equal(result.coverage.escalationCandidates, 1);
+    assert.equal(result.packets[0]?.requiresStrongReview, true);
     assert.equal(result.packets[0]?.finding, undefined);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
