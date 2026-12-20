@@ -101,7 +101,9 @@ src/discovery/shards.ts 的 worker pool 现在在首个异常后停止领取新�
 
 Advisor 输入现在先脱敏，再切成单项最多 18,000 字符、每批最多 50,000 字符；每个 profile 按顺序审查所有批次，默认最多 300 批。review record 记录总批次数、实际提交数、每个 profile 完成批次数、输入 digest 和请求/实际 worker model。超过硬上限时设置 contextTruncated 并要求人工处置，不会静默通过。
 
-当前的聚合只是合并各批 findings、assumptions、alternatives、unresolved questions，并采用保守 recommendation；它还没有针对所有批次的结果再发起一次独立 cross-batch challenge / synthesis，也没有将 Claim 关系、业务交易族和依赖图自动构造成 review batch。因此“Advisor 已完成批次”不等于“完整业务行为已被理解”，尤其不能把静态 Claim 列表等同于运行时覆盖。
+源批次全部完成且未达到输入硬上限时，当前会先按每 20 批形成 digest group；digest group 超过 1 时分别执行组级综合，最后再对所有组结果执行 cross-batch synthesis。源批次 findings 会保留，最终 recommendation 使用保守聚合，不能用 accept 覆盖 reject / insufficient_information / revise。若任何源批次失败或触及硬上限，则不执行完整综合，并记录 synthesis coverage 与人工处置门禁。
+
+仍没有将 Claim 关系、交易族、作业依赖图自动构造成语义 review batch，也不能把静态 Claim 列表等同于运行时业务覆盖。
 
 ### P1 — Advisor 模型多样性可按角色配置，但仍取决于服务端
 
@@ -127,7 +129,7 @@ Workflow 中以下重要步骤仍是 disabled：
 
 ### P2 — 测试数量不是容量测试
 
-截至本次加固提交，CI 的 118 个测试通过；覆盖类型、单元、workspace 并发、COBOL 语料、分段来源行范围、批量 Business Function checkpoint、Advisor 分批 / 429 retry / profile 模型选择和硬上限 fail-closed。仍没有 100k / 500k / 1M LOC 合成仓库压力测试、百万函数单元性能测试、千万关系边内存测试、长时间 Provider 限流/恢复测试或真实 Advisor 大输入覆盖率测试。当前没有测得的 throughput / peak RSS / cost-per-function 指标，不能根据 118 个单测通过推断百万行吞吐能力。
+截至本次加固提交，CI 的 118 个测试通过；覆盖类型、单元、workspace 并发、COBOL 语料、分段来源行范围、批量 Business Function checkpoint、Advisor 分批 / 429 retry / profile 模型选择和硬上限 fail-closed。虽然仓库已增加 100k / 500k / 1M LOC 合成基准工具，但尚未执行并归档这些容量结果；仍没有百万函数单元性能测试、千万关系边内存测试、长时间 Provider 限流/恢复测试或真实 Advisor 大输入覆盖率测试。当前没有测得的 throughput / peak RSS / cost-per-function 指标，不能根据 118 个单测通过推断百万行吞吐能力。
 
 ## 4. Sub-agent 与 Advisor 的能力判断
 
@@ -137,7 +139,7 @@ Workflow 中以下重要步骤仍是 disabled：
 | Business Function unit workers | 每批最多 4 units、routing 并发、逐单元 checkpoint、瞬时错误重试 | 具备有界增量抽取基础；10k 单元硬上限和单行超限仍需覆盖核对，容量未经压测 |
 | Assessment Specialists | 4 个角色、最大并发 3、独立 prompt / evidence pack | 可提供有界独立分析，不是完整源码审阅 |
 | Planning Specialists | 3 个角色、最大并发 3、独立 prompt / evidence pack | 可做迁移波次、验证和运维挑战；证据来自采样 |
-| Advisor Multiple-Eyes | 3 个 profile 并行、最多 300 批/profile、覆盖记录、请求/实际模型记录 | 可覆盖有界输入；缺跨批最终综合，超限仍 fail closed |
+| Advisor Multiple-Eyes | 3 个 profile 并行、最多 300 批/profile、组级与最终跨批综合、双层覆盖记录 | 可覆盖有界输入；超限仍 fail closed；尚无交易族语义分组 |
 | Workspace Task / Lease | 任务心跳、短事务锁、单机 run lock | 同一工作区单机安全；不是多主机分布式 Agent Scheduler |
 
 **当前 Sub-agent 架构的优点**是角色隔离、独立请求、有限并发、结构化输出、失败传播和综合阶段明确区分 deterministic evidence 与模型备忘录。它避免了多个 Agent 共用长对话历史、互相污染上下文的问题。
@@ -153,7 +155,7 @@ Workflow 中以下重要步骤仍是 disabled：
 | 百万 LOC：discovery / shard / AST | 技术上有入口，未证明吞吐 | 分片、内存、全局图重建、运行时间和缓存命中需基准测试 |
 | 百万 LOC：Business Function | 当前不应承诺全量完成 | 仍受 10k units 限制；分段只提供局部语义；需压力测试和更强图/任务持久化 |
 | Assessment / Planning | 可做 preliminary / hypothesis | 使用系统/模块/交易族摘要，不应将抽样综合标为 complete |
-| Advisor | 可对有界、分批输入进行 multiple-eyes | 300 批硬上限、跨批最终综合和服务端实际模型可验证性仍需持续核对 |
+| Advisor | 可对有界、分批输入进行 multiple-eyes 和跨批综合 | 300 批硬上限、交易族语义分组和服务端实际模型可验证性仍需持续核对 |
 
 “几十万/百万行”不能作为唯一压测输入。基准数据至少要记录：扫描文件数、解析源码文件数、函数/过程数、module-context 数、AST symbols、calls、imports、EntityGraph nodes/edges、SemanticGraph nodes/edges、超长单元数量、业务 Claim 数、模型请求数、prompt/output tokens、缓存命中率、总耗时和峰值 RSS。
 
@@ -165,13 +167,13 @@ Workflow 中以下重要步骤仍是 disabled：
 2. **已完成：有界批次 + 单元级 checkpoint。** 每批最多 4 个单元；逐单元来源校验、稳定 ID、缓存指纹和 checkpoint 保留；结构化 Provider 瞬时失败有限重试。
 3. **部分完成：超长单元切分。** 已按物理行边界切分并保留来源行；这不是 AST 子节点切分，跨片段控制流不完整，整体保持 partial。
 4. **已完成：修复 shard 并发池失败后的 drain。** 首错停止新领取，等待已启动 worker 收敛。
-5. **未完成：性能基准。** 仍需 100k / 500k / 1M LOC 三等级测试，覆盖高函数密度、超大关系图和主机语言项目。
+5. **工具已提供、实际基准待执行：** scripts/benchmark-large-repository.ts 可生成 100k / 500k / 1M LOC 合成 TypeScript 仓库并测量 scanner / AST / shard / EntityGraph / cache / RSS；尚未在目标机器上跑出并归档三档结果，也尚无高函数密度、超大关系图和主机语言真实语料基准。
 
 ### P1：让多个 Agent 和 Advisor 真正适合大规模工作
 
 1. Business Function 并发已跟随 maxParallelAgents，并支持有限退避重试；**provider-wide RPM/TPM、token 和成本预算仍未实现**，需要明确跨 workspace 的预算协调方式。
 2. 为 shard、Business Function、module/transaction family 建立持久化任务队列、可恢复 lease 和 fencing token；本机工作区锁继续保留为单机保护，但不能承担多机协调。
-3. Advisor 已按字符预算分批并记录 coverage；仍需模块/交易族语义分组、遗漏项追踪，以及跨批次 challenge / synthesis。
+3. Advisor 已按字符预算分批、记录 source/synthesis coverage，并执行组级与最终跨批综合；仍需模块/交易族语义分组和更细的遗漏 Claim 追踪。
 4. Advisor 支持 role-specific requested worker model，并记录实际返回模型；provider/model family/version 的真实隔离与证明仍依赖 Advisor service。
 5. SpecialistMemo 已增加 schema 数量/字段上限，并按结构边界裁剪为合法 JSON；_summaryBudget 记录字段省略数量，仍可增加 token 级预算和遗漏摘要。
 6. 开启并实现 system mapping、baseline capture、characterization tests 和 independent verification；完整现代化路径必须有旧系统行为证据，而不只是静态源码结构。
@@ -192,7 +194,7 @@ Workflow 中以下重要步骤仍是 disabled：
 - 不能验证 Advisor 服务端是否真正按请求 profile/model 路由到独立 provider 或模型家族；客户端只记录请求模型和服务端返回的 actual model；
 - 不能把 AST / SemanticGraph 候选边当作生产调用、数据流或运行时血缘事实。
 
-**最终判断：** 当前版本已补上大仓库分析中的 planner 重复扫描、有界批量抽取、长单元局部切分、shard worker drain、结构化输出预算和 Advisor 分批审查等工程缺口；但 10k 单元硬上限、整图内存物化、无分布式任务队列、无 provider-wide RPM/TPM/成本预算，以及未完成的端到端行为基线/验证流程仍然存在。百万 LOC 的可扩展性必须以容量基准和真实主机项目验证为依据，不能仅凭单元测试宣称完成。
+**最终判断：** 当前版本已补上大仓库分析中的 planner 重复扫描、有界批量抽取、长单元局部切分、shard worker drain、结构化输出预算、Advisor 分批审查和跨批综合等工程缺口；但 10k 单元硬上限、整图内存物化、无分布式任务队列、无 provider-wide RPM/TPM/成本预算，以及未完成的端到端行为基线/验证流程仍然存在。百万 LOC 的可扩展性必须以容量基准和真实主机项目验证为依据，不能仅凭单元测试宣称完成。
 
 
 ## 2026-12-20 加固实施状态
