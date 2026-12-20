@@ -44,10 +44,48 @@ const businessLogic = [
   "",
 ].join("\n");
 
-function makeProvider(response: string): AgentProvider {
+function makeProvider(response: string, options: {
+  functionCalls?: string[];
+  functionSourcePathOverride?: string;
+} = {}): AgentProvider {
   return {
     id: "tencent",
-    async generateText(_request: TextGenerationRequest): Promise<TextGenerationResult> {
+    async generateText(request: TextGenerationRequest): Promise<TextGenerationResult> {
+      if (request.prompt.includes("Business Function 级 AS-IS 业务语义提取")) {
+        const marker = "上下文：";
+        const markerIndex = request.prompt.lastIndexOf(marker);
+        const payload = JSON.parse(request.prompt.slice(markerIndex + marker.length).trim()) as {
+          unit: { id: string; kind: string; path: string; symbol?: string; startLine?: number; endLine?: number };
+        };
+        const unit = payload.unit;
+        options.functionCalls?.push(unit.id);
+        const businessItems = unit.kind === "function" ? [{
+          id: "account-interest-condition",
+          kind: "rule",
+          title: "账户状态参与计息条件",
+          description: "当前函数按账户状态判断是否进入后续计息处理。",
+          status: "observed",
+          sourceRefs: [{
+            path: options.functionSourcePathOverride ?? unit.path,
+            evidenceType: "code",
+            symbol: unit.symbol,
+            startLine: unit.startLine,
+            endLine: unit.endLine,
+            note: "源码静态证据，尚非生产运行观察。",
+          }],
+          relatedIds: [],
+          openQuestions: ["尚无生产运行记录，未证明该路径在生产中的实际覆盖。"],
+        }] : [];
+        return {
+          text: JSON.stringify({
+            summary: unit.kind === "function"
+              ? "该函数按当前源码执行账户状态检查和后续处理判断。"
+              : "该模块上下文没有独立的业务执行逻辑。",
+            businessItems,
+          }),
+          provider: "tencent", model: "test-model", durationMs: 1,
+        };
+      }
       return { text: response, provider: "tencent", model: "test-model", durationMs: 1 };
     },
   };
@@ -205,10 +243,13 @@ test("生成五项 AS-IS 业务 artifacts，校验 Enhanced Markdown 和来源�
     for (const [name, value] of Object.entries(result.artifacts)) {
       await writeArtifact(root, name, value);
     }
+    await writeArtifact(root, "BUSINESS_FUNCTIONS.json", result.functionManifestText);
     await writeArtifact(root, "BUSINESS_ARTIFACTS.json", JSON.stringify(result.manifest, null, 2) + "\n");
     const verified = await verifyBusinessArtifacts(root);
     assert.equal(verified.manifestDigest.length, 64);
-    assert.equal(Object.keys(verified.artifactDigests).length, 5);
+    assert.equal(Object.keys(verified.artifactDigests).length, 6);
+    assert.equal(result.functionManifest.stats.units, 2);
+    assert.equal(result.functionManifest.businessItems.length, 1);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -229,6 +270,7 @@ test("任一业务 artifact 被修改后，manifest 校验失败", async () => {
     for (const [name, value] of Object.entries(result.artifacts)) {
       await writeArtifact(root, name, value);
     }
+    await writeArtifact(root, "BUSINESS_FUNCTIONS.json", result.functionManifestText);
     await writeArtifact(root, "BUSINESS_ARTIFACTS.json", JSON.stringify(result.manifest, null, 2) + "\n");
     await writeArtifact(root, "BUSINESS_CONTEXT.md", result.artifacts["BUSINESS_CONTEXT.md"] + "\n修改后内容\n");
     await assert.rejects(verifyBusinessArtifacts(root), /已在业务反向工程生成后发生变化/);
@@ -241,16 +283,52 @@ test("LLM 引用清点范围外的源码路径时，业务分析失败", async (
   const root = await mkdtemp(join(tmpdir(), "legacy-business-invalid-ref-"));
   try {
     const snapshot = await prepareWorkspace(root);
-    const output = JSON.parse(makeJsonOutput()) as {
-      businessItems: Array<{ sourceRefs: Array<{ path: string }> }>;
-    };
-    output.businessItems[0]!.sourceRefs[0]!.path = "src/not-in-inventory.cbl";
     const config: AppConfig = { provider: "tencent", model: "test-model", timeoutMs: 10_000 };
     await assert.rejects(
       createBusinessReverseEngineeringArtifacts(root, snapshot, makeAst(), makeEntities(),
-        makeProvider(JSON.stringify(output)), config),
-      /引用了清点范围之外的路径/,
+        makeProvider(makeJsonOutput(), { functionSourcePathOverride: "src/not-in-inventory.cbl" }), config),
+      /只能引用本单元的来源文件/,
     );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
+test("Business Function 增量缓存只重新抽取发生变化的函数单元", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-business-functions-incremental-"));
+  try {
+    let snapshot = await prepareWorkspace(root);
+    const functionCalls: string[] = [];
+    const provider = makeProvider(makeJsonOutput(), { functionCalls });
+    const config: AppConfig = { provider: "tencent", model: "test-model", timeoutMs: 10_000 };
+
+    const first = await createBusinessReverseEngineeringArtifacts(
+      root, snapshot, makeAst(), makeEntities(), provider, config,
+    );
+    const firstCalls = functionCalls.length;
+    assert.equal(first.functionManifest.stats.generated, 2);
+    assert.equal(first.functionManifest.stats.reused, 0);
+
+    const second = await createBusinessReverseEngineeringArtifacts(
+      root, snapshot, makeAst(), makeEntities(), provider, config,
+    );
+    assert.equal(functionCalls.length, firstCalls, "相同源码与依赖指纹应全部复用，不应重复调用模型");
+    assert.equal(second.functionManifest.stats.generated, 0);
+    assert.equal(second.functionManifest.stats.reused, 2);
+
+    await writeFile(join(root, "src", "interest.cbl"),
+      "CHECK-ACCOUNT.\nIF ACCOUNT-STATUS = 'B'\nPERFORM CALCULATE-INTEREST\n", "utf8");
+    snapshot = await makeSnapshot(root);
+    await writeArtifact(root, "discovery.json", JSON.stringify(snapshot));
+    const third = await createBusinessReverseEngineeringArtifacts(
+      root, snapshot, makeAst(), makeEntities(), provider, config,
+    );
+    assert.equal(functionCalls.length, firstCalls + 1, "只变更函数体时，模块上下文和 README 单元应继续复用");
+    assert.equal(third.functionManifest.stats.generated, 1);
+    assert.equal(third.functionManifest.stats.reused, 1);
+    assert.equal(third.functionManifest.businessItems.length, 1);
+    assert.match(third.functionManifest.businessItems[0]!.id, /^BF-[a-f0-9]{18}:account-interest-condition$/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
