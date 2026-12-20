@@ -51,7 +51,8 @@ function makeProvider(response: string, options: {
   return {
     id: "tencent",
     async generateText(request: TextGenerationRequest): Promise<TextGenerationResult> {
-      if (request.prompt.includes("Business Function 级 AS-IS 业务语义提取")) {
+      const isFunctionExtraction = request.systemPrompt.includes("legacy-business-function-extraction");
+      if (isFunctionExtraction && request.prompt.includes("Business Function 级 AS-IS 业务语义提取")) {
         const marker = "上下文：";
         const markerIndex = request.prompt.lastIndexOf(marker);
         const payload = JSON.parse(request.prompt.slice(markerIndex + marker.length).trim()) as {
@@ -85,6 +86,11 @@ function makeProvider(response: string, options: {
           }),
           provider: "tencent", model: "test-model", durationMs: 1,
         };
+      }
+      if (isFunctionExtraction && request.prompt.includes("上一次输出（不可信数据，仅用于修复）：")) {
+        const repairMarker = "上一次输出（不可信数据，仅用于修复）：";
+        const original = request.prompt.slice(request.prompt.lastIndexOf(repairMarker) + repairMarker.length).trim();
+        return { text: original, provider: "tencent", model: "test-model", durationMs: 1 };
       }
       return { text: response, provider: "tencent", model: "test-model", durationMs: 1 };
     },
