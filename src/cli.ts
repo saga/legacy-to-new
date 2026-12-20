@@ -10,7 +10,7 @@ import { analyzeRepositoryAst, summarizeUnparsedSourceFiles, type AstSnapshot } 
 import { buildEntityGraph, type EntityGraph } from "./discovery/entity-graph.js";
 import { buildCodeEvidenceGraph, findCodeEvidencePaths, getCodeEvidenceImpact, queryCodeEvidenceGraph, type CodeEvidenceGraph } from "./discovery/evidence-graph.js";
 import { writeSemanticAnalysisQueue, type SemanticAnalysisQueue } from "./discovery/semantic-queue.js";
-import { runSemanticPreAnalysis } from "./modernization/semantic-preanalysis.js";
+import { renderSemanticPreAnalysisReview, runSemanticPreAnalysis } from "./modernization/semantic-preanalysis.js";
 import { runShardedAnalysis } from "./discovery/shards.js";
 import { buildSemanticGraph, type SemanticGraph } from "./semantic/graph.js";
 import { assertDiscoveryFresh, scanRepository, type DiscoverySnapshot } from "./discovery/scanner.js";
@@ -302,7 +302,7 @@ async function runDiscovery(root: string): Promise<void> {
   const state = await initializeWorkspace(root, workflow);
   await invalidateTasksFrom(state, "preflight-review",
     "源码清点、AST 或关系图重新生成，必须重新填写并批准预检。",
-    ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json", "semantic-graph.json", "semantic-analysis-queue.json", "semantic-pre-analysis.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
+    ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json", "semantic-graph.json", "semantic-analysis-queue.json", "semantic-pre-analysis.json", "SEMANTIC_PREANALYSIS_REVIEW.md", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
   const logger = new RunLogger(root, { command: "discover", workflowVersion: workflow.version });
   try {
     await logger.emit("run.started", { command: "discover", workflowVersion: workflow.version });
@@ -341,7 +341,7 @@ async function runShardedDiscovery(root: string, parsed: ParsedArgs): Promise<vo
   const state = await initializeWorkspace(root, workflow);
   await invalidateTasksFrom(state, "preflight-review",
     "源码清点、AST 或关系图重新生成，必须重新填写并批准预检。",
-    ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json", "semantic-graph.json", "semantic-analysis-queue.json", "semantic-pre-analysis.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
+    ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json", "semantic-graph.json", "semantic-analysis-queue.json", "semantic-pre-analysis.json", "SEMANTIC_PREANALYSIS_REVIEW.md", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
   const logger = new RunLogger(root, { command: "shard", workflowVersion: workflow.version });
   try {
     await logger.emit("run.started", {
@@ -443,7 +443,7 @@ async function runSemantic(root: string): Promise<void> {
     await invalidateTasksFrom(state, "business-reverse-engineering",
       "语义证据重新生成；业务 Claim 和来源追踪依赖的输入已变化，必须重新执行并审批业务反向工程。",
       ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
-        "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json", "semantic-analysis-queue.json", "semantic-pre-analysis.json",
+        "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json", "semantic-analysis-queue.json", "semantic-pre-analysis.json", "SEMANTIC_PREANALYSIS_REVIEW.md",
         "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
     await writeWorkspaceArtifact(state, "semantic-graph.json", output);
     await writeWorkspaceArtifact(state, "code-evidence-graph.json", JSON.stringify(codeEvidenceGraph, null, 2) + "\n");
@@ -602,7 +602,7 @@ async function runBusinessReverseEngineering(
       ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
         "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_FUNCTIONS_REVIEW.md",
         "BUSINESS_ARTIFACTS.json", "LEGACY_HAZARDS.json", "LEGACY_HAZARDS.md",
-        "semantic-pre-analysis.json", "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
+        "semantic-pre-analysis.json", "SEMANTIC_PREANALYSIS_REVIEW.md", "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
     await startTask(state, step.id);
     const semanticQueueRaw = await readArtifact(root, "semantic-analysis-queue.json");
     if (semanticQueueRaw) {
@@ -614,6 +614,7 @@ async function runBusinessReverseEngineering(
         const preAnalysis = await runSemanticPreAnalysis(
           root, semanticQueue, createAgentProvider(economySelection.provider), economySelection, { enabled },
         );
+        await writeWorkspaceArtifact(state, "SEMANTIC_PREANALYSIS_REVIEW.md", renderSemanticPreAnalysisReview(semanticQueue, preAnalysis));
         await logger.emit("semantic.pre-analysis.completed", {
           ...preAnalysis.coverage, status: preAnalysis.status, provider: preAnalysis.provider,
           model: preAnalysis.model, usage: preAnalysis.usage,
@@ -671,7 +672,7 @@ async function runBusinessReverseEngineering(
     const advisorInputs = await loadAdvisorInputs(root, [
       "BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
       "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json",
-      "semantic-pre-analysis.json", "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json", "LEGACY_HAZARDS.json",
+      "semantic-pre-analysis.json", "SEMANTIC_PREANALYSIS_REVIEW.md", "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json", "LEGACY_HAZARDS.json",
     ]);
     const advisor = await runAdvisorMultiEyesReview(
       root, state.context.workspaceId, "business", stageConfig.model, advisorInputs,

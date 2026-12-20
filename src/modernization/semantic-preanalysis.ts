@@ -208,7 +208,7 @@ export async function runSemanticPreAnalysis(
     const result = results.get(packet.id);
     if (result) packets.push(result);
     else packets.push({
-      packetId: packet.id, status: "skipped", cacheHit: false, requiresStrongReview: true, cacheKey: cacheKey(packet, selection),
+      packetId: packet.id, status: "skipped", cacheHit: false, requiresStrongReview: false, cacheKey: cacheKey(packet, selection),
       error: enabled ? "超出本轮 pre-analysis packet 上限。" : "语义预分析已禁用或未配置 economy model。",
     });
   }
@@ -240,4 +240,60 @@ export async function runSemanticPreAnalysis(
   };
   await writeWorkspaceFile(root, "semantic-pre-analysis.json", JSON.stringify(run, null, 2) + "\n");
   return run;
+}
+
+
+/** Compact hand-off for the strong Advisor; skipped packets remain pending, not escalated. */
+export function renderSemanticPreAnalysisReview(
+  queue: SemanticAnalysisQueue,
+  run: SemanticPreAnalysisRun,
+): string {
+  const packetById = new Map(queue.packets.map((packet) => [packet.id, packet]));
+  const escalation = run.packets.filter((item) => item.requiresStrongReview);
+  const lines = [
+    "# Semantic Pre-analysis Review",
+    "",
+    "> 本文件是待审核候选，不是业务事实、生产观察或审批结论。",
+    "",
+    "- 状态：" + run.status,
+    "- 模型：" + run.provider + " / " + run.model + "（" + run.modelProfile + "）",
+    "- 候选：" + run.coverage.queuedPackets,
+    "- 已处理：" + run.coverage.completedPackets,
+    "- 缓存命中：" + run.coverage.cacheHits,
+    "- 待升级审核：" + escalation.length,
+    "- 未处理：" + run.coverage.skippedPackets,
+    "- 实际 token usage：" + (run.usage.actualUsageAvailable
+      ? "input " + run.usage.inputTokens + " / output " + run.usage.outputTokens
+      : "provider 未返回；估算 input " + run.usage.estimatedInputTokens),
+    "",
+    "## 需要强模型 / Advisor 复核",
+    "",
+  ];
+  if (!escalation.length) lines.push("当前没有已分类的升级候选。未处理项仍保留在 semantic-analysis-queue.json，不代表已排除风险。");
+  for (const result of escalation.slice(0, 120)) {
+    const packet = packetById.get(result.packetId);
+    const finding = result.finding;
+    lines.push(
+      "### " + result.packetId,
+      "",
+      "- 类型：" + (packet?.kind ?? "unknown"),
+      "- 状态：" + result.status,
+      "- 判断：" + (finding?.assessment ?? "unknown") + " / " + (finding?.confidence ?? "unknown"),
+      "- 摘要：" + (finding?.summary ?? result.error ?? "未得到有效判断"),
+      "- 节点：" + (finding?.evidenceNodeIds.join(", ") || "无"),
+      "- 关系：" + (finding?.evidenceEdgeIds.join(", ") || "无"),
+      "- 来源：" + (finding?.sourceRefs.map((item) => item.path + ":" + item.line).join(", ") || "无"),
+      "- 待确认：" + (finding?.openQuestions.join("；") || "无"),
+      "",
+    );
+  }
+  if (escalation.length > 120) lines.push("其余升级候选：" + (escalation.length - 120) + " 项，见 semantic-pre-analysis.json。");
+  lines.push(
+    "## 处理约束",
+    "",
+    "- economy 模型的判断只用于分类和定位，不构成 confirmed / observed。",
+    "- Advisor 必须回到引用的源码行、静态关系和其它原始证据进行独立核验。",
+    "- 跳过、失败、unknown 或无引用结果不得被解释为没有调用、没有依赖或没有业务行为。",
+  );
+  return lines.join("\n") + "\n";
 }
