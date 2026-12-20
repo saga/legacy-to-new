@@ -222,6 +222,52 @@ function ensureMarkdownMetadata(markdown: string, title: string, revision: strin
     "**生成时间：** " + new Date().toISOString() + "\n";
 }
 
+function appendBusinessFunctionGaps(markdown: string, manifest: BusinessFunctionManifest): string {
+  const lines = [
+    "",
+    "## Business Function 增量提取状态",
+    "",
+    "| 指标 | 数量 |",
+    "|---|---:|",
+    "| 单元总数 | " + manifest.stats.units + " |",
+    "| 本次新抽取 | " + manifest.stats.generated + " |",
+    "| 缓存复用 | " + manifest.stats.reused + " |",
+    "| 超长未抽取 | " + manifest.stats.skippedLarge + " |",
+    "| 删除 / 重命名候选 | " + manifest.stats.removed + " |",
+    "| AST 未解析旧单元 | " + manifest.stats.unresolvedPrevious + " |",
+    "",
+    "本节是静态抽取覆盖状态，不代表这些函数在生产环境实际执行。",
+  ];
+  const skipped = manifest.units.filter((unit) => unit.status === "skipped-large");
+  if (skipped.length) {
+    lines.push("", "### 超长单元（需要拆分或专项分析）", "");
+    for (const unit of skipped.slice(0, 300)) {
+      lines.push("- " + unit.id + " — " + unit.path + (unit.symbol ? "#" + unit.symbol : "") +
+        "；超过单元输入上限，未完成业务提取。");
+    }
+    if (skipped.length > 300) lines.push("- 其余 " + (skipped.length - 300) + " 个单元见 BUSINESS_FUNCTIONS.json。");
+  }
+  if (manifest.removedUnits.length) {
+    lines.push("", "### 删除、重命名或范围变化候选", "");
+    for (const unit of manifest.removedUnits.slice(0, 300)) {
+      lines.push("- " + unit.id + " — " + unit.path + (unit.symbol ? "#" + unit.symbol : "") +
+        "；" + unit.reason);
+    }
+    if (manifest.removedUnits.length > 300) lines.push("- 其余 " + (manifest.removedUnits.length - 300) + " 项见 BUSINESS_FUNCTIONS.json。");
+  }
+  if (manifest.unresolvedPreviousUnits.length) {
+    lines.push("", "### AST 未解析导致的历史单元不确定项", "");
+    for (const unit of manifest.unresolvedPreviousUnits.slice(0, 300)) {
+      lines.push("- " + unit.id + " — " + unit.path + (unit.symbol ? "#" + unit.symbol : "") +
+        "；" + unit.reason);
+    }
+    if (manifest.unresolvedPreviousUnits.length > 300) {
+      lines.push("- 其余 " + (manifest.unresolvedPreviousUnits.length - 300) + " 项见 BUSINESS_FUNCTIONS.json。");
+    }
+  }
+  return markdown.trimEnd() + "\n" + lines.join("\n") + "\n";
+}
+
 function ensureBusinessLogicMetadata(markdown: string, revision: string, fingerprint: string): string {
   const body = markdown.trim();
   if (body.startsWith("---")) return body + "\n";
@@ -316,6 +362,7 @@ function buildTraceability(
   analysisFingerprint: string,
   intent: string | undefined,
   preflight: string | undefined,
+  functionManifest: BusinessFunctionManifest,
 ): Record<string, unknown> {
   const classifications = new Map(extraction.sourceClassifications.map((item) => [item.path, item]));
   const linkedByPath = new Map<string, string[]>();
@@ -363,6 +410,17 @@ function buildTraceability(
       ...item,
       disposition: "preserve-by-default",
     })),
+    businessFunctionExtraction: {
+      stats: functionManifest.stats,
+      units: functionManifest.units.map((unit) => ({
+        id: unit.id, path: unit.path, kind: unit.kind, symbol: unit.symbol,
+        startLine: unit.startLine, endLine: unit.endLine,
+        inputFingerprint: unit.inputFingerprint, resultDigest: unit.resultDigest,
+        status: unit.status, businessItemIds: unit.businessItemIds,
+      })),
+      removedUnits: functionManifest.removedUnits,
+      unresolvedPreviousUnits: functionManifest.unresolvedPreviousUnits,
+    },
     sourceFiles,
     unmappedSourcePaths: sourceFiles.filter((item) => item.mappingStatus === "unmapped").map((item) => item.path),
     unknownSourcePaths: sourceFiles.filter((item) => item.mappingStatus === "unknown").map((item) => item.path),
@@ -566,7 +624,7 @@ export async function createBusinessReverseEngineeringArtifacts(
   }
 
   const traceability = buildTraceability(
-    snapshot, extraction, sourceRevision, analysisFingerprint, intent, preflight,
+    snapshot, extraction, sourceRevision, analysisFingerprint, intent, preflight, functionExtraction.manifest,
   );
   const artifacts: BusinessArtifactSet = {
     "BUSINESS_CONTEXT.md": ensureMarkdownMetadata(
@@ -578,7 +636,8 @@ export async function createBusinessReverseEngineeringArtifacts(
       extraction.businessScenariosMarkdown, "当前业务行为场景", sourceRevision, analysisFingerprint,
     ),
     "BUSINESS_GAPS.md": ensureMarkdownMetadata(
-      extraction.businessGapsMarkdown, "业务理解缺口", sourceRevision, analysisFingerprint,
+      appendBusinessFunctionGaps(extraction.businessGapsMarkdown, functionExtraction.manifest),
+      "业务理解缺口", sourceRevision, analysisFingerprint,
     ),
   };
   await assertDiscoveryFresh(rootPath, snapshot);
