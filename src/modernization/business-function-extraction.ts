@@ -309,15 +309,19 @@ async function planUnits(
     const moduleBody = formatLines(moduleSource);
     const moduleKey = file.path + "#module-context";
     const moduleId = makeStableUnitId(moduleKey);
+    // 函数体与行号属于函数单元；模块指纹只记录函数范围之外的实际内容。
+    // 这样某个函数增删行不会仅因占位空行数量变化而触发全文件函数缓存失效。
+    const moduleResidualContent = lines
+      .filter((_line, index) => !coveredLines.has(index + 1))
+      .map((line) => redactSensitiveValues(line));
     const moduleContextFingerprint = sha256(JSON.stringify({
       path: file.path,
       language: file.language,
       status: parsed?.status ?? "unparsed",
-      source: moduleBody,
+      source: moduleResidualContent,
       imports: importSpecifiers,
       symbols: symbols.map((symbol) => ({
         name: symbol.qualifiedName, kind: symbol.kind,
-        startLine: symbol.startLine, endLine: symbol.endLine,
       })),
     }));
     moduleFingerprints.set(file.path, moduleContextFingerprint);
