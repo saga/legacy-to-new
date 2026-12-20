@@ -120,6 +120,8 @@ transform cpp 在仓库根目录存在 compile_commands.json 时会自动运行 
 
 ## 现代化策略：保真迁移与业务驱动重写
 
+业务与领域需求反向工程是以下所有路径的共同前置条件。无论最终选择保真 1:1 转换、业务驱动重写还是混合方式，都必须先生成并审核 `BUSINESS_CONTEXT.md`、`BUSINESS_LOGIC.md`、`BUSINESS_TRACEABILITY.json`、`BUSINESS_SCENARIOS.md` 和 `BUSINESS_GAPS.md`。路径选择决定如何改变或保留系统，不决定是否需要理解系统。详细产物和门禁见 [ADR-0010](adr/0010-mandatory-business-reverse-engineering.md)。
+
 项目不以全系统 1:1 语法转换为默认目标，也不允许只凭业务规格从零重写而丢失真实程序语义。采用按模块或业务边界选择的双轨策略：
 
 - **保真迁移轨道**：适用于短期兼容、底层算法、协议、数值计算、文件格式及外部接口。以编译器语义和 ProgramIR 为基准，尽量保持数据表示、执行顺序、异常、副作用和边界行为；有 ABI 兼容要求时保留原生边界。
