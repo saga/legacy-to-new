@@ -863,8 +863,9 @@ export async function extractBusinessFunctions(
       units: units.length, generated, reused, skippedLarge,
       removed: removedUnits.length, unresolvedPrevious: unresolvedPreviousUnits.length,
       businessItems: items.length,
-      status: skippedLarge || unresolvedPreviousUnits.length || snapshot.truncated || ast.truncated ||
-        ast.coverage?.status === "partial"
+      status: skippedLarge || unresolvedPreviousUnits.length ||
+        manifestUnits.some((unit) => unit.key.includes("#segment-")) ||
+        snapshot.truncated || ast.truncated || ast.coverage?.status === "partial"
         ? "partial" : "complete",
     },
     units: manifestUnits,
