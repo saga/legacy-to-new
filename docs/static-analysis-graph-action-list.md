@@ -104,7 +104,7 @@
 - [x] H-05 检查 main CI run 50628755106：build 成功，测试 71 项中 69 项通过、2 项失败；失败为 Advisor transform snapshot 测试 JSON fixture 换行错误，以及 batch audit 测试把字面反斜杠-n 当作换行分隔符。
 - [x] H-06 修复上述两个测试 fixture（仅修正测试中的换行字面量，不改变生产逻辑）。
 - [x] H-07 本 Action List 与测试修复提交到 main（commit `eeeaef081a5466e2d52e174d147b345a0dc4819a`）。
-- [x] H-08 前一轮修复提交 `72c48ef` 的 CI run #610 已通过；本轮新增图代码的 CI 仍需单独验证。
+- [~] H-08 前一轮修复提交 `72c48ef` 的 CI run #610 已通过；本轮 evidence graph 路径/CLI、分片图合并及缓存指纹改动正在 CI #623 及后续最新 main run 验证。此前 #616–#622 的失败均由本轮中间提交中的 CLI 转义或类型导入问题导致，已在后续 main 提交修复，不能作为当前 HEAD 的通过证据。
 - [ ] H-09 真实仓库运行静态分析+Haiku 前置分析 A/B，量化 token/成本与业务识别质量。
 
 ## 本轮审计结论

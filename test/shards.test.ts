@@ -28,6 +28,7 @@ test("主机仓库无 AST 分片时仍记录未解析源码覆盖信息", async 
     assert.equal(result.ast.coverage?.status, "partial");
     assert.equal(result.ast.coverage?.discoveredSourceFiles, 3);
     assert.equal(coverage.inventoryFiles, 3);
+    assert.equal(result.entities.entities.filter((entity) => entity.type === "file").length, 3);
     if (hasCobolGrammar) {
       assert.equal(result.manifest.shardCount, 1);
       assert.equal(result.ast.analyzedFiles, 1);
