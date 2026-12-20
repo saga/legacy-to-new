@@ -112,7 +112,7 @@ npm run dev -- cpp-semantic /path/to/repository src/main.cpp --compilation-datab
 npm run dev -- cpp-semantic /path/to/repository src/main.cpp --command-index 1
 ~~~
 
-语义快照写入 .legacy-modernization/evidence/ast/cpp-clang-semantic.json，包含编译命令指纹、诊断、类/基类/成员摘要，以及构造器、析构器、虚函数、指针/引用、模板、动态分配、range-based for 和宏展开位置等特征计数。同一翻译单元存在多个编译变体时必须显式选择 --command-index，避免错误宏定义或目标平台参数污染分析结果。
+语义快照写入 .legacy-modernization/evidence/ast/cpp-clang-semantic.json，包含编译命令指纹、诊断、类/基类/成员摘要，以及构造器、析构器、虚函数、指针/引用、模板、动态分配、range-based for 和宏展开位置等特征计数。同一翻译单元存在多个编译变体时必须显式选择 --command-index，避免错误宏定义或目标平台参数污染分析结果。 特征计数覆盖整个翻译单元 AST，可能包含被包含头文件和模板实例化内容，不可直接当作主源文件专属计数。
 
 transform cpp 在仓库根目录存在 compile_commands.json 时会自动运行 Clang 语义分析；也可用 --compilation-database 指定其他路径。Clang 解析失败会阻断生成。未提供编译数据库时仍可运行受限 Tree-sitter 试点，但验证报告会将编译器级语义检查标记为 not-run。
 
