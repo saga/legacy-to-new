@@ -464,7 +464,12 @@ async function runBusinessReverseEngineering(
     }
     await writeWorkspaceArtifact(state, "BUSINESS_ARTIFACTS.json",
       JSON.stringify(result.manifest, null, 2) + "\n");
-    await completeTask(state, step.id);
+    await completeTask(state, step.id, result.manifest.coverage.status === "partial"
+      ? {
+          status: "partial",
+          note: "业务反向工程输入存在抽样或覆盖限制；请在审批时检查 BUSINESS_ARTIFACTS.json 的 coverage 和 BUSINESS_GAPS.md。",
+        }
+      : {});
     await logger.emit("artifact.written", {
       artifacts: Object.keys(result.artifacts),
       manifest: ".legacy-modernization/BUSINESS_ARTIFACTS.json",
@@ -475,7 +480,10 @@ async function runBusinessReverseEngineering(
     await logger.emit("stage.completed", { stage: step.id });
     await logger.emit("run.completed", { durationMs: Date.now() - startedAt,
       logPath: ".legacy-modernization/" + logger.path });
-    console.log("五项业务 artifacts 已生成并通过结构校验。");
+    console.log("五项业务 artifacts 已生成并通过结构校验；覆盖状态：" + result.manifest.coverage.status);
+    if (result.manifest.coverage.status === "partial") {
+      console.log("注意：本次模型上下文或静态证据存在抽样限制，不能将结果视为全量业务理解。请先检查 BUSINESS_ARTIFACTS.json 和 BUSINESS_GAPS.md。");
+    }
     console.log("请审阅后执行 npm run dev -- approve business " + root + "。");
     console.log("运行日志：" + resolve(root, ".legacy-modernization", logger.path));
   } catch (error) {
