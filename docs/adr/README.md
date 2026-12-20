@@ -14,3 +14,5 @@
 
 新增决策时，复制相邻编号并记录背景、决策、替代方案、后果和状态。不要覆盖已接受 ADR 的历史结论；后续变化应新增 ADR 并注明取代关系。
 | [ADR-0008](0008-markdown-business-logic-specification.md) | 内嵌 Markdown 业务逻辑规格、Claim/Evidence IR 与人工审核门禁 | 已接受 |
+
+| [ADR-0009](0009-dual-track-modernization-and-clang-semantic-frontend.md) | 保真迁移与业务驱动重写双轨策略、Clang 语义前端 | 已接受 |
