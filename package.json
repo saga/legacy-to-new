@@ -16,7 +16,10 @@
     "test": "node --import tsx src/parsers/cobol/prepare.ts && node --import tsx --test test/*.test.ts",
     "verify": "npm run build && npm test",
     "benchmark:large-repo": "node --import tsx scripts/benchmark-large-repository.ts",
-    "start": "node --import tsx src/parsers/cobol/prepare.ts && node --env-file-if-exists=.env dist/cli.js"
+    "start": "node --import tsx src/parsers/cobol/prepare.ts && node --env-file-if-exists=.env dist/cli.js",
+    "test:extended": "node --import tsx src/parsers/cobol/prepare.ts && node --import tsx --test test/extended/*.test.ts",
+    "test:all": "npm run test && npm run test:extended",
+    "verify:all": "npm run build && npm run test:all"
   },
   "dependencies": {
     "@microsoft/copilot-sdk": "2.0.16",
