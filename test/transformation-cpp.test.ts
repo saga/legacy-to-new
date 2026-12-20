@@ -120,9 +120,9 @@ test("if/else、计数 for、while、赋值与嵌套 return 进入统一递归�
   ].join("\n");
   const java = await generateCppDataModel(cppSource, "calculator.hpp", "java");
   const javaCode = java.changes.files[0]!.content;
-  assert.match(javaCode, /for \\(int i = 0;/);
+  assert.ok(javaCode.includes("for (int i = 0;"));
   assert.ok(javaCode.includes("if (((i % 2) == 0))"));
-  assert.match(javaCode, /else \\{/);
+  assert.ok(javaCode.includes("else {"));
   assert.ok(javaCode.includes("while ((result < 10))"));
   assert.ok(javaCode.includes("result += i"));
   const method = java.ir.declarations[0]!.methods[0]!;
@@ -133,9 +133,9 @@ test("if/else、计数 for、while、赋值与嵌套 return 进入统一递归�
 
   const python = await generateCppDataModel(cppSource, "calculator.hpp", "python");
   const pythonCode = python.changes.files[0]!.content;
-  assert.match(pythonCode, /for i in range\\(0, limit, 1\\):/);
+  assert.ok(pythonCode.includes("for i in range(0, limit, 1):"));
   assert.ok(pythonCode.includes("if ((i % 2) == 0):"));
-  assert.match(pythonCode, /else:/);
+  assert.ok(pythonCode.includes("else:"));
   assert.ok(pythonCode.includes("while (result < 10):"));
   assert.ok(pythonCode.includes("result += i"));
 });
