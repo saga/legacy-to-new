@@ -3,7 +3,9 @@
  * 自由格式行保持原样；续行文本保留，供语法层与后续源格式规则识别。
  */
 export function prepareCobolSource(source: string): string {
-  return source.replace(/^([ 0-9]{6})([ */Dd-]?)(.*)$/gm,
+  // END-EXEC 转成等长、独立的解析标记，避免被嵌入式语言 token 循环拆成多个词法单元。
+  const canonicalSource = source.replace(/\\bEND-EXEC\\b/gi, "END!EXEC");
+  return canonicalSource.replace(/^([ 0-9]{6})([ */Dd-]?)(.*)$/gm,
     (line: string, sequence: string, indicator: string, body: string) => {
       if (!/^[ 0-9]{6}$/.test(sequence) || indicator === "") return line;
       if (indicator === "*" || indicator === "/" || indicator === "D" || indicator === "d") {

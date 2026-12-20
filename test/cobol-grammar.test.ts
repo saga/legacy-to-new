@@ -22,7 +22,11 @@ test("自有 COBOL WASM 可由当前 web-tree-sitter 加载并解析样例", {
   try {
     for (const name of ["hello.cbl", "copy-replacing.cbl", "embedded-sql.cbl"]) {
       const source = await readFile(resolve(fixtureRoot, name), "utf8");
-      const tree = parser.parse(prepareCobolSource(source));
+      const prepared = prepareCobolSource(source);
+      if (name === "embedded-sql.cbl") {
+        assert.ok(prepared.includes("END!EXEC"), "嵌入式语言结束标记应转换为等长独立 token");
+      }
+      const tree = parser.parse(prepared);
       assert.ok(tree, name + " 应生成语法树");
       try {
         assert.equal(tree.rootNode.hasError, false, name + " 不应包含语法错误：" + tree.rootNode.toString());

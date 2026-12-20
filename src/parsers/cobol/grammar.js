@@ -196,13 +196,13 @@ module.exports = grammar({
       repeat($._exec_token),
       $.exec_end,
     ),
-    exec_end: ($) => token(prec(4, /END-EXEC/i)),
+    exec_end: ($) => token(prec(20, /END!EXEC/i)),
 
     _exec_token: ($) => choice(
       $.exec_identifier, $.literal, $.integer, $.operator, $.punctuation, "(", ")", $.exec_other,
     ),
     exec_identifier: ($) => token(prec(1, /[A-Za-z_][A-Za-z0-9_]*/)),
-    exec_other: ($) => token(prec(-2, /[^\s.'"]+/)),
+    exec_other: ($) => token(prec(-2, /[@#$%?&]/)),
 
     compiler_directive: ($) => choice(
       kw("CBL"), kw("PROCESS"), kw(">>SOURCE"), kw(">>DEFINE"), kw(">>IF"), kw(">>END-IF"),

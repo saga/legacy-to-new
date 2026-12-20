@@ -217,11 +217,11 @@ function isJcl(file: ScannedFile): boolean {
 }
 
 const LOGICAL_NODE_KINDS = new Set<SemanticNodeKind>([
-  "service", "package", "table", "file_resource", "queue", "job", "program", "copybook", "external",
+  "service", "package", "table", "database", "file_resource", "queue", "job", "program", "copybook", "external",
   "screen", "transaction", "pcb", "ims_segment",
 ]);
 const UPPERCASE_IDENTITY_KINDS = new Set<SemanticNodeKind>([
-  "table", "file_resource", "queue", "job", "program", "copybook",
+  "table", "database", "file_resource", "queue", "job", "program", "copybook",
   "screen", "transaction", "pcb", "ims_segment",
 ]);
 const SQL_RESERVED_WORDS = new Set([
