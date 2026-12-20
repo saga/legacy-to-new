@@ -180,6 +180,8 @@ test("Advisor 达到批次数硬上限时保留人工决策门禁并记录未提
       root, "workspace-advisor-budget", "business", "fallback-model",
       [{ path: ".legacy-modernization/LARGE.md", content }],
     );
+    assert.equal(record.status, "partial",
+      "即使已提交的批次全部成功，因硬上限未审查的证据也不能标记为 completed");
     assert.equal(record.contextTruncated, true);
     assert.equal(record.contextChunks.total, 2);
     assert.equal(record.contextChunks.submitted, 1);
