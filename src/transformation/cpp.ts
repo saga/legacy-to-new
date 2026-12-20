@@ -260,7 +260,7 @@ function parseMethod(
   };
 }
 
-function parseCppFile(unit: CppSourceUnit): ParsedCppFile {
+async function parseCppFile(unit: CppSourceUnit): Promise<ParsedCppFile> {
   return withCppSyntaxTree(unit.source, (root) => {
     const classes = descendants(root, (node) => node.type === "class_specifier" || node.type === "struct_specifier");
     const declarations: RawDeclaration[] = [];

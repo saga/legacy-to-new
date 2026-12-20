@@ -190,13 +190,19 @@ export const ProgramFieldIRSchema = z.object({
   visibility: z.enum(["public", "protected", "private"]).optional(),
   source: SourceLocationSchema,
 });
-export const ProgramExpressionIRSchema = z.object({
+export type ProgramFieldIR = z.infer<typeof ProgramFieldIRSchema>;
+export interface ProgramExpressionIR {
+  kind: "identifier" | "literal" | "binary" | "unary" | "member" | "call" | "parenthesized" | "unsupported";
+  value?: string;
+  operator?: string;
+  children: ProgramExpressionIR[];
+}
+export const ProgramExpressionIRSchema: z.ZodType<ProgramExpressionIR> = z.object({
   kind: z.enum(["identifier", "literal", "binary", "unary", "member", "call", "parenthesized", "unsupported"]),
   value: z.string().optional(),
   operator: z.string().optional(),
-  children: z.array(z.lazy(() => ProgramExpressionIRSchema)).default([]),
+  children: z.array(z.lazy((): z.ZodType<ProgramExpressionIR> => ProgramExpressionIRSchema)).default([]),
 });
-export type ProgramExpressionIR = z.infer<typeof ProgramExpressionIRSchema>;
 
 export const ProgramStatementIRSchema = z.object({
   kind: z.enum(["return", "expression", "if", "for", "while", "switch", "throw", "break", "continue", "other"]),
@@ -242,6 +248,7 @@ export const ProgramDeclarationIRSchema = z.object({
   fields: z.array(ProgramFieldIRSchema),
   methods: z.array(ProgramMethodIRSchema).default([]),
 });
+export type ProgramDeclarationIR = z.infer<typeof ProgramDeclarationIRSchema>;
 export const ProgramIRSchema = z.object({
   schemaVersion: z.literal(1),
   programName: z.string().min(1),

@@ -15,7 +15,7 @@ import { createAssessment, createMigrationPlan } from "./modernization/service.j
 import { loadCapabilitySkill, loadWorkflowSkill } from "./skills/loader.js";
 import { readArtifact, readWorkspaceFile, writeWorkspaceFile } from "./storage/artifacts.js";
 import { generateCobolJavaRecord } from "./transformation/cobol-java.js";
-import { generateCppProject } from "./transformation/cpp.js";
+import { generateCppProject, type CppTargetOptions } from "./transformation/cpp.js";
 import { validateGeneratedCode } from "./transformation/validate.js";
 import { parseJsonWithSchema, TransformationConfigSchema, TransformationTargetSchema } from "./contracts/index.js";
 import { describeError, RunLogger } from "./observability/run-logger.js";
@@ -552,7 +552,7 @@ async function runTransform(
   const normalizedPath = normalizedPaths.join(", ");
 
   let targetLanguage: "java" | "python" = "java";
-  let generated: ReturnType<typeof generateCobolJavaRecord> | ReturnType<typeof generateCppDataModel>;
+  let generated: ReturnType<typeof generateCobolJavaRecord> | Awaited<ReturnType<typeof generateCppProject>>;
   if (isCobol) {
     if (targetOverride) throw new Error("当前 COBOL 数据记录试点固定生成 Java，不接受 --target。");
     generated = generateCobolJavaRecord(sourceUnits[0]!.source, normalizedPath);
@@ -564,7 +564,7 @@ async function runTransform(
     const modeTarget = mode === "cpp-java" ? "java" : mode === "cpp-python" ? "python" : undefined;
     const selectedTarget = targetOverride ?? modeTarget ?? config.defaults.cpp;
     targetLanguage = TransformationTargetSchema.parse(selectedTarget);
-    const targetOptions = targetLanguage === "java" ? config.cpp.java : config.cpp.python;
+    const targetOptions: CppTargetOptions = targetLanguage === "java" ? config.cpp.java : config.cpp.python;
     generated = await generateCppProject(sourceUnits, targetLanguage, targetOptions);
   }
 
