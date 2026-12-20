@@ -24,7 +24,7 @@ npm run dev -- shard /path/to/repository
 
 1. 填写 `.legacy-modernization/INTENT.md` 和 `PREFLIGHT.md`。
 2. 执行 `npm run dev -- approve preflight /path/to/repository`。
-3. 执行 `npm run dev -- business /path/to/repository`，先按 AST 函数/过程和文件级残余上下文增量提取 Business Function，再合并生成五项 AS-IS 业务 artifacts；函数级明细与缓存索引另存为 `BUSINESS_FUNCTIONS.json`。
+3. 执行 `npm run dev -- business /path/to/repository`，先按 AST 函数/过程和文件级残余上下文增量提取 Business Function，再合并生成五项 AS-IS 业务 artifacts；函数级明细与缓存索引另存为 `BUSINESS_FUNCTIONS.json`，Advisor 审查摘要为 `BUSINESS_FUNCTIONS_REVIEW.md`。
 4. 检查 RISK_REGISTER.json、UNCERTAINTY_REGISTER.json 和 Advisor 多视角审查。先对每项 critical/high 风险执行 decision risk <ID> accepted|mitigating|resolved <仓库路径> --actor <审阅人> --comment <理由>；风险登记变化后运行 review advisor business <仓库路径> 刷新独立审查，再按报告执行 approve advisor business（若需要）和 approve business。
 5. 执行 `npm run dev -- approve business /path/to/repository`，然后执行 `npm run dev -- assess /path/to/repository`。评估会调用架构、安全和 Critical Reviewer 三个独立 Advisor。
 6. 检查 `advisor-reviews/assessment.json`；若报告要求人工处置，先执行 `approve advisor assessment <仓库路径> --actor <审阅人> --comment <处置理由>`，再执行 `approve assessment`。
