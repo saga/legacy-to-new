@@ -1,6 +1,6 @@
 # legacy-to-new 当前架构图
 
-- 审查基准：```53ea104a965c84967f3ea24242f2278f96107674```（2026-12-20）
+- 审查基准：`b891087ff7e91065ea1194db62bfaab942cc35ad` 的代码实现（2026-12-20）；架构文档随后按 main 最新文档状态更新。
 - 范围：当前 `src/`、`skills/`、工作区存储、Agent 路由、审查/审批与 CLI 命令路径。
 - 说明：这是**现有实现图**，不是目标架构图。虚线表示可选或尚未接入的证据来源；图中没有把未启用的工作流步骤画成已运行能力。
 
@@ -26,9 +26,9 @@ flowchart TB
 
   subgraph business["业务反向工程层"]
     hazard["Legacy Hazard Audit<br/>条件编译 / 未引用候选 / 文档漂移等"]
-    planner["Business Function Planner<br/>AST 函数 + module-context"]
-    unitPool["单元抽取池<br/>最多 3 个并发请求"]
-    unitCache[("Function Checkpoints<br/>shards/business-functions/")]
+    planner["Business Function Planner<br/>预建 graph/path 索引 + AST 函数 + module-context"]
+    unitPool["有界批量抽取池<br/>最多 4 units/request<br/>并发跟随 maxParallelAgents；瞬时错误退避重试"]
+    unitCache[("Per-unit Function Checkpoints<br/>稳定 ID / 输入指纹 / 结果 digest<br/>shards/business-functions/")]
     merge["确定性合并<br/>稳定 BF ID / 来源范围校验"]
     synthesis["全局业务综合<br/>有界摘要，不重新生成 Function Claims"]
     outputs["业务产物<br/>5 项文档 + BUSINESS_FUNCTIONS.json<br/>BUSINESS_FUNCTIONS_REVIEW.md"]
@@ -44,7 +44,7 @@ flowchart TB
     provider2["Tencent Agent SDK / WorkBuddy Local Proxy"]
     assessment["Assessment Specialists<br/>4 角色 + 1 综合"]
     planning["Planning Specialists<br/>3 角色 + 1 综合"]
-    advisor["Advisor Service（外部 HTTP）<br/>domain / architect / critical-reviewer<br/>security / engineering 等 profile"]
+    advisor["Advisor Service（外部 HTTP）<br/>profile-specific worker model<br/>50k chars/batch；18k/item；最多 300 batches/profile"]
     router --> provider1
     router --> provider2
     unitPool --> router
@@ -101,9 +101,9 @@ flowchart TB
 | 发现与分片 | `src/discovery/scanner.ts`、`shards.ts` | 清点、分片、增量 AST checkpoint、汇总覆盖 | 依据目录/manifest 与路径哈希切片，不是业务交易切片 |
 | AST / EntityGraph | `src/discovery/ast.ts`、`entity-graph.ts` | 语法声明、导入/调用点、文件/符号关系 | AST 是语法证据；不等于编译器解析后的完整调用图 |
 | SemanticGraph | `src/semantic/graph.ts` | 补充主机、SQL、编译器/LSP/运行时等证据 | 当前是可选单次构建，未做全仓库分片持久化 |
-| Business Function | `src/modernization/business-function-extraction.ts`、`business-reverse-engineering.ts` | 函数/模块上下文独立抽取、checkpoint 和业务综合 | 最多 10,000 个单元；每单元最多 48,000 字符；抽取并发固定为 3 |
+| Business Function | `src/modernization/business-function-extraction.ts`、`business-reverse-engineering.ts` | 预建关系索引、有界批量请求、逐单元来源校验与 checkpoint、增量业务综合 | 最多 10,000 个单元；最多 4 units/request；超长单元按行拆片但整体保持 partial；单行超限仍 skipped-large |
 | Specialist Agents | `src/modernization/service.ts` | Assessment 4 角色、Planning 3 角色，各自独立请求后综合 | 输入为有界、按角色采样证据；不是全仓库代码审阅 |
-| Advisor | `src/modernization/advisor-review.ts` | 多视角挑战、记录分歧与人工处置门禁 | 默认 auto；服务未配置时会记录 unavailable，仍需人工处理 |
+| Advisor | `src/modernization/advisor-review.ts` | 多视角分批挑战、跨批结果合并、记录覆盖和请求/实际模型、人工处置门禁 | 每批最多 50k 字符、单项最多 18k、默认最多 300 批/profile；缺少最终 cross-batch synthesis |
 | 工作区与治理 | `src/storage`、`src/workspace`、`src/modernization/audit-register.ts` | 原子产物、状态、lease、风险与审批哈希 | 锁是单机本地文件系统锁，不能当作分布式协调器 |
 
 ## 2. 运行时信任边界
