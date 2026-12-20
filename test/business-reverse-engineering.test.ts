@@ -46,11 +46,54 @@ const businessLogic = [
 
 function makeProvider(response: string, options: {
   functionCalls?: string[];
+  batchSizes?: number[];
   functionSourcePathOverride?: string;
 } = {}): AgentProvider {
   return {
     id: "tencent",
     async generateText(request: TextGenerationRequest): Promise<TextGenerationResult> {
+      const isBatchExtraction = request.systemPrompt.includes("legacy-business-function-batch-extraction");
+      if (isBatchExtraction && request.prompt.includes("Business Function 批量 AS-IS 业务语义提取")) {
+        const marker = "批量上下文：";
+        const markerIndex = request.prompt.lastIndexOf(marker);
+        const payload = JSON.parse(request.prompt.slice(markerIndex + marker.length).trim()) as {
+          units: Array<{ unitId: string; unit: {
+            id: string; kind: string; path: string; symbol?: string; startLine?: number; endLine?: number;
+          } }>;
+        };
+        options.batchSizes?.push(payload.units.length);
+        const results = payload.units.map(({ unitId, unit }) => {
+          options.functionCalls?.push(unit.id);
+          const businessItems = unit.kind === "function" ? [{
+            id: "account-interest-condition",
+            kind: "rule",
+            title: "账户状态参与计息条件",
+            description: "当前函数按账户状态判断是否进入后续计息处理。",
+            status: "observed",
+            sourceRefs: [{
+              path: options.functionSourcePathOverride ?? unit.path,
+              evidenceType: "code",
+              symbol: unit.symbol,
+              startLine: unit.startLine,
+              endLine: unit.endLine,
+              note: "源码静态证据，尚非生产运行观察。",
+            }],
+            relatedIds: [],
+            openQuestions: ["尚无生产运行记录，未证明该路径在生产中的实际覆盖。"],
+          }] : [];
+          return {
+            unitId,
+            summary: unit.kind === "function"
+              ? "该函数按当前源码执行账户状态检查和后续处理判断。"
+              : "该模块上下文没有可识别的独立业务执行逻辑。",
+            businessItems,
+          };
+        });
+        return {
+          text: JSON.stringify({ results }),
+          provider: "tencent", model: "test-model", durationMs: 1,
+        };
+      }
       const isFunctionExtraction = request.systemPrompt.includes("legacy-business-function-extraction");
       if (isFunctionExtraction && request.prompt.includes("Business Function 级 AS-IS 业务语义提取")) {
         const marker = "上下文：";
@@ -483,6 +526,33 @@ test("超长多行模块上下文按行边界拆分为独立可复用单元", as
     for (let index = 1; index < ordered.length; index += 1) {
       assert.equal(ordered[index]!.startLine, ordered[index - 1]!.endLine! + 1);
     }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
+test("多个独立源码单元在单次模型请求中批量提取，并逐单元持久化 checkpoint", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-business-function-batch-"));
+  try {
+    const snapshot = await prepareWorkspace(root);
+    const batchSizes: number[] = [];
+    const functionCalls: string[] = [];
+    const provider = makeProvider(makeJsonOutput(), { batchSizes, functionCalls });
+    const result = await createBusinessReverseEngineeringArtifacts(
+      root, snapshot, makeAst(), makeEntities(), provider,
+      { provider: "tencent", model: "test-model", timeoutMs: 10_000 },
+    );
+    assert.equal(result.functionManifest.stats.generated, 2);
+    assert.deepEqual(batchSizes, [2]);
+    assert.equal(functionCalls.length, 2);
+
+    await createBusinessReverseEngineeringArtifacts(
+      root, snapshot, makeAst(), makeEntities(), provider,
+      { provider: "tencent", model: "test-model", timeoutMs: 10_000 },
+    );
+    assert.deepEqual(batchSizes, [2], "二次运行应复用两个独立 unit checkpoint，不再发批量请求");
+    assert.equal(functionCalls.length, 2);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
