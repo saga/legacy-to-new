@@ -15,6 +15,10 @@ test("COBOL 平面 01 级记录可生成有来源追踪的 Java record", () => {
   assert.equal(result.ir.dataElements.length, 2);
   assert.equal(result.ir.dataElements[0]?.targetType, "String customerId");
   assert.equal(result.ir.dataElements[1]?.targetType, "BigDecimal customerBalance");
+  assert.equal(result.programIR.sourceLanguage, "cobol");
+  assert.equal(result.programIR.declarations[0]?.kind, "record");
+  assert.equal(result.programIR.declarations[0]?.fields[1]?.sourceType, "PIC S9(7)V99 COMP-3");
+  assert.equal(result.spec.targetLanguage, "java");
   assert.equal(result.changes.files.length, 1);
   assert.match(result.changes.files[0]!.content, /public record CustomerRecord/);
   assert.match(result.changes.files[0]!.content, /import java\.math\.BigDecimal/);

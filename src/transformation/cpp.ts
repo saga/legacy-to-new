@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  CodeChangeSetSchema, ProgramIRSchema, ValidationReportSchema,
-  type CodeChangeSet, type ProgramIR, type ValidationReport,
+  CodeChangeSetSchema, ProgramIRSchema, TransformationSpecSchema, ValidationReportSchema,
+  type CodeChangeSet, type ProgramIR, type TransformationSpec, type ValidationReport,
 } from "../contracts/index.js";
 
 export type CppTargetLanguage = "java" | "python";
@@ -182,7 +182,15 @@ function mapType(
 ): MappedType {
   const normalized = sourceType.replace(/\s+/g, " ").trim();
   const custom = overrides[normalized];
-  if (custom) return { target: custom, imports: [] };
+  if (custom) {
+    if (target === "java" && custom.includes(".")) {
+      return { target: custom.split(".").at(-1)!, imports: [custom] };
+    }
+    if (target === "python" && custom.includes(".")) {
+      return { target: custom, imports: ["import " + custom.split(".")[0]!] };
+    }
+    return { target: custom, imports: [] };
+  }
 
   const vector = normalized.match(/^(?:std::)?vector\s*<\s*(.+)\s*>$/);
   if (vector) {
@@ -249,6 +257,7 @@ export function generateCppDataModel(
   options: CppTargetOptions = {},
 ): { ir: ProgramIR; changes: CodeChangeSet; validation: ValidationReport } {
   const parsed = parseCppRecord(source);
+  validateIdentifier(parsed.name, target);
   const fields = parsed.fields.map((field) => {
     validateIdentifier(field.name, target);
     const mapped = mapType(field.sourceType, target, options.typeMappings ?? {});
@@ -309,11 +318,13 @@ export function generateCppDataModel(
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(moduleName)) {
       throw new Error("Python moduleName 必须是合法的模块名。");
     }
+    const pythonImports = imports.map((name) => name.startsWith("import ") ? name : "import " + name);
     const args = fields.map((field) => field.name + ": " + field.targetType);
     const assignments = fields.map((field) => "        self." + field.name + " = " + field.name);
     content = [
       '"""由 legacy-to-new 生成；仅表示受支持的数据成员，不代表 C++ 行为等价。"""',
-      "",
+      ...pythonImports,
+      ...(pythonImports.length ? [""] : []),
       "class " + parsed.name + ":",
       "    def __init__(self" + (args.length ? ", " + args.join(", ") : "") + ") -> None:",
       ...assignments,
@@ -322,7 +333,14 @@ export function generateCppDataModel(
     outputPath = "output/python/" + moduleName + ".py";
   }
 
-  const specId = randomUUID();
+  const spec = TransformationSpecSchema.parse({
+    id: "cpp-data-model-" + randomUUID(),
+    sourceLanguage: "cpp",
+    targetLanguage: target,
+    strategy: "single-cpp-class-struct-data-members-to-target-model",
+    targetRuntime: target === "java" ? "Java 17+" : "Python 3.10+",
+    sourcePaths: [sourcePath],
+  });
   const validation = ValidationReportSchema.parse({
     schemaVersion: 1,
     status: "partial",
@@ -347,7 +365,7 @@ export function generateCppDataModel(
     generator: "cpp-data-model-to-" + target,
     sourceLanguage: "cpp",
     targetLanguage: target,
-    specId,
+    specId: spec.id,
     files: [{
       path: outputPath,
       action: "create",
@@ -356,5 +374,5 @@ export function generateCppDataModel(
     }],
   });
 
-  return { ir, changes, validation };
+  return { ir, programIR: ir, spec, changes, validation };
 }

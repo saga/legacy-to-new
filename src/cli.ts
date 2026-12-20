@@ -16,6 +16,7 @@ import { loadCapabilitySkill, loadWorkflowSkill } from "./skills/loader.js";
 import { readArtifact, readWorkspaceFile, writeWorkspaceFile } from "./storage/artifacts.js";
 import { generateCobolJavaRecord } from "./transformation/cobol-java.js";
 import { generateCppDataModel } from "./transformation/cpp.js";
+import { validateGeneratedCode } from "./transformation/validate.js";
 import { parseJsonWithSchema, TransformationConfigSchema, TransformationTargetSchema } from "./contracts/index.js";
 import { describeError, RunLogger } from "./observability/run-logger.js";
 import {
@@ -583,6 +584,7 @@ async function runTransform(
       status: "pending",
       checks: [
         { id: "source-ir-written", description: "语言无关或源语言 IR 已写入工作区", required: true, status: "pending", evidence: [] },
+        { id: "transformation-spec-written", description: "转换规格已写入工作区", required: true, status: "pending", evidence: [] },
         { id: "target-files-written", description: "目标语言生成文件已写入隔离目录", required: true, status: "pending", evidence: [] },
         { id: "validation-report-written", description: "转换验证报告已写入工作区", required: true, status: "pending", evidence: [] },
       ],
@@ -596,9 +598,13 @@ async function runTransform(
 
   await startTask(state, taskId);
   try {
-    await writeWorkspaceFile(root, "transformation/source-ir.json", JSON.stringify(generated.ir, null, 2) + "\n");
+    await writeWorkspaceFile(root, "transformation/source-ir.json", JSON.stringify(generated.programIR, null, 2) + "\n");
     await markCheckDone(state, taskId, "source-ir-written", [
       ".legacy-modernization/transformation/source-ir.json",
+    ]);
+    await writeWorkspaceFile(root, "transformation/spec.json", JSON.stringify(generated.spec, null, 2) + "\n");
+    await markCheckDone(state, taskId, "transformation-spec-written", [
+      ".legacy-modernization/transformation/spec.json",
     ]);
     for (const file of generated.changes.files) {
       const existing = await readWorkspaceFile(root, file.path);
@@ -606,17 +612,20 @@ async function runTransform(
     }
     await markCheckDone(state, taskId, "target-files-written",
       generated.changes.files.map((file) => ".legacy-modernization/" + file.path));
+    const validation = await validateGeneratedCode(generated.changes, generated.validation);
     await writeWorkspaceFile(root, "transformation/code-change-set.json", JSON.stringify(generated.changes, null, 2) + "\n");
-    await writeWorkspaceFile(root, "transformation/validation-report.json", JSON.stringify(generated.validation, null, 2) + "\n");
+    await writeWorkspaceFile(root, "transformation/validation-report.json", JSON.stringify(validation, null, 2) + "\n");
     await markCheckDone(state, taskId, "validation-report-written", [
       ".legacy-modernization/transformation/code-change-set.json",
       ".legacy-modernization/transformation/validation-report.json",
     ]);
     await completeTask(state, taskId, {
-      status: "partial",
-      note: isCobol
-        ? "数据记录产物已生成；Java 编译、测试和业务行为等价验证尚未执行。"
-        : "C++ 数据类产物已生成；目标语言编译/语法检查及业务行为等价验证尚未执行。",
+      status: validation.status === "blocked" ? "blocked" : "partial",
+      note: validation.status === "blocked"
+        ? "目标语言编译或语法检查失败；请检查 validation-report.json 后修正生成模型。"
+        : isCobol
+          ? "数据记录产物已生成；目标语言编译/语法检查已记录，但业务行为等价验证尚未执行。"
+          : "C++ 数据类产物已生成；目标语言编译/语法检查已记录，但业务行为等价验证尚未执行。",
     });
   } catch (error) {
     await resetInProgressTasks(state, "代码生成或产物写入失败；请检查工作区并重新执行。");

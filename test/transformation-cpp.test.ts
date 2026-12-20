@@ -61,3 +61,16 @@ test("不支持的 C++ 语义明确拒绝，不生成残缺代码", () => {
 test("不支持的预处理指令不会被静默忽略", () => {
   assert.throws(() => generateCppDataModel("#define SIZE 10\nstruct A { int value; };", "a.hpp", "java"), /预处理指令/);
 });
+
+
+test("自定义 Python 全限定类型会生成对应模块导入", () => {
+  const result = generateCppDataModel("struct Invoice { Money total; };", "invoice.hpp", "python", {
+    typeMappings: { Money: "decimal.Decimal" },
+  });
+  assert.match(result.changes.files[0]!.content, /import decimal/);
+  assert.match(result.changes.files[0]!.content, /total: decimal\\.Decimal/);
+});
+
+test("目标语言保留字不能作为生成类名", () => {
+  assert.throws(() => generateCppDataModel("struct switch { int value; };", "a.hpp", "java"), /保留字/);
+});

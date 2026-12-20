@@ -9,7 +9,7 @@
 - Modernization Core：工作流、任务状态、证据、依赖图、Agent 编排、审批与审计。
 - Language Adapter：扩展名、Tree-sitter 语法、预处理、符号与语义抽取。
 - Platform Adapter：IBM z/OS、Java 企业应用、原生 C/C++ 等运行平台及构建生态线索。
-- 共享 IR Contract：数据项、程序结构和源位置使用统一容器；当前 COBOL→Java 试点仍保留 PIC / usage 等源语言表示，尚不是完整的跨语言业务语义 IR。
+- 共享 IR Contract：数据项、程序结构和源位置使用统一容器；COBOL 和 C++ 转换都会输出 ProgramIR；COBOL 另保留 LegacyProgramIR，供 PIC / USAGE 等源语言细节追溯。当前 ProgramIR 仅覆盖声明、字段、类型映射和来源位置，不是完整的跨语言业务行为 IR。
 - Target Adapter / Transformation：把经过审阅的 IR 映射到目标语言，并生成隔离的 CodeChangeSet。
 - Validation：编译、测试、差分、数据兼容和人工审批。生成代码不是行为等价证明。
 
@@ -25,7 +25,7 @@ src/languages/registry.ts 注册源码语言和 Tree-sitter grammar；COBOL 固�
 
 ## 转换与安全
 
-TransformationSpec 描述源语言、目标语言和转换策略；LegacyProgramIR 是中间表示；CodeChangeSet 是待审阅的文件变更集合；ValidationReport 记录验证状态与限制。
+TransformationSpec 描述源语言、目标语言和转换策略；ProgramIR 是语言中立的声明/字段表示；LegacyProgramIR 仅承载 COBOL 源语言特有细节；CodeChangeSet 是待审阅的文件变更集合；ValidationReport 记录目标语言编译/语法检查、行为等价检查和限制。转换会在临时目录中尝试 javac 或 Python AST 检查，不执行源仓库构建，也不将语法通过等同于行为等价。
 
 第一条转换试点为 COBOL 平面 01 级记录到 Java 17+ record。只接受明确支持的 PIC / usage 子集，遇到嵌套组、OCCURS、REDEFINES 等未建模语义即拒绝转换。结果只写入目标仓库 .legacy-modernization/output/java/，不修改原始源码，也不自动执行构建、测试或部署。
 
@@ -69,6 +69,9 @@ npm run dev -- transform cpp /path/to/repository src/model.hpp --target java
 npm run dev -- transform cpp /path/to/repository src/model.hpp --target python
 ~~~
 
-支持的内置字段类型包括布尔、整数、浮点、std::string、std::vector<T> 和 std::optional<T>。项目自定义类型必须通过目标专属 typeMappings 映射；自定义映射不会自动补充第三方 import。生成结果位于 .legacy-modernization/output/java/ 或 .legacy-modernization/output/python/，原始源码不会被覆盖。
+支持的内置字段类型包括布尔、整数、浮点、std::string、std::vector<T> 和 std::optional<T>。项目自定义类型必须通过目标专属 typeMappings 映射；Java 全限定类型会生成 import，Python 全限定类型会生成模块导入。生成结果位于 .legacy-modernization/output/java/ 或 .legacy-modernization/output/python/，原始源码不会被覆盖。
 
 C++ 转换使用独立的受限声明解析器，不依赖仓库当前 Tree-sitter WASM 语法包。语言登记并不意味着 C++ 已进入 AST 解析覆盖；在没有可用 C++ WASM 语法前，C++ 文件会被准确标记为未解析源码。验证报告会区分已完成的结构解析、未执行的编译检查和未证明的行为等价。
+
+
+Python 生成代码以 Python 3.10+ 为目标。转换会在临时目录调用 Python AST 解析或 javac 编译；缺少本机工具链时会标记 not-run，编译或语法错误会将转换任务标记为 blocked。行为等价仍需独立的源/目标测试与数据差分。

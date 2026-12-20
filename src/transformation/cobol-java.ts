@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  CodeChangeSetSchema, LegacyProgramIRSchema, TransformationSpecSchema, ValidationReportSchema,
-  type CodeChangeSet, type LegacyProgramIR, type ValidationReport,
+  CodeChangeSetSchema, LegacyProgramIRSchema, ProgramIRSchema, TransformationSpecSchema, ValidationReportSchema,
+  type CodeChangeSet, type LegacyProgramIR, type ProgramIR, type ValidationReport,
 } from "../contracts/index.js";
 import { prepareCobolSource } from "../parsers/cobol/source.js";
 
@@ -113,6 +113,27 @@ export function generateCobolJavaRecord(
     sourceFiles: [sourcePath], dataElements,
   });
 
+  const programIR = ProgramIRSchema.parse({
+    schemaVersion: 1,
+    programName: record.name,
+    sourceLanguage: "cobol",
+    sourceFiles: [sourcePath],
+    declarations: [{
+      id: record.name + ":" + record.line,
+      name: record.name,
+      kind: "record",
+      source: { path: sourcePath, startLine: record.line, endLine: fields.at(-1)!.sourceLine },
+      fields: ir.dataElements.map((field) => ({
+        id: field.id,
+        name: field.name,
+        sourceType: "PIC " + field.picture + (field.usage ? " " + field.usage : ""),
+        targetType: field.targetType.split(/\\s+/, 1)[0]!,
+        visibility: "public",
+        source: field.source,
+      })),
+    }],
+  });
+
   const needsBigDecimal = fields.some((field) => field.javaType === "BigDecimal");
   const javaSource = [
     ...(needsBigDecimal ? ["import java.math.BigDecimal;", ""] : []),
@@ -152,5 +173,5 @@ export function generateCobolJavaRecord(
     ],
     requiredHumanReview: true,
   });
-  return { ir, changes, validation };
+  return { ir, programIR, spec, changes, validation };
 }
