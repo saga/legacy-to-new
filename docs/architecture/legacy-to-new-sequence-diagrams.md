@@ -133,10 +133,8 @@ sequenceDiagram
   participant Gate as Freshness + Approval Gates
   participant Builder as service.ts Orchestrator
   participant Router as Agent Resolver
-  participant S1 as Specialist 1
-  participant S2 as Specialist 2
-  participant S3 as Specialist 3
-  participant S4 as Specialist 4 (assessment only)
+  participant Workers as Bounded Specialist Pool
+  participant S1 as Role-specific Agent Requests
   participant Synth as Synthesis Agent
   participant Advisor as Advisor Service
   participant WS as Workspace / Approval Records
@@ -147,17 +145,13 @@ sequenceDiagram
   Builder->>Builder: 构建 compact AST / graph / semantic / approved business evidence
   Builder->>Router: 按 purpose 解析 profile / provider / model
 
-  par maxParallelAgents 默认 3（可配置 1..8）
-    Builder->>S1: Architecture evidence pack
-    S1-->>Builder: structured memo
-    Builder->>S2: Dependencies evidence pack
-    S2-->>Builder: structured memo
-    Builder->>S3: Business rules evidence pack
-    S3-->>Builder: structured memo
+  loop 按顺序领取所有 Specialist specs（assessment 4 个 / plan 3 个）
+    Builder->>Workers: 提交下一项 purpose + role-scoped evidence
+    Workers->>S1: 通过 Agent Resolver 选择 provider / model 并发送独立请求
+    S1-->>Workers: structured memo
+    Workers-->>Builder: memo + model/provider + digest
   end
-  Note over Builder,S4: Assessment 实际有 4 个 Specialist；maxParallelAgents 默认 3。Risk challenger 会在任一 worker 释放后开始，不是 4 个请求同时运行。
-  Builder->>S4: Risk challenger（等待 worker slot）
-  S4-->>Builder: structured memo
+  Note over Builder,Workers: worker pool 并发上限默认 3（可配置 1..8）；Assessment 第 4 个 risk challenger 会在任一 worker 完成后补位，不会与前三个同时在途。
   Builder->>Synth: deterministic evidence + all specialist memos
   Synth-->>CLI: ASSESSMENT.md
   CLI->>WS: 保存评估产物
@@ -204,7 +198,7 @@ sequenceDiagram
   else Advisor 服务可用
     Review->>Review: 脱敏并按总计 60,000 字符、单文档 20,000 字符裁剪
     par 当前 stage 对应的 profiles
-      Review->>Service: POST /v1/consult(profile=stage-specific profile)
+      Review->>Service: POST /v1/consult(profile=当前 stage 的角色 profile)
       Service-->>Review: structured findings / recommendation
     and second profile
       Review->>Service: POST /v1/consult(profile=stage-specific profile)
@@ -217,7 +211,9 @@ sequenceDiagram
     Review->>Store: 保存完整响应、各输入 SHA-256、decisionRequired
   end
 
-  Human->>Review: approve advisor <stage> --actor --comment
+  participant CLI as Approve Advisor CLI
+  Human->>CLI: approve advisor <stage> --actor --comment
+  CLI->>Review: recordAdvisorReviewDisposition()
   Review->>Store: 核验 review 输入 digest 和报告 digest
   Review->>Store: 追加审批历史 + 当前 approval
 ```
