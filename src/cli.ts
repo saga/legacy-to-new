@@ -152,7 +152,7 @@ function printHelp(): void {
     "  npm run dev -- migrate <仓库路径>        显式升级现有工作区到当前工作流版本",
     "  npm run dev -- semantic <仓库路径>       可选：叠加编译器、LSP、运行时和主机系统证据",
     "  npm run dev -- cpp-semantic <仓库路径> <翻译单元.cpp...> [--compilation-database 路径] [--clang clang++] [--command-index N] 运行 Clang 语义解析",
-    "  npm run dev -- business <仓库路径>       反向工程并生成五项 AS-IS 业务 artifacts",
+    "  npm run dev -- business <仓库路径>       审计遗留风险并反向工程五项 AS-IS 业务 artifacts",
     "  npm run dev -- baseline import <仓库> phase-a|phase-b <run.json> 导入脱敏、版本固定的行为基线",
     "  npm run dev -- baseline compare <仓库> phase-a|phase-b <candidate.json> 执行新旧行为差异比较",
     "  npm run dev -- review advisor business|assessment|plan <仓库路径> 基于当前 artifacts 重新执行 multiple-eyes review",
