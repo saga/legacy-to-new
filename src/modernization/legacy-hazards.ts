@@ -153,7 +153,7 @@ interface Frame {
   expression: string; start: number; bodyStart: number; condition?: boolean;
   macro?: string; polarity?: boolean; parentImpossible: boolean; branchTaken: boolean;
   inactive: boolean; configurationDependent: boolean;
-  rule?: "literal-disabled-branch" | "contradictory-macro-branch";
+  rule: "literal-disabled-branch" | "contradictory-macro-branch" | undefined;
 }
 function scanConditionals(source: Source, profiles: Profile[]): {
   findings: LegacyHazardFinding[]; blocks: number; configBlocks: number;
@@ -199,8 +199,7 @@ function scanConditionals(source: Source, profiles: Profile[]): {
           ...(result.macro ? { macro: result.macro } : {}),
           ...(result.polarity !== undefined ? { polarity: result.polarity } : {}),
           parentImpossible, branchTaken: result.value === true, inactive,
-          configurationDependent: result.value === undefined && Boolean(result.macro),
-          ...(rule ? { rule } : {}) });
+          configurationDependent: result.value === undefined && Boolean(result.macro), rule });
         if (directive !== "if" || /defined\s*\(?/.test(expression)) configBlocks += 1;
         continue;
       }
