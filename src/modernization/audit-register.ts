@@ -228,6 +228,60 @@ export async function refreshBehaviorAuditRegisters(root: string): Promise<Behav
       [{ path, detail: source.note ?? source.role ?? "mapping unknown" }]);
   }
 
+  const functionExtraction = record(trace.businessFunctionExtraction);
+  for (const unit of array(functionExtraction.units)) {
+    if (unit.status !== "skipped-large") continue;
+    const id = typeof unit.id === "string" ? unit.id : "unknown-unit";
+    const path = typeof unit.path === "string" ? unit.path : "unknown-path";
+    const title = "Business Function 超长、尚未提取：" + id;
+    const evidence = [{
+      path, unitId: id, symbol: unit.symbol, startLine: unit.startLine, endLine: unit.endLine,
+      artifact: ".legacy-modernization/BUSINESS_FUNCTIONS.json",
+    }];
+    addRisk("business-function-skipped-large", title,
+      "该函数或模块单元超过单次输入上限，当前没有完成业务语义提取。不得将其解释为没有业务行为；需要拆分、补充专项证据或明确接受覆盖缺口。",
+      "high", evidence);
+    addUncertainty("business-function-skipped-large", title,
+      "Business Function " + id + " 的内容超过抽取上限，业务语义仍未知；需要进一步分析。",
+      evidence);
+  }
+
+  for (const unit of array(functionExtraction.removedUnits)) {
+    const id = typeof unit.id === "string" ? unit.id : "unknown-unit";
+    const path = typeof unit.path === "string" ? unit.path : "unknown-path";
+    const reason = typeof unit.reason === "string" ? unit.reason : "当前版本未找到此前的单元标识。";
+    const title = "Business Function 删除或重命名候选：" + id;
+    const evidence = [{
+      path, unitId: id, symbol: unit.symbol,
+      artifact: ".legacy-modernization/BUSINESS_FUNCTIONS.json",
+      reason,
+    }];
+    addRisk("business-function-removed-candidate", title,
+      reason + " 这只是跨版本单元差异，不代表代码已被证明为 dead code；必须检查重命名、入口、动态调用、外部调度和数据副作用。",
+      "high", evidence);
+    addUncertainty("business-function-removed-candidate", title,
+      "此前存在的 Business Function " + id + " 在当前分析中未匹配到。尚未确认是删除、重命名、扫描范围变化还是 AST 识别差异。",
+      evidence);
+  }
+
+  for (const unit of array(functionExtraction.unresolvedPreviousUnits)) {
+    const id = typeof unit.id === "string" ? unit.id : "unknown-unit";
+    const path = typeof unit.path === "string" ? unit.path : "unknown-path";
+    const reason = typeof unit.reason === "string" ? unit.reason : "当前 AST 无法确认该单元状态。";
+    const title = "Business Function 历史单元未解析：" + id;
+    const evidence = [{
+      path, unitId: id, symbol: unit.symbol,
+      artifact: ".legacy-modernization/BUSINESS_FUNCTIONS.json",
+      reason,
+    }];
+    addRisk("business-function-unresolved-previous", title,
+      reason + " 在 AST 恢复完整之前，不能判断该业务行为是否仍存在。",
+      "high", evidence);
+    addUncertainty("business-function-unresolved-previous", title,
+      "历史 Business Function " + id + " 当前无法解析；它不能被视为已删除或没有业务含义。",
+      evidence);
+  }
+
   if (hazardsRaw) {
     let report: JsonRecord;
     try { report = record(JSON.parse(hazardsRaw)); }
