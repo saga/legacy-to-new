@@ -677,7 +677,7 @@ export async function createBusinessReverseEngineeringArtifacts(
     entityGraph: compactEntities(entities),
     semanticGraph: compactSemantic(semanticGraph),
     semanticPreAnalysis: compactSemanticPreAnalysis(semanticPreAnalysisRaw),
-    preAnalysisCompression: { highConfidenceCallSitesSummarized: preAnalyzedCallSitesCompressed, approximateCharactersRemoved: preAnalyzedCallCharactersOmitted, estimatedInputTokensSaved: Math.ceil(preAnalyzedCallCharactersOmitted / 4), rawAstArtifactPreserved: true },
+    preAnalysisCompression: { highConfidenceCallSitesSummarized: preAnalyzedCallSitesCompressed, approximateCharactersRemoved: preAnalyzedCallCharactersOmitted, estimatedAstSummaryTokensRemoved: Math.ceil(preAnalyzedCallCharactersOmitted / 4), netPromptTokenSavingsMeasured: false, rawAstArtifactPreserved: true },
     legacyHazardAudit: compactLegacyHazards(legacyHazardsRaw),
     shardPortfolio: portfolio ? JSON.parse(portfolio) : { supplied: false },
     sourceFileDigests,
