@@ -73,3 +73,9 @@ CI 单元测试覆盖 worker 失败收敛、长单元切分及来源行范围、
 - 最终报告分别记录 source context batch 与 synthesis batch 的完成数量。源批次失败时不执行“完整综合”，保留 decisionRequired。
 - 最终综合只增加跨批模式、冲突和系统性风险；源批次 findings 保留，recommendation 使用保守规则，reject / insufficient_information / revise 不会被 accept 覆盖。
 - 增加 scripts/benchmark-large-repository.ts 与 npm run benchmark:large-repo，生成 100k / 500k / 1M LOC 合成 TypeScript 仓库，测量 scanner、AST shard、全局 EntityGraph、缓存回放和 RSS。该工具尚未替代真实主机语料、LLM / Advisor 成本及端到端容量测试。
+
+## 可重复执行的容量基准
+
+- 新增 GitHub Actions 手动工作流 Large Repository Capacity Benchmark，提供 100k / 500k / 1M LOC 选项，以及 files / shard size / concurrency 参数。
+- 基准输出包含机器资源、扫描与 AST / graph 指标、缓存回放和执行耗时；工作流将 JSON 结果作为 90 天 Artifact 保存，并记录 commit / OS / architecture / Node 版本。
+- 此工作流不会在普通 push CI 自动执行，避免将 1M LOC 压力测试变成每次提交的固定开销。尚未实际运行并归档 100k / 500k / 1M 三档结果，不能据此宣称已验证容量。
