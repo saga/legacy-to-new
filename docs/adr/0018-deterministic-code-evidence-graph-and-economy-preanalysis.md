@@ -29,9 +29,9 @@
 
 ### 3. 分片图缓存与合并
 
-- AST 和 EntityGraph 按 analysis shard 持久化；未变化的 shard 复用 checkpoint 和图缓存。
+- AST 和 EntityGraph 按 analysis shard 持久化；未变化的 shard 复用 checkpoint 和图缓存。AST/parser fingerprint、EntityGraph builder fingerprint、repository resolution fingerprint 分开记录。
 - shard 图构建时使用全仓库文件清单解析跨 shard imports。
-- 源码输入哈希或解析器指纹变化时才重新解析 AST；全仓库文件清单（resolution fingerprint）变化但当前 shard 源码未变时，复用 AST，仅重建该 shard 的 EntityGraph 并更新 checkpoint，以刷新新增/删除文件引起的跨 shard import 绑定。
+- 源码输入哈希或 AST/parser 指纹变化时才重新解析 AST；EntityGraph builder fingerprint 或全仓库文件清单（resolution fingerprint）变化但当前 shard 源码未变时，复用 AST，仅重建该 shard 的 EntityGraph 并更新 checkpoint。这样解析规则变化、图构建规则变化与跨 shard import 解析环境变化不会互相混为一类缓存失效。
 - 合并时恢复全仓库文件清单节点和稳定索引。
 - 当前仍会在内存中物化完整兼容图；在完成百万级规模测试和流式查询前，不宣称支持千万级边的低内存图查询。
 

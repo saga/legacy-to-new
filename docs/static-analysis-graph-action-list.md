@@ -1,7 +1,7 @@
 # Legacy-to-new：静态分析、代码知识图谱与低成本语义预分析 Action List
 
 - 基准分支：`main`
-- 基准提交：`ce5d63fff4f047b00ab4283d22a7dfef1d36f5fc`
+- 基准提交：本轮以 `main` 最新提交为审计基准；本 Action List 持续更新，不再固定到旧基准 SHA。
 - 建立日期：2026-12-20
 - 目标：在任何高成本 LLM 业务分析之前，尽可能通过确定性分析建立可追踪的代码事实与关系；仅将静态分析无法解决的语义问题交给低成本模型；强模型处理跨模块业务理解和高风险决策。
 - 实现约束：**不依赖 Graphify 运行时、包或服务**。研究其公开实现所采用的 AST、关系图、索引和检索方法，在本项目内部实现等价能力；复用现有 Tree-sitter、SQLGlot、Clang 和 SemanticGraph，不为追随工具而推倒重写。复用代码时遵守原项目许可证并保留必要归属。
@@ -33,14 +33,14 @@
 - [~] B-01 已新增项目内 CodeEvidenceGraph 适配层，统一 EntityGraph 与 SemanticGraph 的实体身份、关系类型和 provenance，并保留两套原始图作为输入；尚未迁移为单一底层 schema。
 - [~] B-02 已统一 repository/file/symbol/package/external/service/table/database/file_resource/queue/job/program/copybook 等节点类型；module/type/function/variable/column/API 的独立节点提取仍未实现。
 - [~] B-03 已统一 contains/references/calls/imports/depends_on/inherits/implements/reads_data/writes_data/publishes/subscribes/schedules/triggers 等关系类型；defines/data-flow/controls/configured-by 尚缺可靠提取器。
-- [~] B-04 CodeEvidenceGraph 已为节点/边保存来源、解析器/证据类型、路径/行号、置信度及 EXTRACTED/RESOLVED/INFERRED/RUNTIME_OBSERVED 分类；源码 revision/hash 和 UNKNOWN 边的完整覆盖仍待补齐。
-- [~] B-05 已提供索引邻居遍历、最短有界路径搜索和入向影响范围查询（支持关系过滤、深度与路径数量上限）；模块子图与真实大图性能验证仍待补齐。
-- [ ] B-06 改进调用解析：同文件/跨文件符号绑定、命名空间/作用域、重载、宏、函数指针、虚调用、动态注册和外部入口分别记录解析状态；不能把 unresolved target 伪装成已解析调用。
+- [~] B-04 CodeEvidenceGraph 已为节点/边保存来源、解析器/证据类型、路径/行号、置信度及 EXTRACTED/RESOLVED/INFERRED/RUNTIME_OBSERVED/UNKNOWN 分类；unresolved 和 ambiguous 已显式标记 UNKNOWN，缺失 include / Copybook 不再伪装为 resolved。源码 revision/hash 的完整绑定和运行时观察窗口元数据仍待补齐。
+- [~] B-05 已提供邻居遍历、最短有界路径和入向影响范围查询；查询有 maxDepth/maxNodes/maxEdges/maxVisitedNodes/maxVisitedEdges/maxPaths 预算，返回 truncated 与访问计数，避免高扇出图无界展开。模块级子图、持久化查询索引和真实大图性能验证仍待补齐。
+- [~] B-06 已实现同文件、词法作用域兼容且唯一的保守 call binding；直接导入文件中的唯一同名顶层符号标记 inferred；多候选标记 ambiguous 并携带候选 ID；无法确定的保留 unresolved。已支持 C/C++ 双引号 include 本地文件解析，Copybook 唯一名称匹配仍为 inferred。尚未实现导入 alias/export 可见性绑定、namespace / overload / template / macro、函数指针、虚派发、动态注册和外部入口；当前不是完整语言级调用图。
 - [ ] B-07 改进数据流关系：变量定义-使用、参数/返回值传播、SQL 读写表字段、Copybook 数据结构、文件/消息/队列读写；无法确定时保留 unresolved。
 - [x] B-08 已生成稳定排序、schema version 固定的 `.legacy-modernization/code-evidence-graph.json`，导出邻居/路径/影响范围查询 API，并提供 `graph neighbors|impact|path` CLI 查询命令。
-- [~] B-09 分片缓存持久化并复用每个 shard 的 AST/EntityGraph。源码或解析器指纹变化才重建 AST；全仓库文件清单变化时复用未变 shard 的 AST，仅按新解析环境重算其 EntityGraph 并刷新 checkpoint，避免新增/删除文件导致全仓库重复解析。已覆盖新增跨分片 import 目标的回归测试。仍未做到单文件级关系增量与模块边界变化下的最小重分片。
+- [~] B-09 分片缓存持久化并复用每个 shard 的 AST/EntityGraph。现已拆分 AST/parser、EntityGraph builder、repository resolution 三种 fingerprint：源码或 AST 解析规则变化才重解析 AST；图规则或全仓库路径清单变化时复用 AST、刷新 EntityGraph 与 checkpoint。已覆盖新增跨分片 import 目标、graph builder 版本变化的回归测试。仍未做到单文件级关系增量与模块边界变化下的最小重分片。
 - [~] B-10 已按 shard 持久化 AST 与 EntityGraph，并在运行时合并缓存图；但最终兼容 artifact 和全局索引仍需在内存物化完整图，尚未达到百万级节点/千万级边的流式查询与持久化验收。
-- [~] B-11 当前 package.json 未引入 Graphify 包，代码不调用其 CLI/服务；复刻参考代码的许可证与归属审查清单尚待建立。
+- [x] B-11 当前 package.json 无 Graphify 依赖，代码不调用其 CLI/服务；本项目实现为内部代码，不复制 Graphify 源文件。第三方镜像和内部参考资料已在 `docs/third-party-notices.md` 记录来源、固定版本和适用许可。
 
 ## C. 确定性前置分析与遗留风险考古
 
@@ -57,7 +57,7 @@
 
 ## D. Haiku 语义预分析与模型路由
 
-- [~] D-01 已建立确定性语义候选队列，收集未解析关系、语法调用、推断关系和 unknown 节点；模块归属、业务规则分类、重复规则语义、文档/代码冲突仍待扩展。
+- [~] D-01 已建立确定性语义候选队列，收集 unresolved、ambiguous、inferred、语法调用和 unknown 节点；ambiguous 候选节点 ID 会一并进入 evidence packet。模块归属、业务规则分类、重复规则语义、文档/代码冲突仍待扩展。
 - [x] D-02 已为候选构建有界 evidence packet，包含局部节点/关系、来源行号、脱敏源码片段和未知项；单包 12k 字符、队列 1.5M 字符上限，并批量送入 economy pre-analysis；尚未纳入完整静态规则报告。
 - [x] D-03 已将 `semantic.pre-analysis` 路由到独立 `economy` profile，可通过 `COPILOT_MODEL_ECONOMY` / `TENCENT_MODEL_ECONOMY` 或 `agent-routing.json` 指定 Haiku/Luna 等低成本模型；使用严格 Zod schema 批量分类候选。
 - [~] D-04 pre-analysis 输出已校验 nodeId/edgeId/source path+line 必须来自对应 packet；非法引用降级为 failed，不写入缓存。Business Artifact Manifest 已绑定 pre-analysis artifact digest；跨 packet 结果和业务 Claim 引用校验仍待完善。
@@ -108,7 +108,7 @@ SEMANTIC_PREANALYSIS_ENABLED=false
 - [x] G-01 模型产物与确定性证据分离；LLM 输出不能自动把 Claim 标记为 confirmed。
 - [x] G-02 风险候选默认 preserve-until-verified，不自动删除或修改遗留代码。
 - [~] G-03 Advisor 多视角审查和跨批综合已有实现；后续应基于图分组和 coverage ledger 生成 review batches。
-- [ ] G-04 为 graph schema、解析器版本、规则版本、模型 prompt/schema 版本建立可追踪的分析 manifest。
+- [~] G-04 AST/parser、EntityGraph builder 和 repository resolution fingerprint 已写入 shard manifest/checkpoint；CodeEvidenceGraph 保存 schemaVersion；pre-analysis cache key 绑定 prompt、provider/model 和 packet digest。仍需将 semantic rule set、CLI/build、完整源修订 SHA 与所有 artifact 统一纳入单一分析 manifest。
 - [ ] G-05 建立端到端验收：静态分析先运行；Haiku 只处理 unresolved/semantic queue；strong model 输入显著减少；证据引用可验证；所有 unknown 和 coverage gap 可审计。
 - [ ] G-06 文档、CLI help、架构图、ADR 和实际实现同步；任何能力变更都更新本 Action List 的状态和证据。
 
@@ -121,14 +121,15 @@ SEMANTIC_PREANALYSIS_ENABLED=false
 - [x] H-05 检查 main CI run 50628755106：build 成功，测试 71 项中 69 项通过、2 项失败；失败为 Advisor transform snapshot 测试 JSON fixture 换行错误，以及 batch audit 测试把字面反斜杠-n 当作换行分隔符。
 - [x] H-06 修复上述两个测试 fixture（仅修正测试中的换行字面量，不改变生产逻辑）。
 - [x] H-07 本 Action List 与测试修复提交到 main（commit `eeeaef081a5466e2d52e174d147b345a0dc4819a`）。
-- [~] H-08 前一轮统一图路径/CLI、分片图合并、缓存指纹、语义队列、economy pre-analysis、Advisor handoff 和上下文压缩已通过连续 CI（#644–#655）。本轮缓存策略代码提交 `9d09d32` 的 CI #656 正在执行；Action List 状态提交触发的后续 CI 也待执行。中间提交的失败均已在后续 main 修复，不作为当前代码失败依据。
+- [~] H-08 统一图路径/CLI、分片图合并、语义队列、economy pre-analysis、Advisor handoff 和上下文压缩通过 CI #644–#668；缓存指纹分离、图缓存刷新、调用 binding、安全参数和流式输出上限的代码提交 `e30cda4` 已由 CI #673 成功验证。当前文档更新触发的后续 CI 待验收。此前 #669–#672 的失败分别为 WorkBuddy reader 作用域和 test/shards.ts 缺少 readFile 导入，均已修复。
 - [ ] H-09 真实仓库运行静态分析+Haiku 前置分析 A/B，量化 token/成本与业务识别质量。
-- [~] H-10 已实现分片缓存的 AST/EntityGraph 两阶段失效策略，并新增跨 shard unresolved→resolved 回归测试；代码提交 `9d09d32` 的 CI #656 正在执行，待通过后验收。
+- [~] H-11 对主产品代码、测试、CLI、Provider、存储/锁、扫描、图/语义、转换和主要 ADR/运行手册进行了全仓库审计；修复 provenance、调用绑定、图查询预算、Clang 插件参数、WorkBuddy SSE 输出上限及缓存版本失效问题。完整问题清单和仍未完成的验证边界见 `docs/project-audit-2026-12-21.md`。研究材料和上游参考镜像按源快照保留，未当作本项目实现代码改写。
+- [x] H-10 已实现 AST / parser、EntityGraph builder、repository resolution 三层缓存指纹，并新增跨 shard unresolved→resolved 与 graph builder version refresh 回归测试；代码与回归测试由 CI #673 验证通过。
 
 ## 本轮审计结论
 
 当前可以确认的已实现基础：Scanner、AST shards、EntityGraph、SemanticGraph（可选证据层）、Legacy Hazard Audit、Business Function 局部图索引/增量抽取、风险登记、Advisor 分批审查。
 
-当前不能宣称完成：统一 Graphify-style Code Property Graph、完整跨语言符号解析、变量/字段级数据流、百万级图的流式持久化、真实 Haiku/Luna 模型质量验证、强模型升级策略、模型 token 成本 A/B、百万 LOC 容量验证、完整运行时/调度器/构建矩阵覆盖。分片缓存已避免 inventory-only 变化触发 AST 全量重解析，但图合并仍是全量内存操作。economy semantic pre-analysis 的代码路径已接入 Business 流程，但尚未在真实大型仓库上验证质量与成本。
+当前不能宣称完成：完整语言级调用图、变量/字段级数据流、模块/字段 lineage、百万级图的流式持久化、真实 Haiku/Luna 模型质量验证、强模型升级策略、模型 token 成本 A/B、百万 LOC 容量验证、完整运行时/调度器/构建矩阵覆盖。分片缓存已避免 inventory-only 变化触发 AST 全量重解析，但图合并仍是全量内存操作。economy semantic pre-analysis 的代码路径已接入 Business 流程，但尚未在真实大型仓库上验证质量与成本。
 
 **完成标准不是“加一个图模块”或“加一个 Haiku 调用”，而是能证明：模型收到的是由静态分析筛选出的最小证据；模型只解决静态分析不能解决的问题；结果可回溯、可缓存、可增量更新；同一固定语料上 token 和质量都有可比较的数据。**
