@@ -725,7 +725,7 @@ export async function createAssessment(
     specialists: results.map((item) => ({
       purpose: item.purpose, provider: item.provider, model: item.model, profile: item.profile,
       modelSource: item.modelSource, summaryChars: item.summaryChars, rawChars: item.rawChars,
-      truncated: item.truncated, attempts: item.attempts, artifact: item.artifact,
+      truncated: item.truncated, attempts: item.attempts,
       summarySha256: item.summarySha256,
     })),
   });
@@ -852,7 +852,7 @@ export async function createMigrationPlan(
     specialists: results.map((item) => ({
       purpose: item.purpose, provider: item.provider, model: item.model, profile: item.profile,
       modelSource: item.modelSource, summaryChars: item.summaryChars, rawChars: item.rawChars,
-      truncated: item.truncated, attempts: item.attempts, artifact: item.artifact,
+      truncated: item.truncated, attempts: item.attempts,
       summarySha256: item.summarySha256,
     })),
   });
