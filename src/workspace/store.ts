@@ -711,63 +711,6 @@ export async function writeWorkspaceArtifact(state: WorkspaceState, name: string
   return writeArtifact(state.context.target.root, name, content);
 }
 
-function resetTask(task: WorkspaceTask, reason: string): void {
-  task.status = task.enabled ? "pending" : "blocked";
-  for (const check of task.checks) {
-    check.status = "pending";
-    check.evidence = [];
-    delete check.completedAt;
-  }
-  delete task.startedAt;
-  delete task.completedAt;
-  task.updatedAt = now();
-  if (reason && !task.notes.includes(reason)) task.notes.push(reason);
-}
-
-/** 使目标任务及其所有下游任务失效，防止旧审批被新证据沿用。 */
-export async function invalidateTasksFrom(
-  state: WorkspaceState, taskId: string, reason: string, artifactsToRemove: string[] = [],
-): Promise<void> {
-  const target = findTask(state, taskId);
-  const invalidated = new Set<string>([target.id]);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const task of state.tasks.tasks) {
-      if (invalidated.has(task.id)) continue;
-      if (task.dependsOn.some((dependency) => invalidated.has(dependency))) {
-        invalidated.add(task.id);
-        changed = true;
-      }
-    }
-  }
-  for (const task of state.tasks.tasks) {
-    if (invalidated.has(task.id)) resetTask(task, reason);
-  }
-  if (invalidated.has("preflight-review")) {
-    state.context.preflight.status = "pending";
-    delete state.context.preflight.approvedAt;
-  }
-  for (const name of artifactsToRemove) await removeArtifact(state.context.target.root, name);
-  state.context.currentStage = target.dependsOn.at(-1) ?? "workspace-init";
-  state.context.status = "active";
-  await persist(state);
-}
-
-/** 任务异常中断时撤销 in_progress 状态，确保下次执行可以重试。 */
-export async function resetInProgressTasks(state: WorkspaceState, reason: string): Promise<void> {
-  let changed = false;
-  for (const task of state.tasks.tasks) {
-    if (task.status !== "in_progress") continue;
-    resetTask(task, reason);
-    changed = true;
-  }
-  if (changed) {
-    state.context.status = "active";
-    await persist(state);
-  }
-}
-
 /** 删除工作区根目录下的一个产物。 */
 export async function removeWorkspaceArtifact(state: WorkspaceState, name: string): Promise<void> {
   await removeArtifact(state.context.target.root, name);

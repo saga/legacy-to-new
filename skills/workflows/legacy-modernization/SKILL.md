@@ -3,7 +3,7 @@ name: legacy-modernization
 description: 以证据优先方式管理遗留系统现代化；所有路径必须先完成人工预检、业务需求反向工程及审核，再进行最终评估和路径选择。
 metadata:
   kind: workflow
-  version: 3
+  version: 4
   steps:
     - id: workspace-init
       title: 初始化项目工作区与决策记录
