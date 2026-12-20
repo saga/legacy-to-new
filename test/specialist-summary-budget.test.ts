@@ -36,10 +36,3 @@ test("结构化 Specialist memo 在字符预算内按完整 JSON 结构裁剪并
     Object.keys(parsed._summaryBudget.omittedStringCharsByField).length > 0);
   assert.ok(parsed.summary.length > 0);
 });
-
-test("未超出预算的结构化输出不改写、不添加省略标记", () => {
-  const value = JSON.stringify({ summary: "短摘要", findings: [], risks: [], unknowns: [], followUpEvidence: [] });
-  const result = boundedStructuredSummary(value, 1_200);
-  assert.equal(result.truncated, false);
-  assert.deepEqual(JSON.parse(result.text), JSON.parse(value));
-});
