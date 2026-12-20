@@ -142,3 +142,12 @@ metadata:
 - 逐项核对源码注释、README、设计/接口文档、数据字典和 runbook 与当前实现；冲突必须同时引用双方路径和行号。
 - 历史文档常会滞后，但不能假设源码自动正确。缺少生产/测试证据时标记 conflict / unknown。
 - 只登记 documentation-drift candidate，不自动改写注释和文档。
+
+
+## Business Function 增量提取
+
+正式业务综合之前，先将 AST 可识别的 function / method / COBOL paragraph / section / procedure 切分为独立单元，并为每个文件保留函数范围之外的 module-context 单元。每个单元单独生成结构化业务 Claim，源码引用必须限制在对应单元范围内；跨文件调用作为依赖边界，不得复制或猜测调用目标的实现。
+
+单元抽取由确定性引擎按输入指纹复用 checkpoint。函数源码、模块残余上下文、导入与可解析调用依赖、函数范围内的 EntityGraph / SemanticGraph 证据变化时，才重新提取受影响单元。失败重试应保留已完成单元结果。函数级明细和状态保存在 `BUSINESS_FUNCTIONS.json` 与 `shards/business-functions/`；全局综合只负责上下文、场景、逻辑组织和缺口叙述，不得重新生成或覆盖函数级 businessItems。
+
+删除或重命名的函数只形成 candidate；AST 无法解析的旧单元标记 unresolved。两者都不能自动当成 dead code。超长单元、AST 不支持和静态依赖不完整必须反映在 coverage / BUSINESS_GAPS 中。完整函数级索引必须纳入 Advisor business review 和人工 business approval。详见 [ADR-0015](../../../docs/adr/0015-business-function-incremental-extraction.md)。
