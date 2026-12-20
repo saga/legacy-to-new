@@ -63,6 +63,15 @@ Tree-sitter 只提供语法级证据，不等于编译器类型解析或完整�
 
 具体产物契约见 ADR-0010 与 `skills/capabilities/business-reverse-engineering/SKILL.md`。CLI 已提供 `business` / `approve business`，并在 `assess`、`plan`、`transform` 中强制验证业务产物和审批；已有 v2 工作区必须显式执行 `migrate`。新增或修改门禁时必须同步实现状态检查、工作区模板、测试和审批失效。
 
+## 遗留风险审计：死代码、配置分支与文档漂移
+
+- `business` 必须先生成 `LEGACY_HAZARDS.json` / `LEGACY_HAZARDS.md`，并将候选项并入风险和不确定性登记。
+- 没有静态调用边不等于 dead code；必须考虑宏、多个构建 profile、函数指针、反射、插件注册、链接脚本、JCL/调度器、存储过程和跨仓库调用。
+- `compile_commands.json` 只代表其实际收集到的配置；未出现的宏定义不应被解释为所有平台都未定义。
+- 注释/文档检测结果是候选，不自动证明文档错或源码对。应结合固定源码版本、测试、稳定生产行为和责任人审核。
+- 不得自动删除 dead-code candidates、清除宏分支或批量重写注释/文档。任何删除/偏离行为都需要独立证据、风险处置和授权审批。
+- 遗留风险报告绑定源码/AST/关系图输入指纹；变化后旧审核无效。具体规则和边界见 ADR-0014 与 `docs/legacy-system-hazards.md`。
+
 ## 现有行为优先与两阶段现代化
 
 - 对长期运行、原业务专家已不可获得的系统，当前稳定生产行为默认视为事实业务需求（de facto requirements）和 Phase A 保真基线；没有更强证据时，不要推测新业务意图。
