@@ -68,7 +68,7 @@ test("自定义 Python 全限定类型会生成对应模块导入", () => {
     typeMappings: { Money: "decimal.Decimal" },
   });
   assert.match(result.changes.files[0]!.content, /import decimal/);
-  assert.match(result.changes.files[0]!.content, /total: decimal\\.Decimal/);
+  assert.match(result.changes.files[0]!.content, /total: decimal\.Decimal/);
 });
 
 test("目标语言保留字不能作为生成类名", () => {

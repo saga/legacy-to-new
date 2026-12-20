@@ -69,7 +69,7 @@ npm run dev -- transform cpp /path/to/repository src/model.hpp --target java
 npm run dev -- transform cpp /path/to/repository src/model.hpp --target python
 ~~~
 
-支持的内置字段类型包括布尔、整数、浮点、std::string、std::vector<T> 和 std::optional<T>。项目自定义类型必须通过目标专属 typeMappings 映射；Java 全限定类型会生成 import，Python 全限定类型会生成模块导入。生成结果位于 .legacy-modernization/output/java/ 或 .legacy-modernization/output/python/，原始源码不会被覆盖。
+支持的内置字段类型包括布尔、整数、浮点、std::string、std::vector<T> 和 std::optional<T>。项目自定义类型必须通过目标专属 typeMappings 映射；Java 全限定类型会生成 import，Python 全限定类型会生成模块导入。生成结果位于 .legacy-modernization/output/java/ 或 .legacy-modernization/output/python/，原始源码不会被覆盖。每次转换的 IR、规格、变更集和验证报告按转换类型与源码路径摘要分别保存在 .legacy-modernization/transformation/runs/ 下，避免多个转换任务互相覆盖。
 
 C++ 转换使用独立的受限声明解析器，不依赖仓库当前 Tree-sitter WASM 语法包。语言登记并不意味着 C++ 已进入 AST 解析覆盖；在没有可用 C++ WASM 语法前，C++ 文件会被准确标记为未解析源码。验证报告会区分已完成的结构解析、未执行的编译检查和未证明的行为等价。
 

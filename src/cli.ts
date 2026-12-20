@@ -569,8 +569,9 @@ async function runTransform(
   }
 
   const conversionId = isCobol ? "cobol-java" : "cpp-" + targetLanguage;
-  const taskId = "transform-" + conversionId + "-" +
-    createHash("sha256").update(normalizedPath).digest("hex").slice(0, 10);
+  const sourceDigest = createHash("sha256").update(normalizedPath).digest("hex").slice(0, 10);
+  const artifactPrefix = "transformation/runs/" + conversionId + "-" + sourceDigest;
+  const taskId = "transform-" + conversionId + "-" + sourceDigest;
   if (!state.tasks.tasks.some((task) => task.id === taskId)) {
     const at = new Date().toISOString();
     const targetTitle = targetLanguage === "java" ? "Java" : "Python";
@@ -596,16 +597,28 @@ async function runTransform(
     state.tasks.tasks.push(task);
   }
 
+  const task = state.tasks.tasks.find((item) => item.id === taskId);
+  if (!task) throw new Error("转换任务初始化失败：" + taskId);
+  if (!task.checks.some((check) => check.id === "transformation-spec-written")) {
+    task.checks.push({
+      id: "transformation-spec-written",
+      description: "转换规格已写入工作区",
+      required: true,
+      status: "pending",
+      evidence: [],
+    });
+  }
+
   await startTask(state, taskId);
   try {
-    await writeWorkspaceFile(root, "transformation/source-ir.json", JSON.stringify(generated.programIR, null, 2) + "\n");
-    await markCheckDone(state, taskId, "source-ir-written", [
-      ".legacy-modernization/transformation/source-ir.json",
-    ]);
-    await writeWorkspaceFile(root, "transformation/spec.json", JSON.stringify(generated.spec, null, 2) + "\n");
-    await markCheckDone(state, taskId, "transformation-spec-written", [
-      ".legacy-modernization/transformation/spec.json",
-    ]);
+    const sourceIrPath = ".legacy-modernization/" + artifactPrefix + "/source-ir.json";
+    const specPath = ".legacy-modernization/" + artifactPrefix + "/spec.json";
+    const changeSetPath = ".legacy-modernization/" + artifactPrefix + "/code-change-set.json";
+    const validationPath = ".legacy-modernization/" + artifactPrefix + "/validation-report.json";
+    await writeWorkspaceFile(root, artifactPrefix + "/source-ir.json", JSON.stringify(generated.programIR, null, 2) + "\n");
+    await markCheckDone(state, taskId, "source-ir-written", [sourceIrPath]);
+    await writeWorkspaceFile(root, artifactPrefix + "/spec.json", JSON.stringify(generated.spec, null, 2) + "\n");
+    await markCheckDone(state, taskId, "transformation-spec-written", [specPath]);
     for (const file of generated.changes.files) {
       const existing = await readWorkspaceFile(root, file.path);
       if (existing === undefined) await writeWorkspaceFile(root, file.path, file.content);
@@ -613,12 +626,9 @@ async function runTransform(
     await markCheckDone(state, taskId, "target-files-written",
       generated.changes.files.map((file) => ".legacy-modernization/" + file.path));
     const validation = await validateGeneratedCode(generated.changes, generated.validation);
-    await writeWorkspaceFile(root, "transformation/code-change-set.json", JSON.stringify(generated.changes, null, 2) + "\n");
-    await writeWorkspaceFile(root, "transformation/validation-report.json", JSON.stringify(validation, null, 2) + "\n");
-    await markCheckDone(state, taskId, "validation-report-written", [
-      ".legacy-modernization/transformation/code-change-set.json",
-      ".legacy-modernization/transformation/validation-report.json",
-    ]);
+    await writeWorkspaceFile(root, artifactPrefix + "/code-change-set.json", JSON.stringify(generated.changes, null, 2) + "\n");
+    await writeWorkspaceFile(root, artifactPrefix + "/validation-report.json", JSON.stringify(validation, null, 2) + "\n");
+    await markCheckDone(state, taskId, "validation-report-written", [changeSetPath, validationPath]);
     await completeTask(state, taskId, {
       status: validation.status === "blocked" ? "blocked" : "partial",
       note: validation.status === "blocked"

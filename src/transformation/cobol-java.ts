@@ -127,7 +127,7 @@ export function generateCobolJavaRecord(
         id: field.id,
         name: field.name,
         sourceType: "PIC " + field.picture + (field.usage ? " " + field.usage : ""),
-        targetType: field.targetType.split(/\\s+/, 1)[0]!,
+        targetType: field.targetType.split(" ", 1)[0]!,
         visibility: "public",
         source: field.source,
       })),
