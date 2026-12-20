@@ -12,7 +12,7 @@ cp .env.example .env
 npm run dev -- shard /path/to/repository
 ```
 
-**先记住这一条命令即可。** 它会自动创建工作区，完成文件清点、分片 AST 分析和依赖图构建；不需要再执行 init、discover 或手动设置分片参数。
+**先记住这一条命令即可。** 它会自动创建工作区，完成文件清点、分片 AST 分析、EntityGraph、统一 CodeEvidenceGraph 和有界语义候选队列构建；不需要再执行 init、discover 或手动设置分片参数。Graphify-style 图方法由项目内部实现，不安装或调用 Graphify。
 
 在 WorkBuddy 宿主会话内运行 `assess` / `plan` 时，会自动使用宿主注入的本地模型代理（默认 `tencent` 提供方与 `hy4flash` 模型），无需额外配置；在外部终端运行则需要本机 CodeBuddy/WorkBuddy CLI 已登录。
 
@@ -48,7 +48,9 @@ COBOL / Copybook 已接入项目自有 Tree-sitter WASM 语法（语法源码为
 | 命令 | 用途 |
 |---|---|
 | `npm run dev -- shard <仓库>` | 默认入口：清点、分片、AST 和依赖图 |
-| `npm run dev -- semantic <仓库>` | 构建可选语义证据图 |
+| `npm run dev -- graph neighbors|impact <仓库> <节点 ID>` | 查询统一证据图的有界邻居或影响范围 |
+| `npm run dev -- graph path <仓库> <起点 ID> <终点 ID>` | 查询有界最短证据路径，并返回搜索预算 / 截断状态 |
+| `npm run dev -- semantic <仓库>` | 构建可选语义证据图，并合并统一证据图 |
 | `npm run dev -- cpp-semantic <仓库> <翻译单元.cpp...>` | 使用 compile_commands.json 执行 Clang C++ 语义解析 |
 | `npm run dev -- business <仓库>` | 运行遗留风险审计、Business Function 增量提取与合并，生成五项 AS-IS 业务 artifacts、函数级索引及风险登记 |
 | `npm run dev -- baseline import|compare <仓库> phase-a|phase-b <run.json>` | 导入版本固定的脱敏行为记录并比较新旧结果 |
@@ -74,8 +76,14 @@ COBOL / Copybook 已接入项目自有 Tree-sitter WASM 语法（语法源码为
 - 扫描、AST 和图构建在调用模型前完成；扫描期间不执行目标仓库脚本、安装钩子、构建或测试。
 - 所有覆盖缺口、忽略目录、超大文件和符号链接都会进入清点结果；截断结果不能宣称完整。
 - 源码、预检、评估和计划发生变化时，下游审批必须重新完成。
-- 语法调用关系不等于编译器解析出的真实调用图；静态模式与 COBOL/JCL 结果都是待核验线索。
+- 调用关系必须区分 resolved、inferred、ambiguous 与 unresolved；同文件唯一匹配和跨文件名称匹配不会被混成同一种可信度。编译器 / LSP / 运行时证据仍需独立接入；静态模式与 COBOL/JCL 结果都是待核验线索。
 - 受控修改源仓库、构建、安装、测试和部署仍处于禁用状态；COBOL→Java 试点只生成隔离工作区中的数据记录模型，计划批准不等于执行授权。
+
+## 统一代码证据图与 Economy 预分析
+
+`shard` 会在 EntityGraph 与可选 SemanticGraph 之上生成项目内 CodeEvidenceGraph，支持节点/路径索引、受限邻居和最短路径查询。语法调用点会尝试做保守绑定：同文件、词法作用域唯一目标可以标记为 resolved；直接导入文件中的唯一名称匹配只标记为 inferred；多候选为 ambiguous；无法确认的保留 unresolved。C/C++ 双引号 include 会按包含文件目录查找；系统头文件、宏、函数指针和虚派发仍需要编译器或更强证据。
+
+静态分析会把 unresolved、ambiguous、inferred 和语法调用点整理成有界 evidence packets。只有 `.legacy-modernization/agent-routing.json` 或相应 `<PROVIDER>_MODEL_ECONOMY` 明确配置低成本模型后，Business 阶段才会调用 Economy 预分析；未配置时不会自动调用主模型。模型结果只能作为待复核候选，不能自动确认业务事实。详见 [ADR-0018](docs/adr/0018-deterministic-code-evidence-graph-and-economy-preanalysis.md) 和 [静态分析 Action List](docs/static-analysis-graph-action-list.md)。
 
 ## 验证
 

@@ -1,6 +1,6 @@
 # legacy-to-new 当前架构图
 
-- 审查基准：`b891087ff7e91065ea1194db62bfaab942cc35ad` 的代码实现（2026-12-20）；架构文档随后按 main 最新文档状态更新。
+- 审查基准：2026-12-21 main 的代码与工作流状态；该图反映当前已实现路径，不代表 B-06/B-07 或百万级容量验收已完成。
 - 范围：当前 `src/`、`skills/`、工作区存储、Agent 路由、审查/审批与 CLI 命令路径。
 - 说明：这是**现有实现图**，不是目标架构图。虚线表示可选或尚未接入的证据来源；图中没有把未启用的工作流步骤画成已运行能力。
 
@@ -16,12 +16,17 @@ flowchart TB
     scanner["Repository Scanner<br/>文件清点 / 排除 / 哈希前置"]
     sharder["Shard Planner<br/>目录/清单分组 + 路径哈希切片"]
     parser["Tree-sitter AST<br/>语言适配器 / 调用点 / 导入"]
-    entity["EntityGraph<br/>文件 / 符号 / 导入关系"]
+    entity["EntityGraph<br/>文件 / 符号 / 导入 / 保守调用绑定"]
     semantic["SemanticGraph（可选）<br/>COBOL/JCL 模式、SQL、编译器/LSP/运行时证据"]
+    unified["CodeEvidenceGraph<br/>统一节点、关系、provenance、路径索引"]
+    queue["Semantic Analysis Queue<br/>unresolved / ambiguous / inferred / syntactic"]
+    economy["Economy Pre-analysis（显式配置时）<br/>有界 evidence packet / 缓存 / 引用校验"]
     clang["Clang C++ Frontend（手动指定 TU）<br/>compile_commands.json"]
-    scanner --> sharder --> parser --> entity
+    scanner --> sharder --> parser --> entity --> unified --> queue
     entity --> semantic
-    clang -. "单独命令生成语义证据" .-> semantic
+    semantic --> unified
+    queue -. "显式配置低成本模型" .-> economy
+    clang -. "独立命令生成编译器证据" .-> semantic
   end
 
   subgraph business["业务反向工程层"]
@@ -33,6 +38,8 @@ flowchart TB
     synthesis["全局业务综合<br/>有界摘要，不重新生成 Function Claims"]
     outputs["业务产物<br/>5 项文档 + BUSINESS_FUNCTIONS.json<br/>BUSINESS_FUNCTIONS_REVIEW.md"]
     hazard --> planner
+    economy -. "候选分类与引用提示；非确认事实" .-> planner
+    unified --> planner
     planner --> unitPool
     unitPool <--> unitCache
     unitPool --> merge --> synthesis --> outputs
@@ -99,8 +106,9 @@ flowchart TB
 |---|---|---|---|
 | CLI / 工作流 | `src/cli.ts`、`skills/workflows/legacy-modernization/SKILL.md` | 串联阶段、校验前置条件、持有工作区写锁 | 一次一个 CLI 写入命令；不负责跨主机调度 |
 | 发现与分片 | `src/discovery/scanner.ts`、`shards.ts` | 清点、分片、增量 AST checkpoint、汇总覆盖 | 依据目录/manifest 与路径哈希切片，不是业务交易切片 |
-| AST / EntityGraph | `src/discovery/ast.ts`、`entity-graph.ts` | 语法声明、导入/调用点、文件/符号关系 | AST 是语法证据；不等于编译器解析后的完整调用图 |
-| SemanticGraph | `src/semantic/graph.ts` | 补充主机、SQL、编译器/LSP/运行时等证据 | 当前是可选单次构建，未做全仓库分片持久化 |
+| AST / EntityGraph | `src/discovery/ast.ts`、`entity-graph.ts` | 语法声明、相对导入、双引号 C/C++ include、同文件词法作用域调用绑定、直接导入名称候选 | inferred / ambiguous / unresolved 仍保留；不含宏、虚派发、函数指针和完整编译器解析 |
+| 统一证据图 / Economy Queue | `src/discovery/evidence-graph.ts`、`semantic-queue.ts`、`src/modernization/semantic-preanalysis.ts` | 统一 EntityGraph 与 SemanticGraph、关系 provenance、有界邻居/路径/影响查询、低成本语义候选包与缓存 | 仍在内存合并全图；Economy 仅显式配置时运行，结果不能直接确认业务事实 |
+| SemanticGraph | `src/semantic/graph.ts` | 补充主机、SQL、编译器/LSP/运行时等证据 | 当前是可选单次构建，未做全仓库分片持久化；多种外部证据仍需手动导入 |
 | Business Function | `src/modernization/business-function-extraction.ts`、`business-reverse-engineering.ts` | 预建关系索引、有界批量请求、逐单元来源校验与 checkpoint、增量业务综合 | 最多 10,000 个单元；最多 4 units/request；超长单元按行拆片但整体保持 partial；单行超限仍 skipped-large |
 | Specialist Agents | `src/modernization/service.ts` | Assessment 4 角色、Planning 3 角色，各自独立请求后综合 | 输入为有界、按角色采样证据；不是全仓库代码审阅 |
 | Advisor | `src/modernization/advisor-review.ts` | 多视角分批挑战、分组与最终跨批综合、记录覆盖和请求/实际模型、人工处置门禁 | 每批最多 50k 字符、单项最多 18k、默认最多 300 批/profile；跨批次分组与最终综合已实现；交易族语义分组仍需增强 |

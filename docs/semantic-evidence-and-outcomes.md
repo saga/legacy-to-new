@@ -2,9 +2,9 @@
 
 ## 1. 两层图的职责
 
-`entities.json` 是由 Tree-sitter 和文件清单生成的确定性图。其 calls 关系是语法调用点，不是已解析的调用目标。
+`entities.json` 是由 Tree-sitter 和文件清单生成的确定性图。calls 关系会保留语法调用点，并进行有限的保守绑定：同文件且词法作用域兼容的唯一符号目标标记 resolved；直接导入文件中的唯一名称匹配标记 inferred；多目标标记 ambiguous 并保留候选 ID；其余为 unresolved。该过程不是完整语言服务器或编译器语义分析。
 
-`semantic-graph.json` 是独立证据叠加层。每条边保留证据来源、位置、版本和置信度，不会覆盖原始 AST 图。
+`semantic-graph.json` 是独立证据叠加层。每条边保留证据来源、位置、版本和置信度，不会覆盖原始 AST 图。两层图还会合并为 `code-evidence-graph.json`，作为统一查询视图；它保留原始来源，不取代原始图。
 
 ## 2. 运行方式
 
@@ -30,7 +30,7 @@ npm run dev -- semantic /path/to/repository
 
 文件使用 schemaVersion 1 和 edges 数组。端点可包含 repositoryId / repositoryUrl、file、symbol、usr、kind、name 和 line。完整格式见语义分析 Skill。
 
-当前工具只导入规范化 JSON，不会启动 clangd、编译器、LSP 或采集运行时数据。外部索引应记录生产工具版本和对应源码版本。
+当前工具只导入规范化 JSON，不会启动 clangd、LSP 或采集运行时数据。另有显式的 `cpp-semantic` 命令，可基于 `compile_commands.json` 调用 Clang 生成独立 AST 语义报告；该报告尚不等同于全项目跨翻译单元调用图。外部索引应记录生产工具版本和对应源码版本。
 
 ## 4. 内置候选关系
 

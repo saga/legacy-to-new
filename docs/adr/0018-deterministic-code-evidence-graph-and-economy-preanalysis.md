@@ -15,7 +15,7 @@
 ### 1. 确定性分析先行
 
 - Scanner、AST、EntityGraph、SemanticGraph 和 Legacy Hazard Audit 先于业务 LLM 分析运行。
-- AST call expression 只表示语法调用点；除非编译器、LSP 或其它权威证据解析成功，否则不能标记为已解析调用。
+- AST call expression 首先只表示语法调用点。当前确定性 EntityGraph 仅对同文件、词法作用域内的唯一符号匹配标记 resolved；直接导入文件中的唯一名称匹配标记 inferred；多候选标记 ambiguous；其它情况保留 unresolved。它不等同于编译器、LSP 的完整语义绑定。
 - 不确定的节点、关系和业务行为必须保留为 unknown / unresolved，不得推断为不存在。
 - 分析覆盖缺口、截断和未解析数量必须随产物记录。
 
@@ -23,7 +23,7 @@
 
 - 新增 CodeEvidenceGraph 作为 EntityGraph 与 SemanticGraph 的统一适配层。
 - 保留原始 EntityGraph、SemanticGraph 和 provenance；统一图是查询与证据组织层，不取代原始事实来源。
-- 节点/边保留证据来源、解析器、文件路径、行号、置信度和 resolution 分类。
+- 节点/边保留证据来源、解析器、文件路径、行号、置信度和 resolution 分类。外部依赖、缺失 COPY、缺失双引号 include 和未绑定调用不能被伪标为 RESOLVED；ambiguous 边携带候选目标 ID。
 - 未识别的节点/关系类型映射为 unknown，不能静默降级为 external 或 references。
 - 所有查询必须有深度、路径数量或结果数量上限。
 
@@ -31,7 +31,7 @@
 
 - AST 和 EntityGraph 按 analysis shard 持久化；未变化的 shard 复用 checkpoint 和图缓存。
 - shard 图构建时使用全仓库文件清单解析跨 shard imports。
-- 文件清单变化会使 shard 图缓存失效，避免残留指向已删除文件的边。
+- 源码输入哈希或解析器指纹变化时才重新解析 AST；全仓库文件清单（resolution fingerprint）变化但当前 shard 源码未变时，复用 AST，仅重建该 shard 的 EntityGraph 并更新 checkpoint，以刷新新增/删除文件引起的跨 shard import 绑定。
 - 合并时恢复全仓库文件清单节点和稳定索引。
 - 当前仍会在内存中物化完整兼容图；在完成百万级规模测试和流式查询前，不宣称支持千万级边的低内存图查询。
 
