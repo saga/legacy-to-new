@@ -15,6 +15,7 @@
     "build": "node --import tsx src/parsers/cobol/prepare.ts && tsc -p tsconfig.json",
     "test": "node --import tsx src/parsers/cobol/prepare.ts && node --import tsx --test test/*.test.ts",
     "verify": "npm run build && npm test",
+    "benchmark:large-repo": "node --import tsx scripts/benchmark-large-repository.ts",
     "start": "node --import tsx src/parsers/cobol/prepare.ts && node --env-file-if-exists=.env dist/cli.js"
   },
   "dependencies": {
