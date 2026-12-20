@@ -13,6 +13,7 @@ import { buildSemanticGraph, type SemanticGraph } from "./semantic/graph.js";
 import { assertDiscoveryFresh, scanRepository, type DiscoverySnapshot } from "./discovery/scanner.js";
 import { createAssessment, createMigrationPlan } from "./modernization/service.js";
 import { createBusinessReverseEngineeringArtifacts, verifyBusinessArtifacts } from "./modernization/business-reverse-engineering.js";
+import { analyzeLegacyHazards, verifyLegacyHazards } from "./modernization/legacy-hazards.js";
 import { importBehaviorRun, compareBehaviorRun } from "./modernization/behavior-baseline.js";
 import { loadCapabilitySkill, loadWorkflowSkill } from "./skills/loader.js";
 import { readArtifact, readWorkspaceFile, writeWorkspaceFile } from "./storage/artifacts.js";
@@ -453,7 +454,8 @@ async function assertBusinessApprovalFresh(
   await assertApprovalFresh(state, "business-reverse-engineering-review", "BUSINESS_ARTIFACTS.json");
   const reviewTask = state.tasks.tasks.find((task) => task.id === "business-reverse-engineering-review");
   const evidence = reviewTask?.checks.flatMap((check) => check.evidence) ?? [];
-  for (const name of ["RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json"]) {
+  await verifyLegacyHazards(root);
+  for (const name of ["RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json", "LEGACY_HAZARDS.json"]) {
     const expected = findApprovedArtifactDigest(evidence, name);
     const content = await readArtifact(root, name);
     if (!content || !expected || createHash("sha256").update(content).digest("hex") !== expected) {
@@ -579,13 +581,20 @@ async function runBusinessReverseEngineering(
     );
     await markCheckDone(state, step.id, "preservation-exceptions-register-written",
       [".legacy-modernization/PRESERVATION_EXCEPTIONS.json"]);
+    const hazards = await analyzeLegacyHazards(root, snapshot, ast, entities, semanticGraph);
+    await logger.emit("legacy.hazards.generated", {
+      findings: hazards.summary.findings,
+      byCategory: hazards.summary.byCategory,
+      coverage: hazards.coverage,
+      artifact: ".legacy-modernization/LEGACY_HAZARDS.json",
+    }, hazards.summary.findings ? "warn" : "info");
     const audit = await refreshBehaviorAuditRegisters(root);
-    await markCheckDone(state, step.id, "risk-register-written", [audit.riskPath]);
+    await markCheckDone(state, step.id, "risk-register-written", [audit.riskPath, ".legacy-modernization/LEGACY_HAZARDS.json"]);
     await markCheckDone(state, step.id, "uncertainty-register-written", [audit.uncertaintyPath]);
     const advisorInputs = await loadAdvisorInputs(root, [
       "BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
       "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_ARTIFACTS.json",
-      "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json",
+      "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json", "LEGACY_HAZARDS.json",
     ]);
     const advisor = await runAdvisorMultiEyesReview(
       root, state.context.workspaceId, "business", stageConfig.model, advisorInputs,
@@ -731,6 +740,7 @@ async function recordApproval(
     if (!artifact) throw new Error("无法审批：.legacy-modernization/" + artifactName + " 不存在。");
     if (target === "business") {
       await assertHighRiskDisposition(root);
+      await verifyLegacyHazards(root);
       await assertPreservationExceptionsSettled(root);
       const verified = await verifyBusinessArtifacts(root);
       if (!verified.manifest.artifactDigests["BUSINESS_CONTEXT.md"] ||
@@ -762,7 +772,7 @@ async function recordApproval(
       ? "；五项业务 artifacts 已分别核对 SHA-256：" +
         Object.entries((await verifyBusinessArtifacts(root)).artifactDigests).map(([name, hash]) => name + "=" + hash).join("，") +
         "；风险与不确定性登记摘要：" +
-        (await Promise.all(["RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json"].map(async (name) => {
+        (await Promise.all(["RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json", "LEGACY_HAZARDS.json"].map(async (name) => {
           const content = await readArtifact(root, name);
           if (!content) throw new Error("缺少 " + name + "，不能批准业务理解。");
           return " .legacy-modernization/" + name + " sha256:" + createHash("sha256").update(content).digest("hex");
