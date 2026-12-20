@@ -651,6 +651,9 @@ test("函数级 GraphEvidence 使用行范围索引且保留跨函数父级实�
         edgesByType: { reads_data: 1, writes_data: 1 }, edgesByEvidence: { "static-pattern": 2 },
       },
     };
+    await writeArtifact(root, "ast.json", JSON.stringify(ast));
+    await writeArtifact(root, "entities.json", JSON.stringify(entities));
+    await writeArtifact(root, "semantic-graph.json", JSON.stringify(semanticGraph));
     const graphEvidenceByUnit: Array<{ id: string; evidence: string }> = [];
     const provider = makeProvider(makeJsonOutput(), { graphEvidenceByUnit });
     const config: AppConfig = { provider: "tencent", model: "test-model", timeoutMs: 10_000 };
