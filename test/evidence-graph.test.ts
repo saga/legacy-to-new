@@ -147,3 +147,18 @@ test("ambiguous call evidence retains candidate symbols for low-cost semantic re
   assert.ok(edge);
   assert.deepEqual(edge.candidateTargetIds, [graph.nodes.find((node) => node.name === "main")?.id, graph.nodes.find((node) => node.kind === "symbol" && node.name === "calculate")?.id].sort());
 });
+
+test("evidence graph indexes safely preserve prototype-like symbol names", () => {
+  const extended: EntityGraph = {
+    ...entities,
+    entities: [...entities.entities, {
+      id: "proto", type: "symbol", name: "__proto__", aliases: ["constructor"],
+      description: "valid source identifier", source: { path: "src/proto.ts", parser: "tree-sitter" },
+      provenance: { method: "ast", confidence: "high" },
+    }],
+    stats: { ...entities.stats, entities: entities.entities.length + 1 },
+  };
+  const graph = buildCodeEvidenceGraph(extended);
+  assert.equal(graph.indexes.byName["__proto__"]?.length, 1);
+  assert.equal(graph.indexes.byName.constructor?.length, 1);
+});

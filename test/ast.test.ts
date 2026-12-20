@@ -17,8 +17,10 @@ test("Tree-sitter parses multiple languages and builds a provenance-backed entit
       'import { neverFound } from "./missing-module";',
       "export function localHelper(value: string) { return value; }",
       "export class Application {",
-      "  start(value: string) { localHelper(value); missingLegacyApi(value); return normalize(value); }",
+      "  save() { return 1; }",
+      "  start(value: string) { localHelper(value); missingLegacyApi(value); save(); return normalize(value); }",
       "}",
+      "export class Other { save() { return 2; } }",
       "",
     ].join("\n"));
     await writeFile(join(root, "worker.py"), [
@@ -86,6 +88,19 @@ test("Tree-sitter parses multiple languages and builds a provenance-backed entit
     assert.ok(graph.relations.some((relation) =>
       relation.type === "calls" && relation.target === importedNormalize.id &&
       relation.evidence.resolution === "inferred"));
+    const applicationSave = graph.entities.find((entity) =>
+      entity.type === "symbol" && entity.name === "Application.save");
+    const otherSave = graph.entities.find((entity) =>
+      entity.type === "symbol" && entity.name === "Other.save");
+    const applicationStart = graph.entities.find((entity) =>
+      entity.type === "symbol" && entity.name === "Application.start");
+    assert.ok(applicationSave && otherSave && applicationStart);
+    assert.ok(graph.relations.some((relation) =>
+      relation.type === "calls" && relation.source === applicationStart.id &&
+      relation.target === applicationSave.id && relation.evidence.resolution === "resolved"));
+    assert.equal(graph.relations.some((relation) =>
+      relation.type === "calls" && relation.source === applicationStart.id &&
+      relation.target === otherSave.id), false);
     assert.ok(graph.relations.some((relation) =>
       relation.type === "calls" && relation.evidence.resolution === "unresolved"));
     assert.ok(graph.relations.some((relation) =>

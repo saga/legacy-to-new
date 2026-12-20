@@ -94,10 +94,30 @@ function resolveCallRelations(
     targets.add(toPath);
     importsByPath.set(fromPath, targets);
   }
-  const matches = (path: string, callee: string): KnowledgeEntity[] =>
-    (symbolsByPath.get(path) ?? []).filter((symbol) =>
-      symbol.name === callee || symbol.aliases.includes(callee) ||
-      symbol.name.endsWith("." + callee) || symbol.name.endsWith("::" + callee));
+  const ownerOf = (name: string): string => {
+    const normalized = name.replace(/::/g, ".");
+    const separator = normalized.lastIndexOf(".");
+    return separator < 0 ? "" : normalized.slice(0, separator);
+  };
+  const scopesFor = (source: KnowledgeEntity | undefined): Set<string> => {
+    const scopes = new Set<string>();
+    if (source?.type !== "symbol") return scopes;
+    let current = source.name.replace(/::/g, ".");
+    while (current.includes(".")) {
+      current = current.slice(0, current.lastIndexOf("."));
+      scopes.add(current);
+    }
+    return scopes;
+  };
+  const matches = (
+    path: string, callee: string, scopes: Set<string>, imported = false,
+  ): KnowledgeEntity[] => (symbolsByPath.get(path) ?? []).filter((symbol) => {
+    const simpleName = symbol.name.replace(/::/g, ".").split(".").at(-1) ?? symbol.name;
+    if (simpleName !== callee && !symbol.aliases.includes(callee)) return false;
+    const owner = ownerOf(symbol.name);
+    if (imported) return owner.length === 0;
+    return owner.length === 0 || scopes.has(owner);
+  });
 
   const resolved: KnowledgeRelation[] = [];
   for (const relation of relations) {
@@ -116,7 +136,8 @@ function resolveCallRelations(
         confidence: "low" });
       continue;
     }
-    const local = matches(sourcePath, callee);
+    const scopes = scopesFor(source);
+    const local = matches(sourcePath, callee, scopes);
     let candidate: KnowledgeEntity | undefined;
     let resolution: KnowledgeRelation["evidence"]["resolution"] = "unresolved";
     let candidateTargetIds: string[] | undefined;
@@ -131,7 +152,7 @@ function resolveCallRelations(
       detail = "Multiple same-file symbols share this unqualified name; overload/dispatch resolution is unavailable.";
     } else {
       const importedPaths = [...(importsByPath.get(sourcePath) ?? [])].sort();
-      const imported = importedPaths.flatMap((path) => matches(path, callee));
+      const imported = importedPaths.flatMap((path) => matches(path, callee, scopes, true));
       const unique = [...new Map(imported.map((item) => [item.id, item])).values()];
       if (unique.length === 1) {
         candidate = unique[0];
@@ -164,7 +185,7 @@ function resolveCallRelations(
 export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, resolutionFiles: readonly ScannedFile[] = snapshot.files): EntityGraph {
   const entities = new Map<string, KnowledgeEntity>();
   const relations = new Map<string, KnowledgeRelation>();
-  const aliasIndex: Record<string, string[]> = {};
+  const aliasIndex: Record<string, string[]> = Object.create(null) as Record<string, string[]>;
   const paths = new Set(resolutionFiles.map((file) => file.path));
   const fileIds = new Map<string, string>(), symbolIds = new Map<string, string>();
   const addEntity = (entity: KnowledgeEntity): void => {
@@ -272,7 +293,7 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
   }
   const relationList = resolveCallRelations(entities, [...relations.values()]);
   const entityList = [...entities.values()].sort((a, b) => a.id.localeCompare(b.id));
-  const resolvedAliasIndex: Record<string, string[]> = {};
+  const resolvedAliasIndex: Record<string, string[]> = Object.create(null) as Record<string, string[]>;
   for (const entity of entityList) for (const label of [entity.name, ...entity.aliases]) {
     const values = resolvedAliasIndex[label] ?? [];
     if (!values.includes(entity.id)) values.push(entity.id);
@@ -311,7 +332,7 @@ export function mergeEntityGraphs(graphs: readonly EntityGraph[], snapshot: Disc
   }
   const relationList = resolveCallRelations(entities, [...relations.values()]);
   const entityList = [...entities.values()].sort((a, b) => a.id.localeCompare(b.id));
-  const aliasIndex: Record<string, string[]> = {};
+  const aliasIndex: Record<string, string[]> = Object.create(null) as Record<string, string[]>;
   for (const entity of entityList) {
     for (const label of [entity.name, ...entity.aliases]) {
       const values = aliasIndex[label] ?? [];
