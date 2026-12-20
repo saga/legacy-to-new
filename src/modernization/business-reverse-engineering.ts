@@ -396,7 +396,7 @@ export async function createBusinessReverseEngineeringArtifacts(
       "请对这个遗留系统执行业务需求反向工程，并生成可审核的 AS-IS 业务基线。不是设计新架构，也不是提出新的业务规则。",
       "核心政策：原业务专家通常已经离开组织。当前稳定生产行为默认就是事实上的业务需求（de facto requirements），在没有明确证据和审批前必须保留。不要因为规则看起来不理想就建议第一阶段修复。",
       "严格区分 runtime-observed、source-derived、test-observed、documented、inferred、conflict、unknown。生产日志 / 运行样例才能证明 runtime-observed；仅从源码推断的分支必须是 source-derived。不要把静态源码推断写成生产已执行。",
-      "BUSINESS_LOGIC.md 必须符合项目 Enhanced Markdown DSL：以 '## @logic <id>' 开始，使用 @process、@rule、@calculation、@state、@entity、@scenario block；关键结论使用 @claim，状态只允许 observed、documented、inferred、conflict、unknown。每个关键 Claim 都要附 evidence / source 引用。不得输出 confirmed 或伪造 Review。",
+      "BUSINESS_LOGIC.md 必须符合项目 Enhanced Markdown DSL：以 '## @logic <id>' 开始，使用 @process、@rule、@calculation、@state、@entity、@scenario block；关键结论使用 @claim，状态只允许 observed、documented、inferred、conflict、unknown。每个关键 Claim 都要附 Evidence。根据实际证据类型使用 source、document、data、test、runtime、interface 或 job 属性；源码静态证据只能写 source-derived，只有真实运行记录 / 脱敏生产样例 / 受控运行结果才允许写 runtime-observed。不得把 status: observed 自动解释为生产运行观察。不得输出 confirmed 或伪造 Review。",
       "BUSINESS_CONTEXT.md 描述系统目的、业务能力、参与者、领域、系统边界、上下游和主要数据对象。",
       "BUSINESS_SCENARIOS.md 描述当前系统行为的正常、边界、拒绝、异常、重试、幂等、重启、恢复和外部副作用；输入和预期结果必须有证据，无证据时写 unknown。",
       "BUSINESS_GAPS.md 登记未观察行为、缺失证据、源码与文档冲突、可能缺陷、未映射文件、无法确认的运行语义和待决事项。疑似缺陷先登记，不能假设应该修复。",
