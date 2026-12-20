@@ -60,7 +60,7 @@ npm run dev -- baseline compare <repo> phase-b <replatform-run.json>
 - `added`：候选运行出现基线中没有的 case。
 - `unknown`：任一侧 outcome 未知。
 
-任何差异都不是自动批准的行为变化。baseline compare 会把 changed / missing / added / unknown 自动登记到 RISK_REGISTER.json 与 UNCERTAINTY_REGISTER.json；审核人仍需关联业务 Claim，并通过保真例外审批授权任何行为偏离。
+任何差异都不是自动批准的行为变化。baseline compare 要求先存在业务 artifacts，并把 changed / missing / added / unknown 自动登记到 RISK_REGISTER.json 与 UNCERTAINTY_REGISTER.json。风险登记变化后，必须重新执行 `review advisor business`，逐项审查并处置；审核人仍需关联业务 Claim，并通过保真例外审批授权任何行为偏离。
 
 ## 强制限制
 
