@@ -120,6 +120,7 @@ const AGENT_ROUTING_TEMPLATE = `{
   },
   "skills": {
     "modernization-assessment": "strong",
+    "business-reverse-engineering": "strong",
     "migration-planning": "strong",
     "system-mapping": "balanced",
     "business-rules-extraction": "strong",
@@ -127,6 +128,7 @@ const AGENT_ROUTING_TEMPLATE = `{
     "independent-verification": "strong"
   },
   "agents": {
+    "business.reverse-engineering": "strong",
     "assessment.architecture": "balanced",
     "assessment.dependencies": "balanced",
     "assessment.business-rules": "balanced",
