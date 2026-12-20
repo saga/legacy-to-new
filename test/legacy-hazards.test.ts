@@ -51,7 +51,6 @@ test("legacy hazard audit detects macro/config branches, stale docs, maintenance
     }]));
     await initializeArtifactLayout(root);
     const snapshot = await scanRepository(root, 1_000, 24);
-    const lines = source.split("\n");
     const functionLine = 1;
     const ast: AstSnapshot = {
       schemaVersion: 1,
