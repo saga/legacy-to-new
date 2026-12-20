@@ -12,6 +12,7 @@ export const DEFAULT_AGENT_ROUTING: AgentRoutingConfig = {
   profiles: { strong: {}, balanced: {}, economy: {} },
   skills: {
     "modernization-assessment": "strong",
+    "business-reverse-engineering": "strong",
     "migration-planning": "strong",
     "system-mapping": "balanced",
     "business-rules-extraction": "strong",
@@ -19,6 +20,7 @@ export const DEFAULT_AGENT_ROUTING: AgentRoutingConfig = {
     "independent-verification": "strong",
   },
   agents: {
+    "business.reverse-engineering": "strong",
     "assessment.architecture": "balanced",
     "assessment.dependencies": "balanced",
     "assessment.business-rules": "balanced",
