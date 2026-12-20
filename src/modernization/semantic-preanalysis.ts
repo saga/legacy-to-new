@@ -139,7 +139,7 @@ export async function runSemanticPreAnalysis(
         const validated = validateFinding(cached, packet);
         if (validated) {
           results.set(packet.id, { packetId: packet.id, status: validated.assessment === "unknown" ? "unknown" : "completed",
-            cacheHit: true, requiresStrongReview: validated.assessment !== "supported" || validated.confidence === "low", cacheKey: key, finding: validated });
+            cacheHit: true, requiresStrongReview: validated.assessment !== "supported" || validated.confidence !== "high", cacheKey: key, finding: validated });
           continue;
         }
       } catch { /* invalid cache is ignored and rebuilt */ }
@@ -189,7 +189,7 @@ export async function runSemanticPreAnalysis(
           continue;
         }
         const status = validated.assessment === "unknown" ? "unknown" : "completed";
-        results.set(packet.id, { packetId: packet.id, status, cacheHit: false, requiresStrongReview: validated.assessment !== "supported" || validated.confidence === "low", cacheKey: key, finding: validated });
+        results.set(packet.id, { packetId: packet.id, status, cacheHit: false, requiresStrongReview: validated.assessment !== "supported" || validated.confidence !== "high", cacheKey: key, finding: validated });
         await writeWorkspaceFile(root, "semantic-preanalysis-cache/" + key + ".json", JSON.stringify(validated, null, 2) + "\n");
       }
     } catch (error) {

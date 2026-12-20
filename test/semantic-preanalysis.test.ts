@@ -53,7 +53,7 @@ test("semantic pre-analysis validates evidence references and reuses packet cach
         return {
           provider: "copilot", model: selection.model, durationMs: 1,
           text: JSON.stringify({ findings: packets.map((packet) => ({
-            packetId: packet.id, assessment: "supported", confidence: "medium",
+            packetId: packet.id, assessment: "supported", confidence: "high",
             summary: "静态调用证据与候选目标一致。",
             evidenceNodeIds: packet.nodeIds.slice(0, 1),
             evidenceEdgeIds: packet.edgeIds.slice(0, 1),
