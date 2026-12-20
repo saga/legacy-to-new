@@ -100,3 +100,34 @@ npm run dev -- transform cpp /path/to/repository include/model.hpp src/model.cpp
 程序转换 IR（`ProgramIR`）描述类型、表达式、控制流和程序依赖；业务逻辑 IR（`BusinessLogicDefinition`）描述系统实际执行的流程、规则、计算、状态、实体和场景。两者解决不同问题，不应把业务事实压缩成 AST 节点，也不应把 Agent 工作流当作业务规格。
 
 业务语义规格以 `BUSINESS_LOGIC.md` 为人类编辑格式，由 `src/business-logic/index.ts` 转成 Zod 校验的语言无关 IR。每条 Claim 独立保存状态和 Evidence ID；同一规则的源码观察、旧文档陈述和 Agent 推断可以并存并显式冲突。人工 Review 只能由宿主在完成身份与权限检查后写入。该解析器不执行规则或公式，不负责证据真实性判断，也不生成目标代码。完整边界见 [业务逻辑规格设计](business-logic-specification.md)。
+
+
+## Clang 语义前端
+
+当 C++ 工程提供 compile_commands.json 时，可使用 Clang 结合该翻译单元的真实编译参数执行语义解析。该数据库由构建系统生成；CMake 项目可配置 CMAKE_EXPORT_COMPILE_COMMANDS=ON。工具不会执行数据库中的 Shell 命令，而是读取 arguments 或受限解析 command，再以参数数组启动显式的 clang++ 可执行文件；插件加载参数和响应文件会被拒绝。
+
+~~~bash
+npm run dev -- cpp-semantic /path/to/repository src/main.cpp
+npm run dev -- cpp-semantic /path/to/repository src/main.cpp --compilation-database build/compile_commands.json
+npm run dev -- cpp-semantic /path/to/repository src/main.cpp --command-index 1
+~~~
+
+语义快照写入 .legacy-modernization/evidence/ast/cpp-clang-semantic.json，包含编译命令指纹、诊断、类/基类/成员摘要，以及构造器、析构器、虚函数、指针/引用、模板、动态分配、range-based for 和宏展开位置等特征计数。同一翻译单元存在多个编译变体时必须显式选择 --command-index，避免错误宏定义或目标平台参数污染分析结果。
+
+transform cpp 在仓库根目录存在 compile_commands.json 时会自动运行 Clang 语义分析；也可用 --compilation-database 指定其他路径。Clang 解析失败会阻断生成。未提供编译数据库时仍可运行受限 Tree-sitter 试点，但验证报告会将编译器级语义检查标记为 not-run。
+
+当前 Clang 前端是编译器语义证据补充层，并不意味着所有 C++ 语义已经映射到 Java/Python。高级构造、析构、虚派发、指针所有权、复杂模板等只生成特征和阻断线索；目标适配器没有明确语义映射及测试之前，不得宣称已支持。AST JSON 中的宏展开位置只是来源线索，不等于完整预处理历史。完整 ABI、对象生命周期和业务行为仍需独立验证。
+
+## 现代化策略：保真迁移与业务驱动重写
+
+项目不以全系统 1:1 语法转换为默认目标，也不允许只凭业务规格从零重写而丢失真实程序语义。采用按模块或业务边界选择的双轨策略：
+
+- **保真迁移轨道**：适用于短期兼容、底层算法、协议、数值计算、文件格式及外部接口。以编译器语义和 ProgramIR 为基准，尽量保持数据表示、执行顺序、异常、副作用和边界行为；有 ABI 兼容要求时保留原生边界。
+- **业务驱动重写轨道**：适用于业务流程、规则计算、数据访问、批处理和服务边界。以经过人工审阅的 BUSINESS_LOGIC.md / BusinessLogicDefinition 为业务意图依据，重新设计目标架构和实现；必须通过新旧场景差分、数据副作用和业务规则验证。
+- **混合轨道**：同一系统可以把稳定算法和协议层保真迁移，把业务服务和流程编排重写，并通过兼容门面、API、事件或数据契约连接两边。
+
+ProgramIR 记录旧程序实际执行的结构和语义；BusinessLogicDefinition 记录业务规则、流程、实体、状态及其 Claim/Evidence。两者必须通过稳定 ID、源码位置、调用/数据关系和测试用例建立可追溯映射，不能相互替代。两者存在差异时，将其作为待审阅的业务发现（例如旧代码存在文档未记录的副作用），不得让模型自行决定哪一方正确。
+
+业务重写的代码生成门禁必须要求相关 Claim 已由有权限的业务负责人确认，并为关键规则、异常路径和副作用建立验收场景。inferred、candidate、存在冲突或缺少 Evidence 的 Claim 只能形成问题清单，不能作为已确认规格生成生产代码。即使所有 Claim 已审核，也仍需独立验证非功能要求、安全、性能、数据迁移和回滚。
+
+迁移计划应逐模块记录所选轨道、选择理由、保真边界、允许改变的内容、兼容策略、关联 Claim ID、源代码范围和验收测试。对于无法证明保真的结构，保真轨道阻断生成；对于业务重写，缺少已确认业务规格或差分场景时阻断进入生产发布门禁。
