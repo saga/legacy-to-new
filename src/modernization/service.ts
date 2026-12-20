@@ -428,7 +428,7 @@ async function generateForPurpose(
       const rawResult = structured?.result ?? await execution.provider.generateText(request);
       const result = TextGenerationResultSchema.parse(rawResult);
       const outputText = structured ? JSON.stringify(structured.data, null, 2) : result.text.trim();
-      const summary = context.maxSummaryChars === undefined || outputSchema
+      const summary = context.maxSummaryChars === undefined
         ? { text: outputText, truncated: false }
         : boundedSummary(outputText, context.maxSummaryChars);
       await logger?.emit("agent.request.completed", {
