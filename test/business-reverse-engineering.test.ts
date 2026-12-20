@@ -1,0 +1,253 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import type { AppConfig } from "../src/config.js";
+import type { AgentProvider, TextGenerationRequest, TextGenerationResult } from "../src/agents/types.js";
+import type { AstSnapshot } from "../src/discovery/ast.js";
+import type { EntityGraph } from "../src/discovery/entity-graph.js";
+import type { DiscoverySnapshot } from "../src/discovery/scanner.js";
+import { createBusinessReverseEngineeringArtifacts, verifyBusinessArtifacts } from "../src/modernization/business-reverse-engineering.js";
+import { initializeArtifactLayout, readArtifact, writeArtifact } from "../src/storage/artifacts.js";
+
+const businessLogic = [
+  "## @logic account-interest",
+  "name: 账户计息",
+  "domain: account",
+  "",
+  "根据当前账户状态和计息规则计算应计利息。",
+  "",
+  "## @process daily-interest",
+  "title: 每日计息流程",
+  "",
+  "按批处理输入读取账户，检查账户状态，计算利息并记录结果。",
+  "",
+  "### @claim observed-sequence",
+  "status: observed",
+  "source: src/interest.cbl#CALCULATE-INTEREST",
+  "sourceLanguage: COBOL",
+  "sourceRange: 1-3",
+  "",
+  "当前程序先检查账户状态，再计算并写出利息结果。",
+  "",
+  "## @rule eligible-account",
+  "title: 账户参与计息条件",
+  "",
+  "### @claim observed-status-check",
+  "status: observed",
+  "source: src/interest.cbl#CHECK-ACCOUNT",
+  "sourceLanguage: COBOL",
+  "sourceRange: 1-2",
+  "",
+  "账户状态为 A 时进入计息处理；本次证据来自源码静态分析，尚无生产运行轨迹。",
+  "",
+].join("\n");
+
+function makeProvider(response: string): AgentProvider {
+  return {
+    id: "tencent",
+    async generateText(_request: TextGenerationRequest): Promise<TextGenerationResult> {
+      return { text: response, provider: "tencent", model: "test-model", durationMs: 1 };
+    },
+  };
+}
+
+function makeJsonOutput(): string {
+  return JSON.stringify({
+    businessContextMarkdown: "# 账户计息系统\n\n系统负责读取账户信息并按当前实现执行每日计息处理。业务上下文来自入口程序、账户数据定义和批处理处理路径。\n\n## 当前业务能力\n\n- 读取账户数据并按状态判断是否参加计息。\n- 根据现有计息字段计算利息。\n- 输出当前程序生成的计息结果。\n",
+    businessLogicMarkdown: businessLogic,
+    businessScenariosMarkdown: "# 当前业务行为场景\n\n## 场景：有效账户计息\n\n- Given：账户记录存在且状态字段为 A。\n- When：当前批处理执行计息流程。\n- Then：程序进入计息处理并按当前实现生成结果。\n- 证据：src/interest.cbl，相关代码路径尚未获得脱敏生产样例，运行时覆盖标记 unknown。\n\n## 场景：非有效账户\n\n- Given：账户状态不是 A。\n- When：当前程序执行账户状态检查。\n- Then：是否跳过处理必须依据该分支的后续代码和实际数据副作用验证；未知部分列入缺口。\n",
+    businessGapsMarkdown: "# 业务理解缺口\n\n- 当前没有生产运行轨迹或脱敏批处理样例，不能把源码推断描述为 runtime-observed。\n- 账户字段的完整业务定义和精度语义尚未全部取得。\n",
+    businessItems: [{
+      id: "CAP-ACCOUNT-INTEREST",
+      kind: "capability",
+      title: "账户计息",
+      description: "当前程序按账户状态处理每日计息。",
+      status: "observed",
+      sourceRefs: [{
+        path: "src/interest.cbl",
+        evidenceType: "code",
+        symbol: "CALCULATE-INTEREST",
+        startLine: 1,
+        endLine: 3,
+        note: "源码中观察到的处理路径；不是生产运行记录。",
+      }],
+      relatedIds: [],
+      openQuestions: ["缺少生产运行样例，尚未确认该路径的实际运行覆盖。"],
+    }],
+    sourceClassifications: [{
+      path: "src/interest.cbl",
+      role: "账户计息业务处理程序",
+      mappingStatus: "mapped",
+      businessItemIds: ["CAP-ACCOUNT-INTEREST"],
+      note: "由业务能力条目的源代码引用建立映射。",
+    }],
+  });
+}
+
+function makeSnapshot(root: string): DiscoverySnapshot {
+  const files: DiscoverySnapshot["files"] = [
+    { path: "README.md", extension: ".md", language: "Markdown", sizeBytes: 100, modifiedAtMs: 1 },
+    { path: "src/interest.cbl", extension: ".cbl", language: "COBOL", sizeBytes: 100, modifiedAtMs: 1 },
+  ];
+  return {
+    schemaVersion: 1,
+    root,
+    capturedAt: "2026-12-20T00:00:00.000Z",
+    totalFiles: files.length,
+    truncated: false,
+    languageCounts: { COBOL: 1, Markdown: 1 },
+    buildSystems: ["z/OS (COBOL / JCL)"],
+    manifests: [],
+    entryPoints: [],
+    files,
+    directories: [{ path: ".", modifiedAtMs: 1 }, { path: "src", modifiedAtMs: 1 }],
+    exclusions: {
+      excludedFiles: 0, excludedDirectories: 0, oversizedFiles: 0, symlinks: 0,
+      byReason: {}, samples: [],
+    },
+    truncationReasons: [],
+  };
+}
+
+function makeAst(): AstSnapshot {
+  return {
+    schemaVersion: 1,
+    generatedAt: "2026-12-20T00:00:00.000Z",
+    generator: "tree-sitter-wasm",
+    candidateFiles: 1,
+    analyzedFiles: 1,
+    parsedFiles: 1,
+    truncated: false,
+    parserCounts: { "tree-sitter": 1 },
+    unsupportedExtensions: [],
+    coverage: {
+      status: "complete",
+      discoveredSourceFiles: 1,
+      supportedSourceFiles: 1,
+      analyzedFiles: 1,
+      parsedFiles: 1,
+      unsupportedFiles: 0,
+      unsupportedByExtension: {},
+      syntaxErrorFiles: 0,
+      parserErrorFiles: 0,
+      truncatedFiles: 0,
+    },
+    files: [{
+      path: "src/interest.cbl",
+      parser: "tree-sitter",
+      language: "COBOL",
+      status: "parsed",
+      symbols: [{ name: "CALCULATE-INTEREST", kind: "paragraph", qualifiedName: "CALCULATE-INTEREST", startLine: 1, endLine: 3 }],
+      imports: [],
+      calls: [],
+      diagnostics: [],
+    }],
+  };
+}
+
+function makeEntities(): EntityGraph {
+  return {
+    schemaVersion: 1,
+    generatedAt: "2026-12-20T00:00:00.000Z",
+    generator: "deterministic-ast-entity-graph",
+    entities: [],
+    relations: [],
+    aliasIndex: {},
+    stats: { entities: 0, relations: 0, files: 0, symbols: 0, unresolvedImports: 0 },
+  };
+}
+
+async function prepareWorkspace(root: string): Promise<DiscoverySnapshot> {
+  await initializeArtifactLayout(root);
+  await mkdir(join(root, "src"), { recursive: true });
+  await writeFile(join(root, "README.md"), "# Legacy interest system\n", "utf8");
+  await writeFile(join(root, "src", "interest.cbl"),
+    "CHECK-ACCOUNT.\nIF ACCOUNT-STATUS = 'A'\nPERFORM CALCULATE-INTEREST\n", "utf8");
+  const snapshot = makeSnapshot(root);
+  await writeArtifact(root, "discovery.json", JSON.stringify(snapshot));
+  await writeArtifact(root, "ast.json", JSON.stringify(makeAst()));
+  await writeArtifact(root, "entities.json", JSON.stringify(makeEntities()));
+  await writeArtifact(root, "INTENT.md", "# Intent\nLegacy system renovation.\n");
+  await writeArtifact(root, "PREFLIGHT.md", [
+    "# Preflight",
+    "**固定源码版本（commit / tag）：** legacy-commit-123",
+    "**纳入的路径 / 模块：** src",
+    "**排除的路径 / 模块：** 无 — 已确认",
+  ].join("\n"));
+  return snapshot;
+}
+
+test("生成五项 AS-IS 业务 artifacts，校验 Enhanced Markdown 和来源行号", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-business-re-"));
+  try {
+    const snapshot = await prepareWorkspace(root);
+    const provider = makeProvider(makeJsonOutput());
+    const config: AppConfig = { provider: "tencent", model: "test-model", timeoutMs: 10_000 };
+    const result = await createBusinessReverseEngineeringArtifacts(
+      root, snapshot, makeAst(), makeEntities(), provider, config,
+    );
+
+    assert.equal(Object.keys(result.artifacts).length, 5);
+    assert.match(result.artifacts["BUSINESS_CONTEXT.md"], /系统业务上下文/);
+    assert.match(result.artifacts["BUSINESS_LOGIC.md"], /@logic account-interest/);
+    assert.match(result.artifacts["BUSINESS_TRACEABILITY.json"], /CAP-ACCOUNT-INTEREST/);
+    assert.match(result.artifacts["BUSINESS_SCENARIOS.md"], /有效账户计息/);
+    assert.match(result.artifacts["BUSINESS_GAPS.md"], /生产运行轨迹/);
+    assert.equal(result.manifest.sourceRevision, "legacy-commit-123");
+    assert.equal(result.manifest.artifactDigests["BUSINESS_LOGIC.md"]?.length, 64);
+
+    for (const [name, value] of Object.entries(result.artifacts)) {
+      await writeArtifact(root, name, value);
+    }
+    await writeArtifact(root, "BUSINESS_ARTIFACTS.json", JSON.stringify(result.manifest, null, 2) + "\n");
+    const verified = await verifyBusinessArtifacts(root);
+    assert.equal(verified.manifestDigest.length, 64);
+    assert.equal(Object.keys(verified.artifactDigests).length, 5);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("任一业务 artifact 被修改后，manifest 校验失败", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-business-digest-"));
+  try {
+    const snapshot = await prepareWorkspace(root);
+    const result = await createBusinessReverseEngineeringArtifacts(
+      root,
+      snapshot,
+      makeAst(),
+      makeEntities(),
+      makeProvider(makeJsonOutput()),
+      { provider: "tencent", model: "test-model", timeoutMs: 10_000 },
+    );
+    for (const [name, value] of Object.entries(result.artifacts)) {
+      await writeArtifact(root, name, value);
+    }
+    await writeArtifact(root, "BUSINESS_ARTIFACTS.json", JSON.stringify(result.manifest, null, 2) + "\n");
+    await writeArtifact(root, "BUSINESS_CONTEXT.md", result.artifacts["BUSINESS_CONTEXT.md"] + "\n修改后内容\n");
+    await assert.rejects(verifyBusinessArtifacts(root), /已在业务反向工程生成后发生变化/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("LLM 引用清点范围外的源码路径时，业务分析失败", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-business-invalid-ref-"));
+  try {
+    const snapshot = await prepareWorkspace(root);
+    const output = JSON.parse(makeJsonOutput()) as {
+      businessItems: Array<{ sourceRefs: Array<{ path: string }> }>;
+    };
+    output.businessItems[0]!.sourceRefs[0]!.path = "src/not-in-inventory.cbl";
+    const config: AppConfig = { provider: "tencent", model: "test-model", timeoutMs: 10_000 };
+    await assert.rejects(
+      createBusinessReverseEngineeringArtifacts(root, snapshot, makeAst(), makeEntities(),
+        makeProvider(JSON.stringify(output)), config),
+      /引用了清点范围之外的路径/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
