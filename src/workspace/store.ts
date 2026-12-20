@@ -138,7 +138,7 @@ const AGENT_ROUTING_TEMPLATE = `{
     "planning.synthesis": "strong"
   },
   "maxParallelAgents": 3,
-  "maxSummaryChars": 6000
+  "maxSummaryChars": 12000
 }
 `;
 

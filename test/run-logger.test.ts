@@ -18,19 +18,21 @@ test("run logger writes correlated JSONL events without storing prompts or secre
       provider: "copilot", model: "opus",
     });
     await logger.emit("agent.request.failed", {
-      error: { message: "Bearer super-secret-value" },
+      error: { message: "Bearer super-secret-value (proxy: http_proxy=http://127.0.0.1:9) (auth-type:cli-external-link,token-length:10)" },
     }, "error");
+    await logger.emit("agent.request.completed", { requestId: undefined, usage: { reportedByProvider: false } });
     await logger.flush();
     const text = await readWorkspaceFile(root, logger.path);
     const records = text!.trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
-    assert.equal(records.length, 2);
+    assert.equal(records.length, 3);
     assert.equal(records[0]!.traceId, logger.traceId);
     assert.equal(records[0]!.correlationId, logger.traceId);
     assert.equal(records[0]!.sequence, 1);
     assert.equal(records[0]!.command, "assess");
     assert.equal(records[0]!.workflowVersion, 2);
     assert.equal((records[0]!.prompt as string), "[OMITTED]");
-    assert.doesNotMatch(text!, /this raw prompt must not be persisted|super-secret-value|token-must-not-be-logged|refresh-token-must-not-be-logged/);
+    assert.equal(records[2]!.requestId, undefined);
+    assert.doesNotMatch(text!, /this raw prompt must not be persisted|super-secret-value|token-must-not-be-logged|refresh-token-must-not-be-logged|127\.0\.0\.1:9|token-length/);
     assert.match(text!, /已遮蔽/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

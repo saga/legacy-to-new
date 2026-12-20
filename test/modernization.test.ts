@@ -9,14 +9,23 @@ import { analyzeRepositoryAst } from "../src/discovery/ast.js";
 import { buildEntityGraph } from "../src/discovery/entity-graph.js";
 import { scanRepository } from "../src/discovery/scanner.js";
 import { createAssessment, createMigrationPlan } from "../src/modernization/service.js";
+import { RunLogger } from "../src/observability/run-logger.js";
+import { readWorkspaceFile } from "../src/storage/artifacts.js";
 
 class RecordingProvider implements AgentProvider {
   readonly id = "copilot" as const;
   requests: TextGenerationRequest[] = [];
-  constructor(private readonly synthesisSummary = "Reviewable proposal") {}
+  private failuresLeft: number;
+  constructor(private readonly synthesisSummary = "Reviewable proposal", failures = 0) {
+    this.failuresLeft = failures;
+  }
 
   async generateText(request: TextGenerationRequest): Promise<TextGenerationResult> {
     this.requests.push(request);
+    if (this.failuresLeft > 0) {
+      this.failuresLeft -= 1;
+      throw new Error("临时网络错误");
+    }
     const name = /"name"\s*:\s*"([^"]+)"/.exec(request.systemPrompt)?.[1] ?? "";
     let text: string;
     if (name === "assessment-synthesis") {
@@ -86,6 +95,8 @@ test("assessment and planning consume AST/graph evidence and Skill instructions 
       /do-not-send-intent-secret|do-not-send-preflight-token|never-send-this-value/);
     assert.equal(provider.requests[0]!.model, "unit-test-model");
     assert.equal(provider.requests[0]!.cwd, root);
+    const rawArtifact = await readWorkspaceFile(root, "evidence/agents/assessment/assessment.architecture.md");
+    assert.ok(rawArtifact?.includes("Reviewable specialist memo"));
 
     const plan = await createMigrationPlan(root, snapshot, ast, graph, assessment,
       "Workflow skill instructions", "Planning skill instructions", provider, config);
@@ -175,5 +186,50 @@ test("synthesis output is not truncated by the specialist summary budget", async
     assert.equal(provider.requests.length, 5);
     assert.ok(assessment.includes(longText.trim()), "结构化综合输出不应受专家摘要预算截断");
     assert.doesNotMatch(assessment, /Specialist output truncated/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("specialist request retries once on transient failure and logs audit fields", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-modernization-retry-"));
+  try {
+    await writeFile(join(root, "README.md"), "# System\n");
+    await writeFile(join(root, "entry.ts"), "export function start() { return true; }\n");
+    const snapshot = await scanRepository(root);
+    const ast = await analyzeRepositoryAst(root, snapshot);
+    const graph = buildEntityGraph(snapshot, ast);
+    const logger = new RunLogger(root, { command: "assess", workflowVersion: 2 });
+    const provider = new RecordingProvider("Reviewable proposal", 1);
+    const assessment = await createAssessment(root, snapshot, ast, graph,
+      "Workflow skill instructions", "Assessment skill instructions", provider, config,
+      { logger, maxParallelAgents: 1 });
+    await logger.flush();
+    assert.match(assessment, /Reviewable proposal/);
+    assert.equal(provider.requests.length, 6);
+    const records = (await readWorkspaceFile(root, logger.path))!.trim().split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    const failed = records.filter((record) => record.event === "agent.request.failed");
+    assert.equal(failed.length, 1);
+    assert.equal(failed[0]!.attempt, 1);
+    assert.equal(failed[0]!.willRetry, true);
+    const completed = records.filter((record) => record.event === "agent.request.completed");
+    assert.equal(completed.length, 5);
+    assert.equal(completed[0]!.attempt, 2);
+    for (const record of completed) {
+      assert.equal(typeof record.summarySha256, "string");
+      assert.equal(typeof record.outputChars, "number");
+      assert.ok(record.usage);
+    }
+    const subagents = records.find((record) => record.event === "stage.subagents.completed");
+    assert.equal(subagents?.stage, "assessment");
+    const specialists = subagents?.specialists as Array<Record<string, unknown>>;
+    assert.equal(specialists.length, 4);
+    for (const item of specialists) {
+      assert.equal(typeof item.artifact, "string");
+      assert.equal(typeof item.summarySha256, "string");
+      assert.ok((item.rawChars as number) > 0);
+    }
+    const started = records.filter((record) => record.event === "agent.request.started");
+    assert.ok(started.every((record) => Array.isArray(record.inputRefs) && record.inputRefs.length > 1));
+    assert.equal(records.some((record) => record.requestId === "undefined"), false);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

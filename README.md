@@ -16,6 +16,8 @@ npm run dev -- shard /path/to/repository
 
 在 WorkBuddy 宿主会话内运行 `assess` / `plan` 时，会自动使用宿主注入的本地模型代理（默认 `tencent` 提供方与 `hy4flash` 模型），无需额外配置；在外部终端运行则需要本机 CodeBuddy/WorkBuddy CLI 已登录。
 
+模型档位路由：`agent-routing.json` 将角色映射到 `strong` / `balanced` / `economy` 档位，可用 `profiles.<档位>.model` 或环境变量 `<PROVIDER>_MODEL_<PROFILE>`（如 `TENCENT_MODEL_STRONG`）配置不同模型；`--model` 会强制覆盖所有角色，日志中的 `modelSource` 标明实际来源（`profile` / `env` / `forced` / `default`）。审批时可附加 `--actor` 与 `--comment` 记录审阅人。
+
 结果保存在目标仓库的 `.legacy-modernization/` 目录中。该目录已加入 Git 忽略规则。
 
 ## 后续流程

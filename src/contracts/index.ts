@@ -21,6 +21,7 @@ export const TextGenerationResultSchema = z.object({
 export type TextGenerationResult = z.infer<typeof TextGenerationResultSchema>;
 export const AgentSelectionSchema = z.object({
   profile: z.string().min(1), provider: ProviderIdSchema, model: z.string().min(1), timeoutMs: z.number().int().positive(),
+  modelSource: z.enum(["profile", "env", "forced", "default"]).optional(),
 });
 export type AgentSelection = z.infer<typeof AgentSelectionSchema>;
 export const AgentRoutingConfigSchema = z.object({

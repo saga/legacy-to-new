@@ -27,7 +27,7 @@ import type { WorkflowStepDefinition, WorkspaceTask } from "./workspace/types.js
 import { findUnansweredPreflightFields } from "./workspace/preflight.js";
 
 const APP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-interface ParsedArgs { positionals: string[]; provider?: string; model?: string; timeoutMs?: number; maxFiles?: number; maxDepth?: number; shardSize?: number; concurrency?: number; target?: string; force?: boolean; }
+interface ParsedArgs { positionals: string[]; provider?: string; model?: string; timeoutMs?: number; maxFiles?: number; maxDepth?: number; shardSize?: number; concurrency?: number; target?: string; force?: boolean; actor?: string; comment?: string; }
 function parseArgs(args: string[]): ParsedArgs {
   const parsed: ParsedArgs = { positionals: [] };
   for (let index = 0; index < args.length; index += 1) {
@@ -43,6 +43,10 @@ function parseArgs(args: string[]): ParsedArgs {
     else if (current.startsWith("--provider=")) parsed.provider = current.slice("--provider=".length);
     else if (current === "--model") parsed.model = readValue(current);
     else if (current.startsWith("--model=")) parsed.model = current.slice("--model=".length);
+    else if (current === "--actor") parsed.actor = readValue(current);
+    else if (current.startsWith("--actor=")) parsed.actor = current.slice("--actor=".length);
+    else if (current === "--comment") parsed.comment = readValue(current);
+    else if (current.startsWith("--comment=")) parsed.comment = current.slice("--comment=".length);
     else if (current === "--timeout-ms") {
       const value = Number(readValue(current));
       if (!Number.isInteger(value)) throw new Error("--timeout-ms 必须是整数");
@@ -79,7 +83,7 @@ function printHelp(): void {
     "用法：",
     "  npm run dev -- shard <仓库路径>          初始化并完成清点、分片 AST 和关系图",
     "  npm run dev -- semantic <仓库路径>       可选：叠加编译器、LSP、运行时和主机系统证据",
-    "  npm run dev -- approve <阶段> <仓库路径> 人工批准 preflight / assessment / plan",
+    "  npm run dev -- approve <阶段> <仓库路径> 人工批准 preflight / assessment / plan（可选 --actor、--comment）",
     "  npm run dev -- assess <仓库路径>         生成现代化评估",
     "  npm run dev -- plan <仓库路径>           生成迁移计划",
     "  npm run dev -- transform cobol-java <仓库路径> <相对源码路径> 生成受限 Java 数据记录试点",
@@ -88,7 +92,7 @@ function printHelp(): void {
     "  npm run dev -- status <仓库路径>         查看任务状态",
     "",
     "分片参数：--max-files、--max-depth、--shard-size、--concurrency、--force",
-    "模型参数：--provider、--model、--timeout-ms",
+    "模型参数：--provider、--model、--timeout-ms；档位模型可用 <PROVIDER>_MODEL_<PROFILE> 环境变量配置",
     "工作区：<仓库>/.legacy-modernization/",
     "扫描只读；人工审批不等于迁移执行授权。受控执行目前禁用。",
   ].join("\n"));
@@ -386,11 +390,13 @@ async function runAssessment(root: string, providerName?: string, model?: string
   const stageConfig = { ...config, provider: synthesis.selection.provider,
     model: synthesis.selection.model, timeoutMs: synthesis.selection.timeoutMs };
   const logger = new RunLogger(root, { command: "assess", workflowVersion: workflow.version });
+  const startedAt = Date.now();
   try {
     await startTask(state, step.id);
     await logger.emit("run.started", { command: "assess", skill: step.skill,
       provider: synthesis.selection.provider, model: synthesis.selection.model,
-      modelProfile: synthesis.selection.profile, inventoryFiles: snapshot.totalFiles,
+      modelProfile: synthesis.selection.profile, modelSource: synthesis.selection.modelSource,
+      inventoryFiles: snapshot.totalFiles,
       inventoryTruncated: snapshot.truncated, astFiles: ast.analyzedFiles, graph: entities.stats });
     await logger.emit("stage.started", { stage: step.id, skill: step.skill,
       specialistCount: 4, maxParallelAgents: routing.maxParallelAgents });
@@ -409,7 +415,8 @@ async function runAssessment(root: string, providerName?: string, model?: string
     await logger.emit("artifact.written", { artifact, sha256: createHash("sha256").update(result).digest("hex"),
       bytes: Buffer.byteLength(result, "utf8") });
     await logger.emit("stage.completed", { stage: step.id, artifact });
-    await logger.emit("run.completed", { artifact, logPath: ".legacy-modernization/" + logger.path });
+    await logger.emit("run.completed", { artifact, durationMs: Date.now() - startedAt,
+      logPath: ".legacy-modernization/" + logger.path });
     console.log("评估已生成。请审阅后执行 npm run dev -- approve assessment " + root + "。");
     console.log("运行日志：" + resolve(root, ".legacy-modernization", logger.path));
   } catch (error) {
@@ -418,13 +425,16 @@ async function runAssessment(root: string, providerName?: string, model?: string
     throw error;
   } finally { await logger.flush(); }
 }
-async function recordApproval(root: string, target: string): Promise<void> {
+async function recordApproval(
+  root: string, target: string, options: { actor?: string | undefined; comment?: string | undefined } = {},
+): Promise<void> {
   const taskId = target === "preflight" ? "preflight-review"
     : target === "assessment" ? "assessment-review"
     : target === "plan" ? "migration-plan-review" : undefined;
   if (!taskId) throw new Error("审批阶段必须为 preflight、assessment 或 plan");
   const workflow = await loadWorkflowSkill(APP_ROOT);
   const logger = new RunLogger(root, { command: "approve", workflowVersion: workflow.version });
+  const startedAt = Date.now();
   try {
     await logger.emit("run.started", { command: "approve", target, workflowVersion: workflow.version });
     const state = await loadWorkspace(root);
@@ -439,15 +449,25 @@ async function recordApproval(root: string, target: string): Promise<void> {
           unanswered.length + " 项）。");
       }
     }
-    await logger.emit("approval.review.started", { target, taskId, artifact: ".legacy-modernization/" + artifactName });
+    const actor = options.actor?.trim() || "not-provided-by-cli";
+    const comment = options.comment?.trim();
     const skill = await loadCapabilitySkill(APP_ROOT, "human-review");
     const digest = createHash("sha256").update(artifact).digest("hex");
+    const artifactBytes = Buffer.byteLength(artifact, "utf8");
+    await logger.emit("approval.review.started", {
+      target, taskId, artifact: ".legacy-modernization/" + artifactName,
+      artifactSha256: digest, artifactBytes, actor,
+      ...(comment ? { comment } : {}),
+    });
     const evidence = ".legacy-modernization/" + artifactName + " sha256:" + digest +
       "；已使用 " + skill.name + " 完成人工审阅。";
     await approveTask(state, taskId, evidence);
-    await logger.emit("approval.recorded", { target, taskId, artifact: ".legacy-modernization/" + artifactName,
-      evidence, actor: "not-provided-by-cli" });
-    await logger.emit("run.completed", { target, taskId });
+    await logger.emit("approval.recorded", {
+      target, taskId, artifact: ".legacy-modernization/" + artifactName,
+      artifactSha256: digest, artifactBytes, evidence, actor,
+      ...(comment ? { comment } : {}),
+    });
+    await logger.emit("run.completed", { target, taskId, durationMs: Date.now() - startedAt });
     console.log("已记录人工审批：" + artifactName + "。");
     console.log("运行日志：" + resolve(root, ".legacy-modernization", logger.path));
   } catch (error) {
@@ -483,11 +503,13 @@ async function runPlan(root: string, providerName?: string, model?: string, time
   const stageConfig = { ...config, provider: synthesis.selection.provider,
     model: synthesis.selection.model, timeoutMs: synthesis.selection.timeoutMs };
   const logger = new RunLogger(root, { command: "plan", workflowVersion: workflow.version });
+  const startedAt = Date.now();
   try {
     await startTask(state, step.id);
     await logger.emit("run.started", { command: "plan", skill: step.skill,
       provider: synthesis.selection.provider, model: synthesis.selection.model,
-      modelProfile: synthesis.selection.profile, inventoryFiles: snapshot.totalFiles,
+      modelProfile: synthesis.selection.profile, modelSource: synthesis.selection.modelSource,
+      inventoryFiles: snapshot.totalFiles,
       inventoryTruncated: snapshot.truncated, astFiles: ast.analyzedFiles, graph: entities.stats });
     await logger.emit("stage.started", { stage: step.id, skill: step.skill,
       specialistCount: 3, maxParallelAgents: routing.maxParallelAgents });
@@ -506,7 +528,8 @@ async function runPlan(root: string, providerName?: string, model?: string, time
     await logger.emit("artifact.written", { artifact, sha256: createHash("sha256").update(result).digest("hex"),
       bytes: Buffer.byteLength(result, "utf8") });
     await logger.emit("stage.completed", { stage: step.id, artifact });
-    await logger.emit("run.completed", { artifact, logPath: ".legacy-modernization/" + logger.path });
+    await logger.emit("run.completed", { artifact, durationMs: Date.now() - startedAt,
+      logPath: ".legacy-modernization/" + logger.path });
     console.log("迁移计划已生成。请审阅后执行 npm run dev -- approve plan " + root + "。");
     console.log("运行日志：" + resolve(root, ".legacy-modernization", logger.path));
   } catch (error) {
@@ -669,10 +692,13 @@ async function main(): Promise<void> {
     printHelp(); return;
   }
   if (!["init", "discover", "shard", "semantic", "assess", "approve", "plan", "transform", "status"].includes(command)) throw new Error("未知命令：" + command);
+  if (Number(process.versions.node.split(".")[0]) < 26) {
+    console.warn("警告：当前 Node.js " + process.version + " 低于最低要求 >=26.0.0，建议升级后再运行。");
+  }
   if (command === "approve") {
     const target = parsed.positionals[0], root = resolve(parsed.positionals[1] ?? process.cwd());
     if (!target) throw new Error("用法：npm run dev -- approve preflight|assessment|plan <仓库路径>");
-    await recordApproval(root, target); return;
+    await recordApproval(root, target, { actor: parsed.actor, comment: parsed.comment }); return;
   }
   if (command === "transform") {
     const mode = parsed.positionals[0];

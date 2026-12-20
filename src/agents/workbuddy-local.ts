@@ -1,4 +1,4 @@
-import type { TextGenerationRequest, TextGenerationResult } from "./types.js";
+import type { AgentUsage, TextGenerationRequest, TextGenerationResult } from "./types.js";
 
 export interface LocalWorkBuddyConfig {
   url: string;
@@ -20,16 +20,41 @@ export function resolveLocalWorkBuddyConfig(
   return { url, token, context };
 }
 
+interface RawUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  prompt_tokens_details?: { cached_tokens?: number };
+  completion_tokens_details?: { reasoning_tokens?: number };
+}
+
 interface StreamChunk {
+  id?: string;
   choices?: Array<{
     delta?: { content?: string | null; reasoning_content?: string | null };
     message?: { content?: string | null };
     finish_reason?: string | null;
   }>;
+  usage?: RawUsage;
   error?: { message?: string; code?: string | number };
   code?: string | number;
   msg?: string;
   message?: string;
+}
+
+function toAgentUsage(raw: RawUsage | undefined): AgentUsage | undefined {
+  if (!raw) return undefined;
+  const usage: AgentUsage = {};
+  if (typeof raw.prompt_tokens === "number") usage.inputTokens = raw.prompt_tokens;
+  if (typeof raw.completion_tokens === "number") usage.outputTokens = raw.completion_tokens;
+  if (typeof raw.total_tokens === "number") usage.totalTokens = raw.total_tokens;
+  if (typeof raw.prompt_tokens_details?.cached_tokens === "number") {
+    usage.cachedInputTokens = raw.prompt_tokens_details.cached_tokens;
+  }
+  if (typeof raw.completion_tokens_details?.reasoning_tokens === "number") {
+    usage.reasoningTokens = raw.completion_tokens_details.reasoning_tokens;
+  }
+  return Object.keys(usage).length > 0 ? usage : undefined;
 }
 
 function describeFailureBody(status: number, raw: string): string {
@@ -103,6 +128,9 @@ export async function generateViaLocalWorkBuddy(
     let buffer = "";
     let content = "";
     let finished = false;
+    let requestId = response.headers.get("x-request-id")?.trim() ||
+      response.headers.get("request-id")?.trim() || undefined;
+    let usage: AgentUsage | undefined;
 
     const consumeLine = (line: string): void => {
       const trimmed = line.trim();
@@ -124,6 +152,9 @@ export async function generateViaLocalWorkBuddy(
           (chunk.error?.message || chunk.msg || String(chunk.code)),
         );
       }
+      if (typeof chunk.id === "string" && chunk.id.trim() && !requestId) requestId = chunk.id.trim();
+      const mappedUsage = toAgentUsage(chunk.usage);
+      if (mappedUsage) usage = { ...usage, ...mappedUsage };
       const choice = chunk.choices?.[0];
       const delta = choice?.delta?.content ?? choice?.message?.content ?? "";
       if (typeof delta === "string" && delta) content += delta;
@@ -154,6 +185,8 @@ export async function generateViaLocalWorkBuddy(
       provider: "tencent",
       model: options.model,
       durationMs: Date.now() - startedAt,
+      ...(requestId ? { requestId } : {}),
+      ...(usage ? { usage } : {}),
     };
   } catch (error) {
     if (timedOut) {

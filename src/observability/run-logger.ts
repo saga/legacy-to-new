@@ -15,18 +15,29 @@ function isSensitiveKey(key: string): boolean {
   return /(password|passwd|secret|token|apikey|authorization|privatekey|credential|cookie|connectionstring)/.test(normalized);
 }
 
+function sanitizeDiagnostic(text: string): string {
+  return redactSensitiveValues(text)
+    .replace(/\(proxy:[^)]*\)/gi, "(proxy:[已遮蔽])")
+    .replace(/\(auth-type:[^)]*\)/gi, "(auth:[已遮蔽])");
+}
+
 function safeValue(value: unknown, depth = 0): unknown {
   if (depth > 5) return "[MAX_DEPTH]";
-  if (typeof value === "string") return redactSensitiveValues(value).slice(0, 4_000);
+  if (value === undefined) return undefined;
+  if (typeof value === "string") return sanitizeDiagnostic(value).slice(0, 4_000);
   if (typeof value === "number" || typeof value === "boolean" || value === null) return value;
-  if (Array.isArray(value)) return value.slice(0, 100).map((item) => safeValue(item, depth + 1));
+  if (Array.isArray(value)) {
+    return value.slice(0, 100).map((item) => safeValue(item, depth + 1))
+      .filter((item) => item !== undefined);
+  }
   if (typeof value === "object") {
     const output: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value as Record<string, unknown>).slice(0, 100)) {
       if (/^(prompt|systemPrompt|content|rawSource|sourceText)$/i.test(key) || isSensitiveKey(key)) {
         output[key] = "[OMITTED]";
       } else {
-        output[key] = safeValue(item, depth + 1);
+        const safe = safeValue(item, depth + 1);
+        if (safe !== undefined) output[key] = safe;
       }
     }
     return output;
@@ -39,13 +50,13 @@ export function describeError(error: unknown): Record<string, unknown> {
     const candidate = error as Error & { code?: unknown; cause?: unknown };
     return {
       name: error.name,
-      message: redactSensitiveValues(error.message).slice(0, 4_000),
+      message: sanitizeDiagnostic(error.message).slice(0, 4_000),
       ...(typeof candidate.code === "string" ? { code: candidate.code.slice(0, 200) } : {}),
-      stack: error.stack ? redactSensitiveValues(error.stack).slice(0, 12_000) : undefined,
+      stack: error.stack ? sanitizeDiagnostic(error.stack).slice(0, 12_000) : undefined,
       ...(candidate.cause ? { cause: safeValue(String(candidate.cause)) } : {}),
     };
   }
-  return { name: "UnknownError", message: redactSensitiveValues(String(error)).slice(0, 4_000) };
+  return { name: "UnknownError", message: sanitizeDiagnostic(String(error)).slice(0, 4_000) };
 }
 
 /**
@@ -90,6 +101,7 @@ export class RunLogger {
       command: this.command,
       workflowVersion: this.workflowVersion,
       nodeVersion: process.version,
+      nodeEngineSatisfied: Number(process.versions.node.split(".")[0]) >= 26,
       platform: process.platform,
     };
     const line = JSON.stringify(record) + "\n";

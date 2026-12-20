@@ -8,7 +8,7 @@ import { summarizeUnparsedSourceFiles, type AstFileResult, type AstSnapshot } fr
 import type { EntityGraph } from "../discovery/entity-graph.js";
 import type { SemanticGraph } from "../semantic/graph.js";
 import { collectContextFiles, DISCOVERY_CONTEXT_LIMITS, redactSensitiveValues, type DiscoverySnapshot } from "../discovery/scanner.js";
-import { readArtifact, readWorkspaceFile } from "../storage/artifacts.js";
+import { readArtifact, readWorkspaceFile, writeWorkspaceFile } from "../storage/artifacts.js";
 import { describeError, type RunLogger } from "../observability/run-logger.js";
 
 export interface AgentRunOptions {
@@ -35,8 +35,15 @@ interface SpecialistResult {
   provider: string;
   model: string;
   profile: string;
+  modelSource?: string;
   summary: string;
   truncated: boolean;
+  rawChars: number;
+  rawBytes: number;
+  summaryChars: number;
+  summarySha256: string;
+  attempts: number;
+  artifact?: string;
 }
 interface CompactAstEvidence extends Record<string, unknown> {
   declarations: Record<string, unknown>[];
@@ -65,6 +72,15 @@ interface AgentCallContext {
   inputRefs: string[];
   parentSpanId?: string | undefined;
   maxSummaryChars?: number | undefined;
+  maxAttempts?: number;
+}
+interface GeneratedForPurpose {
+  text: string;
+  rawText: string;
+  execution: AgentExecution;
+  value?: unknown;
+  attempts: number;
+  truncated: boolean;
 }
 
 function sha256(value: string): string {
@@ -302,6 +318,7 @@ function coverageGuardrails(): string {
 function defaultExecution(provider: AgentProvider, config: AppConfig): AgentExecution {
   const selection: AgentSelection = {
     profile: "default", provider: provider.id, model: config.model, timeoutMs: config.timeoutMs,
+    modelSource: "default",
   };
   return { provider, selection };
 }
@@ -339,7 +356,7 @@ async function generateForPurpose(
   purpose: string, prompt: string, skillInstructions: string,
   fallbackProvider: AgentProvider, config: AppConfig, options: AgentRunOptions | undefined,
   context: AgentCallContext, outputSchema?: z.ZodType,
-): Promise<{ text: string; execution: AgentExecution; value?: unknown }> {
+): Promise<GeneratedForPurpose> {
   const execution = options?.resolveAgent?.(purpose) ?? defaultExecution(fallbackProvider, config);
   const spanId = randomUUID();
   const systemPrompt = buildSystemPrompt(skillInstructions, purpose);
@@ -347,54 +364,76 @@ async function generateForPurpose(
     prompt, systemPrompt, model: execution.selection.model, cwd: context.cwd,
     timeoutMs: execution.selection.timeoutMs,
   };
-  const startedAt = Date.now();
   const logger = options?.logger;
-  await logger?.emit("agent.request.started", {
-    stage: context.stage, purpose, spanId, parentSpanId: context.parentSpanId,
-    provider: execution.selection.provider, model: execution.selection.model,
-    modelProfile: execution.selection.profile, timeoutMs: execution.selection.timeoutMs,
-    attempt: 1, workingDirectory: context.cwd,
-    promptSha256: sha256(prompt), systemPromptSha256: sha256(systemPrompt),
-    inputBytes: Buffer.byteLength(prompt + systemPrompt, "utf8"),
-    inputRefs: context.inputRefs, historyMode: "isolated-fresh-request",
-    structuredOutput: Boolean(outputSchema),
-  });
-  try {
-    const structured = outputSchema
-      ? await generateStructuredOutput(execution.provider, request, outputSchema, purpose.replace(/[^a-z0-9-]/gi, "-"))
-      : undefined;
-    const rawResult = structured?.result ?? await execution.provider.generateText(request);
-    const result = TextGenerationResultSchema.parse(rawResult);
-    const outputText = structured ? JSON.stringify(structured.data, null, 2) : result.text.trim();
-    const summary = context.maxSummaryChars === undefined || outputSchema
-      ? { text: outputText, truncated: false }
-      : boundedSummary(outputText, context.maxSummaryChars);
-    await logger?.emit("agent.request.completed", {
-      stage: context.stage, purpose, spanId, parentSpanId: context.parentSpanId,
-      provider: result.provider, model: result.model ?? execution.selection.model,
-      durationMs: result.durationMs, outputBytes: Buffer.byteLength(result.text, "utf8"),
-      outputSha256: sha256(result.text), outputTruncated: summary.truncated,
-      structuredOutput: Boolean(outputSchema), repairAttempts: structured?.repairAttempts ?? 0,
-      requestId: result.requestId, usage: result.usage ?? { reportedByProvider: false },
-      status: "success",
-    });
-    return { text: summary.text, execution, ...(structured ? { value: structured.data } : {}) };
-  } catch (error) {
-    await logger?.emit("agent.request.failed", {
+  const maxAttempts = Math.max(1, context.maxAttempts ?? 2);
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const startedAt = Date.now();
+    await logger?.emit("agent.request.started", {
       stage: context.stage, purpose, spanId, parentSpanId: context.parentSpanId,
       provider: execution.selection.provider, model: execution.selection.model,
-      durationMs: Date.now() - startedAt, status: "failed", error: describeError(error),
-    }, "error");
-    throw error;
+      modelProfile: execution.selection.profile, modelSource: execution.selection.modelSource,
+      timeoutMs: execution.selection.timeoutMs,
+      attempt, workingDirectory: context.cwd,
+      promptSha256: sha256(prompt), systemPromptSha256: sha256(systemPrompt),
+      inputBytes: Buffer.byteLength(prompt + systemPrompt, "utf8"),
+      inputRefs: context.inputRefs, historyMode: "isolated-fresh-request",
+      structuredOutput: Boolean(outputSchema),
+    });
+    try {
+      const structured = outputSchema
+        ? await generateStructuredOutput(execution.provider, request, outputSchema, purpose.replace(/[^a-z0-9-]/gi, "-"))
+        : undefined;
+      const rawResult = structured?.result ?? await execution.provider.generateText(request);
+      const result = TextGenerationResultSchema.parse(rawResult);
+      const outputText = structured ? JSON.stringify(structured.data, null, 2) : result.text.trim();
+      const summary = context.maxSummaryChars === undefined || outputSchema
+        ? { text: outputText, truncated: false }
+        : boundedSummary(outputText, context.maxSummaryChars);
+      await logger?.emit("agent.request.completed", {
+        stage: context.stage, purpose, spanId, parentSpanId: context.parentSpanId,
+        provider: result.provider, model: result.model ?? execution.selection.model,
+        modelProfile: execution.selection.profile, modelSource: execution.selection.modelSource,
+        durationMs: result.durationMs, attempt,
+        outputBytes: Buffer.byteLength(result.text, "utf8"),
+        outputSha256: sha256(result.text), outputChars: result.text.length,
+        summaryChars: summary.text.length, summarySha256: sha256(summary.text),
+        omittedChars: Math.max(0, outputText.length - summary.text.length),
+        outputTruncated: summary.truncated,
+        structuredOutput: Boolean(outputSchema), repairAttempts: structured?.repairAttempts ?? 0,
+        ...(result.requestId ? { requestId: result.requestId } : {}),
+        usage: result.usage ?? { reportedByProvider: false },
+        status: "success",
+      });
+      return {
+        text: summary.text, rawText: result.text, execution, attempts: attempt,
+        truncated: summary.truncated,
+        ...(structured ? { value: structured.data } : {}),
+      };
+    } catch (error) {
+      lastError = error;
+      const message = error instanceof Error ? error.message : String(error);
+      const retryable = attempt < maxAttempts &&
+        !/结构化 Contract|不是有效 JSON|认证失败|超时|timed out|已取消|aborted|401/i.test(message);
+      await logger?.emit("agent.request.failed", {
+        stage: context.stage, purpose, spanId, parentSpanId: context.parentSpanId,
+        provider: execution.selection.provider, model: execution.selection.model,
+        modelProfile: execution.selection.profile, modelSource: execution.selection.modelSource,
+        durationMs: Date.now() - startedAt, attempt, willRetry: retryable,
+        status: "failed", error: describeError(error),
+      }, "error");
+      if (!retryable) throw error;
+    }
   }
+  throw lastError;
 }
 async function runSpecialists(
   specs: SpecialistSpec[], workflowInstructions: string, skillInstructions: string,
   provider: AgentProvider, config: AppConfig, options: AgentRunOptions | undefined,
-  stage: string, rootPath: string, parentSpanId?: string,
+  stage: string, rootPath: string, inputRefs: string[], parentSpanId?: string,
 ): Promise<SpecialistResult[]> {
   const maxParallel = Math.max(1, Math.min(options?.maxParallelAgents ?? 3, specs.length));
-  const maxSummaryChars = options?.maxSummaryChars ?? 6_000;
+  const maxSummaryChars = options?.maxSummaryChars ?? 12_000;
   const results = new Array<SpecialistResult>(specs.length);
   let next = 0;
   const workers = Array.from({ length: maxParallel }, async () => {
@@ -412,20 +451,48 @@ async function runSpecialists(
       ].join("\n\n");
       const generated = await generateForPurpose(
         spec.purpose, prompt, skillInstructions, provider, config, options,
-        { stage, cwd: rootPath, inputRefs: [rootPath], parentSpanId, maxSummaryChars },
+        { stage, cwd: rootPath, inputRefs, parentSpanId, maxSummaryChars },
         SpecialistMemoSchema,
       );
+      const artifactRel = "evidence/agents/" + stage + "/" + spec.purpose + ".md";
+      let artifact: string | undefined;
+      try {
+        const sanitized = redactSensitiveValues(generated.rawText);
+        await writeWorkspaceFile(rootPath, artifactRel,
+          sanitized.endsWith("\n") ? sanitized : sanitized + "\n");
+        artifact = ".legacy-modernization/" + artifactRel;
+      } catch (error) {
+        await options?.logger?.emit("agent.output.artifact_failed", {
+          stage, purpose: spec.purpose, artifact: ".legacy-modernization/" + artifactRel,
+          error: describeError(error),
+        }, "warn");
+      }
       results[index] = {
         purpose: spec.purpose, title: spec.title,
         provider: generated.execution.selection.provider, model: generated.execution.selection.model,
-        profile: generated.execution.selection.profile, summary: generated.text,
-        truncated: generated.text.includes("[Specialist output truncated"),
+        profile: generated.execution.selection.profile,
+        ...(generated.execution.selection.modelSource ? { modelSource: generated.execution.selection.modelSource } : {}),
+        summary: generated.text,
+        truncated: generated.truncated,
+        rawChars: generated.rawText.length,
+        rawBytes: Buffer.byteLength(generated.rawText, "utf8"),
+        summaryChars: generated.text.length,
+        summarySha256: sha256(generated.text),
+        attempts: generated.attempts,
+        ...(artifact ? { artifact } : {}),
       };
     }
   });
   const settled = await Promise.allSettled(workers);
-  const failure = settled.find((item): item is PromiseRejectedResult => item.status === "rejected");
-  if (failure) throw failure.reason;
+  const failures = settled.filter((item): item is PromiseRejectedResult => item.status === "rejected");
+  if (failures.length) {
+    await options?.logger?.emit("stage.subagents.failed", {
+      stage, spanId: parentSpanId, specialistCount: specs.length,
+      completedCount: results.filter(Boolean).length, failedCount: failures.length,
+      error: describeError(failures[0]!.reason),
+    }, "error");
+    throw failures[0]!.reason;
+  }
   return results;
 }
 function renderSpecialists(results: SpecialistResult[]): string {
@@ -619,17 +686,28 @@ export async function createAssessment(
     },
   ];
   const parentSpanId = randomUUID();
+  const assessmentInputRefs = [
+    ".legacy-modernization/discovery.json", ".legacy-modernization/ast.json",
+    ".legacy-modernization/entities.json",
+    ...(semanticGraph ? [".legacy-modernization/semantic-graph.json"] : []),
+    ".legacy-modernization/INTENT.md", ".legacy-modernization/PREFLIGHT.md",
+    ...contextFiles.map((item) => item.path),
+  ];
   await options?.logger?.emit("stage.subagents.started", {
-    stage: "modernization-assessment", spanId: parentSpanId, specialistCount: specialists.length,
+    stage: "assessment", spanId: parentSpanId, specialistCount: specialists.length,
     maxParallelAgents: options.maxParallelAgents ?? 3,
     contextPolicy: "role-scoped-evidence-no-shared-history",
   });
   const results = await runSpecialists(specialists, workflowInstructions, assessmentSkill,
-    provider, config, options, "modernization-assessment", rootPath, parentSpanId);
+    provider, config, options, "assessment", rootPath, assessmentInputRefs, parentSpanId);
   await options?.logger?.emit("stage.subagents.completed", {
-    stage: "modernization-assessment", spanId: parentSpanId,
-    specialists: results.map((item) => ({ purpose: item.purpose, provider: item.provider,
-      model: item.model, profile: item.profile, summaryChars: item.summary.length, truncated: item.truncated })),
+    stage: "assessment", spanId: parentSpanId,
+    specialists: results.map((item) => ({
+      purpose: item.purpose, provider: item.provider, model: item.model, profile: item.profile,
+      modelSource: item.modelSource, summaryChars: item.summaryChars, rawChars: item.rawChars,
+      truncated: item.truncated, attempts: item.attempts, artifact: item.artifact,
+      summarySha256: item.summarySha256,
+    })),
   });
   const synthesisSections: EvidenceSection[] = [
     evidenceSection("suppliedArtifacts", supplied, 2_500),
@@ -660,11 +738,7 @@ export async function createAssessment(
   ].join("\n\n");
   const final = await generateForPurpose("assessment.synthesis", prompt, assessmentSkill,
     provider, config, options, {
-      stage: "modernization-assessment", cwd: rootPath,
-      inputRefs: [".legacy-modernization/discovery.json", ".legacy-modernization/ast.json",
-        ".legacy-modernization/entities.json", ...(semanticGraph ? [".legacy-modernization/semantic-graph.json"] : []),
-        ...contextFiles.map((item) => item.path)],
-      parentSpanId,
+      stage: "assessment", cwd: rootPath, inputRefs: assessmentInputRefs, parentSpanId,
     }, AssessmentOutputSchema);
   return renderAssessmentDocument(final.value) + "\n";
 }
@@ -739,17 +813,28 @@ export async function createMigrationPlan(
     },
   ];
   const parentSpanId = randomUUID();
+  const planInputRefs = [
+    ".legacy-modernization/ASSESSMENT.md", ".legacy-modernization/discovery.json",
+    ".legacy-modernization/ast.json", ".legacy-modernization/entities.json",
+    ".legacy-modernization/INTENT.md", ".legacy-modernization/PREFLIGHT.md",
+    ".legacy-modernization/shards/portfolio.json",
+    ...(semanticGraph ? [".legacy-modernization/semantic-graph.json"] : []),
+  ];
   await options?.logger?.emit("stage.subagents.started", {
     stage: "migration-planning", spanId: parentSpanId, specialistCount: specialists.length,
     maxParallelAgents: options.maxParallelAgents ?? 3,
     contextPolicy: "role-scoped-evidence-no-shared-history",
   });
   const results = await runSpecialists(specialists, workflowInstructions, planningSkill,
-    provider, config, options, "migration-planning", rootPath, parentSpanId);
+    provider, config, options, "migration-planning", rootPath, planInputRefs, parentSpanId);
   await options?.logger?.emit("stage.subagents.completed", {
     stage: "migration-planning", spanId: parentSpanId,
-    specialists: results.map((item) => ({ purpose: item.purpose, provider: item.provider,
-      model: item.model, profile: item.profile, summaryChars: item.summary.length, truncated: item.truncated })),
+    specialists: results.map((item) => ({
+      purpose: item.purpose, provider: item.provider, model: item.model, profile: item.profile,
+      modelSource: item.modelSource, summaryChars: item.summaryChars, rawChars: item.rawChars,
+      truncated: item.truncated, attempts: item.attempts, artifact: item.artifact,
+      summarySha256: item.summarySha256,
+    })),
   });
   const prompt = [
     "Synthesize isolated specialist memos into a reviewable, evidence-backed modernization plan.",
@@ -766,11 +851,7 @@ export async function createMigrationPlan(
   ].join("\n\n");
   const final = await generateForPurpose("planning.synthesis", prompt, planningSkill,
     provider, config, options, {
-      stage: "migration-planning", cwd: rootPath,
-      inputRefs: [".legacy-modernization/ASSESSMENT.md", ".legacy-modernization/discovery.json",
-        ".legacy-modernization/ast.json", ".legacy-modernization/entities.json",
-        ".legacy-modernization/shards/portfolio.json"],
-      parentSpanId,
+      stage: "migration-planning", cwd: rootPath, inputRefs: planInputRefs, parentSpanId,
     }, MigrationPlanOutputSchema);
   return renderMigrationPlanDocument(final.value) + "\n";
 }

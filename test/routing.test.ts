@@ -18,22 +18,34 @@ test("model routing resolves agent overrides before skill and default profiles",
   });
   assert.deepEqual(resolveAgentSelection(base, routing, "modernization-assessment", "assessment.risks"), {
     profile: "economy", provider: "tencent", model: "luna-model", timeoutMs: 20_000,
+    modelSource: "profile",
   });
   assert.equal(resolveAgentSelection(base, routing, "modernization-assessment", "assessment.synthesis").model, "opus-model");
   assert.equal(resolveAgentSelection(base, routing, "unknown-skill", "unknown-agent").model, "sonnet-model");
+  const forced = resolveAgentSelection(base, routing, "modernization-assessment", "assessment.synthesis", "hy4flash");
+  assert.equal(forced.model, "hy4flash");
+  assert.equal(forced.modelSource, "forced");
   const switchedProvider = validateAgentRouting({
     schemaVersion: 1, defaultProfile: "balanced",
     profiles: { balanced: { provider: "tencent" } }, skills: {}, agents: {},
   });
   const oldTencentModel = process.env.TENCENT_MODEL;
+  const oldProfileModel = process.env.TENCENT_MODEL_BALANCED;
   try {
     process.env.TENCENT_MODEL = "configured-tencent-default";
     assert.deepEqual(resolveAgentSelection(base, switchedProvider, "unknown", "unknown"), {
       profile: "balanced", provider: "tencent", model: "configured-tencent-default", timeoutMs: 20_000,
+      modelSource: "default",
     });
+    process.env.TENCENT_MODEL_BALANCED = "balanced-tier-model";
+    const tiered = resolveAgentSelection(base, switchedProvider, "unknown", "unknown");
+    assert.equal(tiered.model, "balanced-tier-model");
+    assert.equal(tiered.modelSource, "env");
   } finally {
     if (oldTencentModel === undefined) delete process.env.TENCENT_MODEL;
     else process.env.TENCENT_MODEL = oldTencentModel;
+    if (oldProfileModel === undefined) delete process.env.TENCENT_MODEL_BALANCED;
+    else process.env.TENCENT_MODEL_BALANCED = oldProfileModel;
   }
 });
 

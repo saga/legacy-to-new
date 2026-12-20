@@ -52,9 +52,17 @@ test("本地 WorkBuddy 代理请求携带鉴权头并拼接流式文本", async 
     };
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     const chunks = [
-      "data: " + JSON.stringify({ choices: [{ delta: { reasoning_content: "思考" } }] }) + "\n\n",
+      "data: " + JSON.stringify({ id: "chatcmpl-local-1", choices: [{ delta: { reasoning_content: "思考" } }] }) + "\n\n",
       "data: " + JSON.stringify({ choices: [{ delta: { content: "可" } }] }) + "\n\n",
       "data: " + JSON.stringify({ choices: [{ delta: { content: "用" } }] }) + "\n\n",
+      "data: " + JSON.stringify({
+        choices: [],
+        usage: {
+          prompt_tokens: 12, completion_tokens: 2, total_tokens: 14,
+          prompt_tokens_details: { cached_tokens: 3 },
+          completion_tokens_details: { reasoning_tokens: 5 },
+        },
+      }) + "\n\n",
       "data: [DONE]\n\n",
     ];
     let index = 0;
@@ -83,6 +91,11 @@ test("本地 WorkBuddy 代理请求携带鉴权头并拼接流式文本", async 
     });
     assert.equal(result.text, "可用");
     assert.equal(result.model, "hy4flash");
+    assert.equal(result.requestId, "chatcmpl-local-1");
+    assert.deepEqual(result.usage, {
+      inputTokens: 12, outputTokens: 2, totalTokens: 14,
+      cachedInputTokens: 3, reasoningTokens: 5,
+    });
     assert.equal(captured.auth, "Bearer local-token");
     assert.equal(captured.context, "local-context");
     assert.deepEqual(captured.body, {

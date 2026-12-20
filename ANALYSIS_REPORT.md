@@ -155,3 +155,22 @@ npm run verify
 3. 将 `semantic` 覆盖缺口与 `assess` 前置检查联动：主机仓库在未生成语义图时，评估提示应明确标注“无主机关系证据”。
 4. 改进评估上下文预算与采样：按模块/节点类型分层，避免 36k 字符被少量大文件占满。
 5. 补齐剩余 P2 工程问题（审批哈希绑定、分片缓存完整性、孤立分片清理、实体图外部引用归一化、提示词常量去重）。
+
+## 9. 最新代码（v0.3.1，结构化输出版本）上的日志、路由与 sub-agent 改进
+
+针对最新代码复核后的修改（2026-12-20）：
+
+- **模型档位真正可分级**：`resolveAgentSelection` 支持 `profiles.<档位>.model` 与环境变量 `<PROVIDER>_MODEL_<PROFILE>`（如 `TENCENT_MODEL_STRONG` / `TENCENT_MODEL_BALANCED` / `TENCENT_MODEL_ECONOMY`）；`--model` 仍是显式强制覆盖。选择结果新增 `modelSource`（`profile` / `env` / `forced` / `default`）并写入 `run.started`、`agent.request.started/completed/failed`，日志可直接判断是否真的按档位分流。
+- **sub-agent 失败容错与可审计**：
+  - 专家/综合调用失败时对瞬时错误自动重试一次（结构化 Contract 失败、认证失败、超时、取消不重试），日志记录真实 `attempt` 与 `willRetry`。
+  - 任一专家最终失败时新增 `stage.subagents.failed` 事件（含已完成数量、失败数量、错误摘要）。
+  - 专家原始输出脱敏后落盘到 `.legacy-modernization/evidence/agents/<stage>/<purpose>.md`；`stage.subagents.completed` 记录 `rawChars`、`summaryChars`、`summarySha256`、`artifact`、`attempts`。
+  - 专家请求的 `inputRefs` 从 `[仓库根路径]` 改为具体工作区证据文件列表；评估/规划阶段名统一为 `assessment` / `migration-planning`。
+  - 默认 `maxSummaryChars` 由 6000 提升到 12000（结构化输出路径本身不受摘要预算截断）。
+- **日志修复**：
+  - `RunLogger.safeValue` 不再把 `undefined` 序列化为字符串 `"undefined"`，修复日志中 `requestId:"undefined"`。
+  - 本地 WorkBuddy 代理解析 SSE `id` 与 `usage`，返回 `requestId` 与 `inputTokens/outputTokens/totalTokens/cachedInputTokens/reasoningTokens`；`agent.request.completed` 仅在存在时写入 `requestId`。
+  - `agent.request.completed` 新增 `outputChars`、`summaryChars`、`summarySha256`、`omittedChars`，可核对实际送入下游的摘要；`usage` 不再永远是 `{reportedByProvider:false}`。
+  - `describeError` 与日志字符串清理 `(proxy: ...)`、`(auth-type: ...)` 内部环境细节；日志记录 `nodeEngineSatisfied`，CLI 在 Node < 26 时输出升级警告。
+  - 审批日志新增结构化 `artifactSha256`、`artifactBytes`、`actor`、`comment`；CLI 支持 `approve ... --actor <姓名> --comment <说明>`；`run.completed` 记录 `durationMs`。
+- **验证**：`npm run verify` 通过，79 个测试中 78 通过、1 跳过、0 失败；新增/更新测试覆盖模型档位与环境变量解析、SSE `id/usage` 解析、日志 `undefined` 与内部环境信息清理、专家瞬时失败重试与审计字段、专家原始输出落盘。

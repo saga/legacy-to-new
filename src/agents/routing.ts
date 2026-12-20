@@ -30,7 +30,7 @@ export const DEFAULT_AGENT_ROUTING: AgentRoutingConfig = {
     "planning.synthesis": "strong",
   },
   maxParallelAgents: 3,
-  maxSummaryChars: 6_000,
+  maxSummaryChars: 12_000,
 };
 
 export function validateAgentRouting(value: unknown): AgentRoutingConfig {
@@ -70,11 +70,18 @@ export function resolveAgentSelection(
     : provider === "copilot"
       ? process.env.COPILOT_MODEL?.trim() || "auto"
       : process.env.TENCENT_MODEL?.trim() || "hy4flash";
+  // 档位模型可用环境变量配置，例如 TENCENT_MODEL_STRONG / TENCENT_MODEL_BALANCED / TENCENT_MODEL_ECONOMY。
+  const envKey = provider.toUpperCase().replace(/[^A-Z0-9]/g, "_") + "_MODEL_" +
+    profileName.replace(/[^a-z0-9]/gi, "_").toUpperCase();
+  const envModel = process.env[envKey]?.trim() || undefined;
+  const model = forcedModel ?? profile.model ?? envModel ?? providerDefaultModel;
+  const modelSource = forcedModel ? "forced" : profile.model ? "profile" : envModel ? "env" : "default";
   return {
     profile: profileName,
     provider,
-    model: forcedModel ?? profile.model ?? providerDefaultModel,
+    model,
     timeoutMs: profile.timeoutMs ?? base.timeoutMs,
+    modelSource,
   };
 }
 
