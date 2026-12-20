@@ -1,12 +1,16 @@
 import { randomUUID } from "node:crypto";
+import { hostname } from "node:os";
 import { resolve, basename } from "node:path";
+import { z } from "zod";
 import { initializeArtifactLayout, readArtifact, writeArtifact, removeArtifact } from "../storage/artifacts.js";
+import { withWorkspaceLock } from "../storage/workspace-lock.js";
 import type { AgentSkill } from "../skills/loader.js";
 import type { TaskCheck, TasksDocument, WorkspaceContext, WorkspaceTask, WorkflowStepDefinition } from "./types.js";
 import { parseJsonWithSchema, TasksDocumentSchema, WorkspaceContextSchema } from "../contracts/index.js";
 
 const ARTIFACTS = {
   context: "context.json",
+  state: "workspace-state.json",
   tasks: "tasks.json",
   intent: "INTENT.md",
   preflight: "PREFLIGHT.md",
@@ -32,7 +36,14 @@ const ARTIFACTS = {
   agentRouting: "agent-routing.json",
 } as const;
 
-export interface WorkspaceState { context: WorkspaceContext; tasks: TasksDocument; }
+export interface WorkspaceState { context: WorkspaceContext; tasks: TasksDocument; revision: number; }
+
+const WorkspaceStateSnapshotSchema = z.object({
+  schemaVersion: z.literal(1),
+  revision: z.number().int().nonnegative(),
+  context: WorkspaceContextSchema,
+  tasks: TasksDocumentSchema,
+});
 interface InitialEntityGraph {
   schemaVersion: 1; generatedAt: string; generator: "deterministic-ast-entity-graph";
   entities: unknown[]; relations: unknown[]; aliasIndex: Record<string, string[]>;
@@ -205,60 +216,159 @@ function initialEntities(): InitialEntityGraph {
 async function persist(state: WorkspaceState): Promise<void> {
   state.context.updatedAt = now();
   state.tasks.updatedAt = state.context.updatedAt;
+  state.revision = (state.revision ?? 0) + 1;
+  // The envelope is the canonical, single-file commit point. The legacy files remain
+  // readable mirrors for tooling, but loaders never assemble state from two generations.
+  await writeArtifact(state.context.target.root, ARTIFACTS.state, JSON.stringify({
+    schemaVersion: 1, revision: state.revision, context: state.context, tasks: state.tasks,
+  }, null, 2) + "\n");
   await writeArtifact(state.context.target.root, ARTIFACTS.tasks, JSON.stringify(state.tasks, null, 2) + "\n");
   await writeArtifact(state.context.target.root, ARTIFACTS.context, JSON.stringify(state.context, null, 2) + "\n");
 }
 
+async function loadWorkspaceUnlocked(root: string): Promise<WorkspaceState> {
+  const snapshotRaw = await readArtifact(root, ARTIFACTS.state);
+  if (snapshotRaw) {
+    const snapshot = parseJsonWithSchema(snapshotRaw, WorkspaceStateSnapshotSchema, "workspace-state.json");
+    if (snapshot.context.target.root !== root) throw new Error("工作区记录的仓库路径与本次指定路径不一致");
+    return { context: snapshot.context, tasks: snapshot.tasks, revision: snapshot.revision };
+  }
+  const contextRaw = await readArtifact(root, ARTIFACTS.context);
+  const tasksRaw = await readArtifact(root, ARTIFACTS.tasks);
+  if (!contextRaw || !tasksRaw) throw new Error("工作区不存在。请先执行 npm run dev -- init 或 shard。");
+  const context = parseJsonWithSchema(contextRaw, WorkspaceContextSchema, "context.json");
+  const tasks = parseJsonWithSchema(tasksRaw, TasksDocumentSchema, "tasks.json");
+  if (context.target.root !== root) throw new Error("工作区记录的仓库路径与本次指定路径不一致");
+  return { context, tasks, revision: 0 };
+}
+
+async function mutateLatestWorkspace<T>(
+  state: WorkspaceState,
+  mutation: (latest: WorkspaceState) => Promise<T> | T,
+): Promise<T> {
+  const root = resolve(state.context.target.root);
+  let result!: T;
+  await withWorkspaceLock(root, async () => {
+    const latest = await loadWorkspaceUnlocked(root);
+    result = await mutation(latest);
+    await persist(latest);
+    state.context = latest.context;
+    state.tasks = latest.tasks;
+    state.revision = latest.revision;
+  });
+  return result;
+}
+
+const TASK_LEASE_MS = 120_000;
+const TASK_HEARTBEAT_MS = 20_000;
+const heartbeatTimers = new Map<string, NodeJS.Timeout>();
+
+function heartbeatKey(root: string, taskId: string): string {
+  return resolve(root) + "::" + taskId;
+}
+
+function clearTaskHeartbeat(root: string, taskId: string): void {
+  const key = heartbeatKey(root, taskId);
+  const timer = heartbeatTimers.get(key);
+  if (timer) clearInterval(timer);
+  heartbeatTimers.delete(key);
+}
+
+function processIsAlive(host: string, pid: number): boolean {
+  if (host !== hostname()) return true; // Remote leases fail closed; shared-FS coordination is unsupported.
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return !!error && typeof error === "object" && "code" in error && error.code !== "ESRCH";
+  }
+}
+
+function startTaskHeartbeat(root: string, taskId: string, leaseId: string): void {
+  clearTaskHeartbeat(root, taskId);
+  const key = heartbeatKey(root, taskId);
+  const timer = setInterval(() => {
+    void withWorkspaceLock(root, async () => {
+      const latest = await loadWorkspaceUnlocked(resolve(root));
+      const task = latest.tasks.tasks.find((item) => item.id === taskId);
+      if (!task?.lease || task.lease.id !== leaseId) {
+        clearTaskHeartbeat(root, taskId);
+        return;
+      }
+      task.lease.heartbeatAt = now();
+      task.lease.expiresAt = new Date(Date.now() + TASK_LEASE_MS).toISOString();
+      task.updatedAt = now();
+      await persist(latest);
+    }).catch(() => undefined);
+  }, TASK_HEARTBEAT_MS);
+  timer.unref();
+  heartbeatTimers.set(key, timer);
+}
+
+function assertLeaseOwner(current: WorkspaceTask, caller: WorkspaceTask): void {
+  if (!current.lease) {
+    if (caller.lease) throw new Error("任务租约已失效：" + current.id);
+    return;
+  }
+  if (current.lease.host !== hostname() || current.lease.pid !== process.pid ||
+      caller.lease?.id !== current.lease.id) {
+    throw new Error("当前执行器不拥有任务租约，拒绝提交过期或其他 Agent 的结果：" + current.id);
+  }
+}
+
+
 export async function initializeWorkspace(rootPath: string, workflow: AgentSkill): Promise<WorkspaceState> {
   const root = resolve(rootPath), at = now();
   await initializeArtifactLayout(root);
-  const contextRaw = await readArtifact(root, ARTIFACTS.context);
-  const tasksRaw = await readArtifact(root, ARTIFACTS.tasks);
-  if ((contextRaw && !tasksRaw) || (!contextRaw && tasksRaw)) {
-    throw new Error("工作区不完整：context.json 与 tasks.json 不匹配。请先备份并修复。");
-  }
-  if (contextRaw && tasksRaw) {
-    const context = parseJsonWithSchema(contextRaw, WorkspaceContextSchema, "context.json");
-    const tasks = parseJsonWithSchema(tasksRaw, TasksDocumentSchema, "tasks.json");
-    const entityGraph = await readArtifact(root, ARTIFACTS.entities);
-    if (context.schemaVersion !== 2 || tasks.schemaVersion !== 2 ||
-        context.workflow.skill !== workflow.name || context.workflow.version !== workflow.version ||
-        context.target.root !== root || !entityGraph) {
-      throw new Error("现有工作区与当前结构或工作流版本不兼容。请先备份，再执行明确迁移。");
+  return withWorkspaceLock(root, async () => {
+    const contextRaw = await readArtifact(root, ARTIFACTS.context);
+    const tasksRaw = await readArtifact(root, ARTIFACTS.tasks);
+    if ((contextRaw && !tasksRaw) || (!contextRaw && tasksRaw)) {
+      throw new Error("工作区不完整：context.json 与 tasks.json 不匹配。请先备份并修复。");
     }
-    return { context, tasks };
-  }
+    if (contextRaw && tasksRaw) {
+      const existing = await loadWorkspaceUnlocked(root);
+      const entityGraph = await readArtifact(root, ARTIFACTS.entities);
+      if (existing.context.schemaVersion !== 2 || existing.tasks.schemaVersion !== 2 ||
+          existing.context.workflow.skill !== workflow.name || existing.context.workflow.version !== workflow.version ||
+          existing.context.target.root !== root || !entityGraph) {
+        throw new Error("现有工作区与当前结构或工作流版本不兼容。请先备份，再执行明确迁移。");
+      }
+      return existing;
+    }
 
-  const state: WorkspaceState = {
-    context: initialContext(root, workflow, at),
-    tasks: { schemaVersion: 2, updatedAt: at, tasks: workflow.steps.map((step) => createTask(step, at)) },
-  };
-  await writeArtifact(root, ARTIFACTS.entities, JSON.stringify(initialEntities(), null, 2) + "\n");
-  await writeArtifact(root, ARTIFACTS.intent, INTENT_TEMPLATE);
-  await writeArtifact(root, ARTIFACTS.preflight, PREFLIGHT_TEMPLATE);
-  await writeArtifact(root, ARTIFACTS.baseline, BASELINE_TEMPLATE);
-  await writeArtifact(root, ARTIFACTS.agentRouting, AGENT_ROUTING_TEMPLATE);
-
-  const initTask = state.tasks.tasks.find((task) => task.id === "workspace-init");
-  if (initTask) {
-    const evidenceByCheck: Record<string, string[]> = {
-      "context-created": [".legacy-modernization/context.json"],
-      "tasks-created": [".legacy-modernization/tasks.json"],
-      "decision-records-created": [".legacy-modernization/INTENT.md", ".legacy-modernization/PREFLIGHT.md"],
-      "evidence-layout-created": [".legacy-modernization/"],
-      "entities-created": [".legacy-modernization/entities.json"],
+    const state: WorkspaceState = {
+      context: initialContext(root, workflow, at),
+      tasks: { schemaVersion: 2, updatedAt: at, tasks: workflow.steps.map((step) => createTask(step, at)) },
+      revision: 0,
     };
-    for (const check of initTask.checks) {
-      check.status = "done";
-      check.evidence = evidenceByCheck[check.id] ?? [".legacy-modernization/"];
-      check.completedAt = now();
+    await writeArtifact(root, ARTIFACTS.entities, JSON.stringify(initialEntities(), null, 2) + "\n");
+    await writeArtifact(root, ARTIFACTS.intent, INTENT_TEMPLATE);
+    await writeArtifact(root, ARTIFACTS.preflight, PREFLIGHT_TEMPLATE);
+    await writeArtifact(root, ARTIFACTS.baseline, BASELINE_TEMPLATE);
+    await writeArtifact(root, ARTIFACTS.agentRouting, AGENT_ROUTING_TEMPLATE);
+
+    const initTask = state.tasks.tasks.find((task) => task.id === "workspace-init");
+    if (initTask) {
+      const evidenceByCheck: Record<string, string[]> = {
+        "context-created": [".legacy-modernization/context.json"],
+        "tasks-created": [".legacy-modernization/tasks.json"],
+        "decision-records-created": [".legacy-modernization/INTENT.md", ".legacy-modernization/PREFLIGHT.md"],
+        "evidence-layout-created": [".legacy-modernization/"],
+        "entities-created": [".legacy-modernization/entities.json"],
+      };
+      for (const check of initTask.checks) {
+        check.status = "done";
+        check.evidence = evidenceByCheck[check.id] ?? [".legacy-modernization/"];
+        check.completedAt = now();
+      }
+      initTask.status = "done";
+      initTask.completedAt = now();
+      initTask.updatedAt = now();
     }
-    initTask.status = "done";
-    initTask.completedAt = now();
-    initTask.updatedAt = now();
-  }
-  await persist(state);
-  return state;
+    await persist(state);
+    return state;
+  });
 }
 
 /**
@@ -270,96 +380,84 @@ export async function migrateWorkspace(
   workflow: AgentSkill,
 ): Promise<WorkspaceState> {
   const root = resolve(rootPath);
-  const contextRaw = await readArtifact(root, ARTIFACTS.context);
-  const tasksRaw = await readArtifact(root, ARTIFACTS.tasks);
-  if (!contextRaw || !tasksRaw) {
-    throw new Error("工作区不存在。请先执行 npm run dev -- init 或 shard " + root + "。");
-  }
-  const context = parseJsonWithSchema(contextRaw, WorkspaceContextSchema, "context.json");
-  const tasks = parseJsonWithSchema(tasksRaw, TasksDocumentSchema, "tasks.json");
-  if (context.schemaVersion !== 2 || tasks.schemaVersion !== 2 || context.target.root !== root) {
-    throw new Error("工作区结构版本不受支持或目标路径不匹配，拒绝自动迁移。");
-  }
-  if (context.workflow.skill !== workflow.name) {
-    throw new Error("工作区工作流与当前 Skill 不匹配：" + context.workflow.skill + " != " + workflow.name);
-  }
-  if (context.workflow.version > workflow.version) {
-    throw new Error("工作区工作流版本高于当前程序，不能向后迁移。");
-  }
-  if (context.workflow.version === workflow.version) {
-    return { context, tasks };
-  }
-
-  const at = now();
-  const taskById = new Map(tasks.tasks.map((task) => [task.id, task]));
-  for (const step of workflow.steps) {
-    const existing = taskById.get(step.id);
-    if (!existing) {
-      const added = createTask(step, at);
-      tasks.tasks.push(added);
-      taskById.set(added.id, added);
-      continue;
+  return withWorkspaceLock(root, async () => {
+    const contextRaw = await readArtifact(root, ARTIFACTS.context);
+    const tasksRaw = await readArtifact(root, ARTIFACTS.tasks);
+    if (!contextRaw || !tasksRaw) {
+      throw new Error("工作区不存在。请先执行 npm run dev -- init 或 shard " + root + "。");
     }
-
-    const wasEnabled = existing.enabled;
-    existing.title = step.title;
-    existing.skill = step.skill;
-    existing.mode = step.mode;
-    existing.dependsOn = step.dependsOn ?? [];
-    existing.enabled = step.enabled !== false;
-    if (!wasEnabled && existing.enabled && existing.status === "blocked") {
-      existing.status = "pending";
-      existing.notes.push("工作流升级启用该阶段；尚无本版本的执行证据。");
+    const state = await loadWorkspaceUnlocked(root);
+    const { context, tasks } = state;
+    if (context.schemaVersion !== 2 || tasks.schemaVersion !== 2 || context.target.root !== root) {
+      throw new Error("工作区结构版本不受支持或目标路径不匹配，拒绝自动迁移。");
     }
-    for (const definition of step.checks) {
-      const check = existing.checks.find((item) => item.id === definition.id);
-      if (check) {
-        check.description = definition.description;
-        check.required = definition.required !== false;
-      } else {
-        existing.checks.push({
-          id: definition.id,
-          description: definition.description,
-          required: definition.required !== false,
-          status: "pending",
-          evidence: [],
-        });
+    if (context.workflow.skill !== workflow.name) {
+      throw new Error("工作区工作流与当前 Skill 不匹配：" + context.workflow.skill + " != " + workflow.name);
+    }
+    if (context.workflow.version > workflow.version) {
+      throw new Error("工作区工作流版本高于当前程序，不能向后迁移。");
+    }
+    if (context.workflow.version === workflow.version) return state;
+
+    const at = now();
+    const taskById = new Map(tasks.tasks.map((task) => [task.id, task]));
+    for (const step of workflow.steps) {
+      const existing = taskById.get(step.id);
+      if (!existing) {
+        const added = createTask(step, at);
+        tasks.tasks.push(added);
+        taskById.set(added.id, added);
+        continue;
       }
+      const wasEnabled = existing.enabled;
+      existing.title = step.title;
+      existing.skill = step.skill;
+      existing.mode = step.mode;
+      existing.dependsOn = step.dependsOn ?? [];
+      existing.enabled = step.enabled !== false;
+      if (!wasEnabled && existing.enabled && existing.status === "blocked") {
+        existing.status = "pending";
+        existing.notes.push("工作流升级启用该阶段；尚无本版本的执行证据。");
+      }
+      for (const definition of step.checks) {
+        const check = existing.checks.find((item) => item.id === definition.id);
+        if (check) {
+          check.description = definition.description;
+          check.required = definition.required !== false;
+        } else {
+          existing.checks.push({
+            id: definition.id, description: definition.description,
+            required: definition.required !== false, status: "pending", evidence: [],
+          });
+        }
+      }
+      // A task from an earlier process version cannot keep a lease created under the old workflow.
+      if (existing.status === "in_progress" && !existing.lease) resetTask(existing, "工作流迁移时发现旧版未带租约的 in_progress 状态；已恢复为待执行。");
+      existing.updatedAt = at;
     }
-    existing.updatedAt = at;
-  }
 
-  context.workflow.version = workflow.version;
-  context.updatedAt = at;
-  tasks.updatedAt = at;
-  context.status = "active";
-  context.currentStage = "workspace-init";
-  await persist({ context, tasks });
+    context.workflow.version = workflow.version;
+    context.updatedAt = at;
+    tasks.updatedAt = at;
+    context.status = "active";
+    context.currentStage = "workspace-init";
+    await persist(state);
 
-  // 新工作流在评估之前增加业务反向工程门禁；旧评估和计划未使用这些输入，必须失效。
-  if (taskById.has("assessment")) {
-    await invalidateTasksFrom(
-      { context, tasks },
-      "assessment",
-      "工作流升级增加强制业务反向工程门禁；旧评估、计划和下游审批不能沿用。",
-      ["ASSESSMENT.md", "MODERNIZATION_BRIEF.md"],
-    );
-  }
-  return { context, tasks };
+    // 新工作流在评估之前增加强制审核 / Advisor 条件；旧评估和下游审批必须失效。
+    if (taskById.has("assessment")) {
+      await invalidateTasksInState(
+        state, "assessment",
+        "工作流升级增加新的证据与独立审核要求；旧评估、计划和下游审批不能沿用。",
+        ["ASSESSMENT.md", "MODERNIZATION_BRIEF.md"],
+      );
+      await persist(state);
+    }
+    return state;
+  });
 }
 
 export async function loadWorkspace(rootPath: string): Promise<WorkspaceState> {
-  const root = resolve(rootPath);
-  const contextRaw = await readArtifact(root, ARTIFACTS.context);
-  const tasksRaw = await readArtifact(root, ARTIFACTS.tasks);
-  if (!contextRaw || !tasksRaw) throw new Error("工作区不存在。请先执行 npm run dev -- shard " + root + "。");
-  const context = parseJsonWithSchema(contextRaw, WorkspaceContextSchema, "context.json");
-  const tasks = parseJsonWithSchema(tasksRaw, TasksDocumentSchema, "tasks.json");
-  if (context.schemaVersion !== 2 || tasks.schemaVersion !== 2) {
-    throw new Error("工作区结构版本不受支持。请先备份旧工作区并完成显式迁移。");
-  }
-  if (context.target.root !== root) throw new Error("工作区记录的仓库路径与本次指定路径不一致");
-  return { context, tasks };
+  return loadWorkspaceUnlocked(resolve(rootPath));
 }
 
 function findTask(state: WorkspaceState, taskId: string): WorkspaceTask {
@@ -378,41 +476,86 @@ function assertDependenciesDone(state: WorkspaceState, task: WorkspaceTask): voi
 }
 
 export async function startTask(state: WorkspaceState, taskId: string): Promise<void> {
-  const task = findTask(state, taskId);
-  assertDependenciesDone(state, task);
-  const partialDependencies = task.dependsOn.filter((dependency) =>
-    state.tasks.tasks.find((item) => item.id === dependency)?.status === "partial");
-  if (partialDependencies.length) {
-    const note = "上游任务存在未覆盖内容：" + partialDependencies.join("、") + "；下游结论必须保留覆盖限制。";
-    if (!task.notes.includes(note)) task.notes.push(note);
-  }
-  if (task.status === "done") return;
-  task.status = "in_progress";
-  task.startedAt ??= now();
-  task.updatedAt = now();
-  state.context.currentStage = taskId;
-  state.context.status = "active";
-  await persist(state);
+  let leaseId: string | undefined;
+  await mutateLatestWorkspace(state, (latest) => {
+    const task = findTask(latest, taskId);
+    const callerTask = state.tasks.tasks.find((item) => item.id === taskId);
+    if (task.status === "done") return;
+
+    // One active workflow stage per workspace. Specialist agents may still fan out in
+    // parallel inside that stage; independent CLI processes may not mutate adjacent stages.
+    for (const other of latest.tasks.tasks) {
+      if (other.id === taskId || other.status !== "in_progress") continue;
+      if (other.lease && processIsAlive(other.lease.host, other.lease.pid)) {
+        throw new Error("工作区已有阶段正在执行：" + other.id + "（" +
+          other.lease.owner + "）。请等待该阶段完成或确认执行进程已退出。");
+      }
+      resetTask(other, "检测到前一执行器已退出；任务状态已恢复，可重新执行。");
+      clearTaskHeartbeat(latest.context.target.root, other.id);
+    }
+
+    if (task.status === "in_progress") {
+      if (task.lease && task.lease.host === hostname() && task.lease.pid === process.pid &&
+          callerTask?.lease?.id === task.lease.id) {
+        leaseId = task.lease.id;
+        return;
+      }
+      if (task.lease && processIsAlive(task.lease.host, task.lease.pid)) {
+        throw new Error("任务已由另一执行器持有：" + taskId + "（" +
+          task.lease.owner + "）。拒绝并发重复执行。");
+      }
+      resetTask(task, "检测到上次执行进程已退出或旧版任务没有租约；已恢复后重试。");
+    }
+
+    assertDependenciesDone(latest, task);
+    const partialDependencies = task.dependsOn.filter((dependency) =>
+      latest.tasks.tasks.find((item) => item.id === dependency)?.status === "partial");
+    if (partialDependencies.length) {
+      const note = "上游任务存在未覆盖内容：" + partialDependencies.join("、") + "；下游结论必须保留覆盖限制。";
+      if (!task.notes.includes(note)) task.notes.push(note);
+    }
+    const at = now();
+    task.status = "in_progress";
+    task.startedAt ??= at;
+    task.updatedAt = at;
+    task.attempt = (task.attempt ?? 0) + 1;
+    leaseId = randomUUID();
+    task.lease = {
+      id: leaseId,
+      owner: `pid:${process.pid}/${leaseId.slice(0, 8)}`,
+      host: hostname(),
+      pid: process.pid,
+      acquiredAt: at,
+      heartbeatAt: at,
+      expiresAt: new Date(Date.now() + TASK_LEASE_MS).toISOString(),
+    };
+    latest.context.currentStage = taskId;
+    latest.context.status = "active";
+  });
+  if (leaseId) startTaskHeartbeat(state.context.target.root, taskId, leaseId);
 }
 
 export async function markCheckDone(
   state: WorkspaceState, taskId: string, checkId: string, evidence: string[],
 ): Promise<void> {
-  const task = findTask(state, taskId);
-  assertDependenciesDone(state, task);
-  const check = task.checks.find((item) => item.id === checkId);
-  if (!check) throw new Error("Task " + taskId + " 不包含检查项：" + checkId);
   if (!evidence.length || evidence.some((item) => !item.trim())) {
     throw new Error("已完成的检查必须附带证据：" + taskId + "/" + checkId);
   }
-  check.status = "done";
-  check.evidence = [...new Set(evidence)];
-  check.completedAt = now();
-  task.status = "in_progress";
-  task.startedAt ??= now();
-  task.updatedAt = now();
-  state.context.currentStage = taskId;
-  await persist(state);
+  await mutateLatestWorkspace(state, (latest) => {
+    const task = findTask(latest, taskId);
+    const callerTask = state.tasks.tasks.find((item) => item.id === taskId) ?? task;
+    assertLeaseOwner(task, callerTask);
+    assertDependenciesDone(latest, task);
+    const check = task.checks.find((item) => item.id === checkId);
+    if (!check) throw new Error("Task " + taskId + " 不包含检查项：" + checkId);
+    check.status = "done";
+    check.evidence = [...new Set(evidence)];
+    check.completedAt = now();
+    task.status = "in_progress";
+    task.startedAt ??= now();
+    task.updatedAt = now();
+    latest.context.currentStage = taskId;
+  });
 }
 
 function refreshOverallStatus(state: WorkspaceState): void {
@@ -424,23 +567,25 @@ export async function completeTask(
   state: WorkspaceState, taskId: string,
   outcome: { status?: "done" | "partial" | "blocked"; note?: string } = {},
 ): Promise<void> {
-  const task = findTask(state, taskId);
-  assertDependenciesDone(state, task);
-  const missing = task.checks.filter((check) => check.required && check.status !== "done");
-  if (missing.length) {
-    throw new Error("无法完成任务 " + taskId + "；以下必需检查尚未完成：" + missing.map((check) => check.id).join(", "));
-  }
-  task.status = outcome.status ?? "done";
-  if (outcome.note && !task.notes.includes(outcome.note)) task.notes.push(outcome.note);
-  task.completedAt = now();
-  task.updatedAt = now();
-  refreshOverallStatus(state);
-  await persist(state);
+  await mutateLatestWorkspace(state, (latest) => {
+    const task = findTask(latest, taskId);
+    const callerTask = state.tasks.tasks.find((item) => item.id === taskId) ?? task;
+    assertLeaseOwner(task, callerTask);
+    assertDependenciesDone(latest, task);
+    const missing = task.checks.filter((check) => check.required && check.status !== "done");
+    if (missing.length) {
+      throw new Error("无法完成任务 " + taskId + "；以下必需检查尚未完成：" + missing.map((check) => check.id).join(", "));
+    }
+    task.status = outcome.status ?? "done";
+    if (outcome.note && !task.notes.includes(outcome.note)) task.notes.push(outcome.note);
+    task.completedAt = now();
+    task.updatedAt = now();
+    delete task.lease;
+    refreshOverallStatus(latest);
+  });
+  clearTaskHeartbeat(state.context.target.root, taskId);
 }
 
-/**
- * 只从与指定工件路径完全匹配的审批证据中读取摘要，防止其他审批文件的哈希被误用。
- */
 export function findApprovedArtifactDigest(
   evidence: readonly string[],
   artifactName: string,
@@ -459,34 +604,103 @@ export function findApprovedArtifactDigest(
 }
 
 export async function approveTask(state: WorkspaceState, taskId: string, evidence: string): Promise<void> {
-  const task = findTask(state, taskId);
-  if (task.mode !== "human") throw new Error("只有人工审阅任务才能由人工批准：" + taskId);
-  assertDependenciesDone(state, task);
-  const partialDependencies = task.dependsOn.filter((dependency) =>
-    state.tasks.tasks.find((item) => item.id === dependency)?.status === "partial");
-  if (partialDependencies.length) {
-    const note = "人工审阅依赖部分完成的上游证据：" + partialDependencies.join("、") + "；审批时必须确认覆盖限制。";
-    if (!task.notes.includes(note)) task.notes.push(note);
-  }
   if (!evidence.trim()) throw new Error("人工审批必须填写非空决策记录：" + taskId);
-  const requiredChecks = task.checks.filter((check) => check.required);
-  if (!requiredChecks.length) throw new Error("人工审阅任务没有必需的审批检查项：" + taskId);
-  for (const check of requiredChecks) {
-    check.status = "done";
-    check.evidence = [evidence];
-    check.completedAt = now();
+  await mutateLatestWorkspace(state, (latest) => {
+    const task = findTask(latest, taskId);
+    if (task.lease) throw new Error("任务仍由执行器持有租约，不能同时人工批准：" + taskId);
+    if (task.mode !== "human") throw new Error("只有人工审阅任务才能由人工批准：" + taskId);
+    assertDependenciesDone(latest, task);
+    const partialDependencies = task.dependsOn.filter((dependency) =>
+      latest.tasks.tasks.find((item) => item.id === dependency)?.status === "partial");
+    if (partialDependencies.length) {
+      const note = "人工审阅依赖部分完成的上游证据：" + partialDependencies.join("、") + "；审批时必须确认覆盖限制。";
+      if (!task.notes.includes(note)) task.notes.push(note);
+    }
+    const requiredChecks = task.checks.filter((check) => check.required);
+    if (!requiredChecks.length) throw new Error("人工审阅任务没有必需的审批检查项：" + taskId);
+    for (const check of requiredChecks) {
+      check.status = "done";
+      check.evidence = [evidence];
+      check.completedAt = now();
+    }
+    task.status = "done";
+    task.startedAt ??= now();
+    task.completedAt = now();
+    task.updatedAt = now();
+    latest.context.currentStage = taskId;
+    if (taskId === "preflight-review") {
+      latest.context.preflight.status = "approved";
+      latest.context.preflight.approvedAt = now();
+    }
+    refreshOverallStatus(latest);
+  });
+}
+
+function resetTask(task: WorkspaceTask, reason: string): void {
+  task.status = task.enabled ? "pending" : "blocked";
+  for (const check of task.checks) {
+    check.status = "pending";
+    check.evidence = [];
+    delete check.completedAt;
   }
-  task.status = "done";
-  task.startedAt ??= now();
-  task.completedAt = now();
+  delete task.lease;
+  delete task.startedAt;
+  delete task.completedAt;
   task.updatedAt = now();
-  state.context.currentStage = taskId;
-  if (taskId === "preflight-review") {
-    state.context.preflight.status = "approved";
-    state.context.preflight.approvedAt = now();
+  if (reason && !task.notes.includes(reason)) task.notes.push(reason);
+}
+
+async function invalidateTasksInState(
+  state: WorkspaceState, taskId: string, reason: string, artifactsToRemove: string[] = [],
+): Promise<void> {
+  const target = findTask(state, taskId);
+  const invalidated = new Set<string>([target.id]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const task of state.tasks.tasks) {
+      if (invalidated.has(task.id)) continue;
+      if (task.dependsOn.some((dependency) => invalidated.has(dependency))) {
+        invalidated.add(task.id);
+        changed = true;
+      }
+    }
   }
-  refreshOverallStatus(state);
-  await persist(state);
+  for (const task of state.tasks.tasks) {
+    if (invalidated.has(task.id)) {
+      resetTask(task, reason);
+      clearTaskHeartbeat(state.context.target.root, task.id);
+    }
+  }
+  if (invalidated.has("preflight-review")) {
+    state.context.preflight.status = "pending";
+    delete state.context.preflight.approvedAt;
+  }
+  for (const name of artifactsToRemove) await removeArtifact(state.context.target.root, name);
+  state.context.currentStage = target.dependsOn.at(-1) ?? "workspace-init";
+  state.context.status = "active";
+}
+
+/** 使目标任务及其所有下游任务失效，防止旧审批被新证据沿用。 */
+export async function invalidateTasksFrom(
+  state: WorkspaceState, taskId: string, reason: string, artifactsToRemove: string[] = [],
+): Promise<void> {
+  await mutateLatestWorkspace(state, (latest) =>
+    invalidateTasksInState(latest, taskId, reason, artifactsToRemove));
+}
+
+/** 显式恢复命令；调用方应先确认对应进程已经停止。 */
+export async function resetInProgressTasks(state: WorkspaceState, reason: string): Promise<void> {
+  await mutateLatestWorkspace(state, (latest) => {
+    let changed = false;
+    for (const task of latest.tasks.tasks) {
+      if (task.status !== "in_progress") continue;
+      resetTask(task, reason);
+      clearTaskHeartbeat(latest.context.target.root, task.id);
+      changed = true;
+    }
+    if (changed) latest.context.status = "active";
+  });
 }
 
 export function taskIsDone(state: WorkspaceState, taskId: string): boolean {

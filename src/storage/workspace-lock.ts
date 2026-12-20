@@ -1,0 +1,174 @@
+import { randomUUID } from "node:crypto";
+import { hostname } from "node:os";
+import { join, resolve } from "node:path";
+import { mkdir, open, lstat, readFile, unlink, utimes, type FileHandle } from "node:fs/promises";
+
+interface LockOwner {
+  token: string;
+  pid: number;
+  host: string;
+  acquiredAt: string;
+}
+
+export interface WorkspaceLockOptions {
+  /** Maximum time to wait for another local process to finish its short state transaction. */
+  waitMs?: number;
+  /** A lock with no readable owner may be reclaimed after this interval. */
+  abandonedLockMs?: number;
+}
+
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return !!error && typeof error === "object" && "code" in error && error.code !== "ESRCH";
+  }
+}
+
+async function ensureDirectory(path: string): Promise<void> {
+  try {
+    await mkdir(path, { mode: 0o700 });
+  } catch (error) {
+    if (!error || typeof error !== "object" || !("code" in error) || error.code !== "EEXIST") throw error;
+  }
+  const info = await lstat(path);
+  if (info.isSymbolicLink() || !info.isDirectory()) {
+    throw new Error("工作区锁目录不能是符号链接或普通文件：" + path);
+  }
+}
+
+/**
+ * Local-filesystem, cross-process mutex for short workspace metadata transactions.
+ * It deliberately fails closed for a lock owned by another host; use a distributed
+ * coordinator/database rather than assuming a shared filesystem is a safe lock service.
+ */
+export async function withWorkspaceLock<T>(
+  rootPath: string,
+  operation: () => Promise<T>,
+  options: WorkspaceLockOptions = {},
+): Promise<T> {
+  const root = resolve(rootPath);
+  const rootInfo = await lstat(root);
+  if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) {
+    throw new Error("工作区根目录不是安全的普通目录：" + root);
+  }
+
+  const workDir = join(root, ".legacy-modernization");
+  const lockDir = join(workDir, "locks");
+  await ensureDirectory(workDir);
+  await ensureDirectory(lockDir);
+
+  const lockPath = join(lockDir, "workspace.lock");
+  const reclaimPath = join(lockDir, "workspace.reclaim");
+  const waitMs = options.waitMs ?? 30_000;
+  const abandonedLockMs = options.abandonedLockMs ?? 60_000;
+  const startedWaiting = Date.now();
+  const host = hostname();
+  const token = randomUUID();
+  let handle: FileHandle | undefined;
+
+  for (;;) {
+    const existingInfo = await lstat(lockPath).catch((error: unknown) => {
+      if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (existingInfo?.isSymbolicLink() || (existingInfo && !existingInfo.isFile())) {
+      throw new Error("工作区锁必须是普通文件：" + lockPath);
+    }
+
+    try {
+      handle = await open(lockPath, "wx", 0o600);
+      const owner: LockOwner = { token, pid: process.pid, host, acquiredAt: new Date().toISOString() };
+      await handle.writeFile(JSON.stringify(owner), "utf8");
+      await handle.sync();
+      break;
+    } catch (error) {
+      if (handle) {
+        await handle.close().catch(() => undefined);
+        handle = undefined;
+      }
+      if (!error || typeof error !== "object" || !("code" in error) || error.code !== "EEXIST") throw error;
+
+      const info = await lstat(lockPath).catch((statError: unknown) => {
+        if (statError && typeof statError === "object" && "code" in statError && statError.code === "ENOENT") return undefined;
+        throw statError;
+      });
+      if (info?.isSymbolicLink() || (info && !info.isFile())) {
+        throw new Error("工作区锁必须是普通文件：" + lockPath);
+      }
+
+      let owner: LockOwner | undefined;
+      if (info) {
+        try {
+          const parsed = JSON.parse(await readFile(lockPath, "utf8")) as Partial<LockOwner>;
+          if (typeof parsed.token === "string" && typeof parsed.pid === "number" &&
+              typeof parsed.host === "string") owner = parsed as LockOwner;
+        } catch { /* an empty/partial lock file is handled by its age below */ }
+      }
+
+      let reclaimable = false;
+      if (info && owner?.host === host) {
+        reclaimable = !isProcessAlive(owner.pid);
+      } else if (info && !owner && Date.now() - info.mtimeMs > abandonedLockMs) {
+        // The process may have died after wx creation but before writing the owner record.
+        reclaimable = true;
+      } else if (info && owner && owner.host !== host && Date.now() - info.mtimeMs > abandonedLockMs) {
+        // A remote PID cannot be checked safely from this process.
+        reclaimable = false;
+      }
+
+      if (reclaimable) {
+        let reaper: FileHandle | undefined;
+        try {
+          reaper = await open(reclaimPath, "wx", 0o600);
+          const latestInfo = await lstat(lockPath).catch(() => undefined);
+          if (latestInfo && latestInfo.dev === info?.dev && latestInfo.ino === info?.ino) {
+            let latestOwner: LockOwner | undefined;
+            try {
+              const parsed = JSON.parse(await readFile(lockPath, "utf8")) as Partial<LockOwner>;
+              if (typeof parsed.token === "string" && typeof parsed.pid === "number" &&
+                  typeof parsed.host === "string") latestOwner = parsed as LockOwner;
+            } catch { /* an abandoned partial file can be removed after the age check */ }
+            const sameOwner = owner ? latestOwner?.token === owner.token : !latestOwner;
+            const stillAbandoned = latestOwner
+              ? latestOwner.host === host && !isProcessAlive(latestOwner.pid)
+              : Date.now() - latestInfo.mtimeMs > abandonedLockMs;
+            if (sameOwner && stillAbandoned) await unlink(lockPath).catch(() => undefined);
+          }
+        } catch (reaperError) {
+          if (!reaperError || typeof reaperError !== "object" || !("code" in reaperError) || reaperError.code !== "EEXIST") {
+            throw reaperError;
+          }
+        } finally {
+          await reaper?.close().catch(() => undefined);
+          await unlink(reclaimPath).catch(() => undefined);
+        }
+        continue;
+      }
+
+      if (Date.now() - startedWaiting >= waitMs) {
+        const ownerLabel = owner ? `pid ${owner.pid} on ${owner.host}` : "unrecognized owner";
+        throw new Error(`等待工作区锁超时（${ownerLabel}）。同一工作区的 CLI 阶段不能并发写入。`);
+      }
+      await new Promise((resolveDelay) => setTimeout(resolveDelay, 40 + Math.floor(Math.random() * 40)));
+    }
+  }
+
+  const refresh = setInterval(() => {
+    const at = new Date();
+    void utimes(lockPath, at, at).catch(() => undefined);
+  }, 10_000);
+  refresh.unref();
+
+  try {
+    return await operation();
+  } finally {
+    clearInterval(refresh);
+    await handle?.close().catch(() => undefined);
+    try {
+      const current = JSON.parse(await readFile(lockPath, "utf8")) as Partial<LockOwner>;
+      if (current.token === token) await unlink(lockPath);
+    } catch { /* another process may already have reclaimed a dead-owner lock */ }
+  }
+}

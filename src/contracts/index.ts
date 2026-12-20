@@ -92,6 +92,12 @@ export const WorkspaceTaskSchema = z.object({
   id: z.string().min(1), title: z.string(), skill: z.string().min(1), mode: z.enum(["deterministic", "llm", "human"]),
   dependsOn: z.array(z.string()), enabled: z.boolean(), status: TaskStatusSchema, checks: z.array(TaskCheckSchema),
   startedAt: z.string().datetime().optional(), completedAt: z.string().datetime().optional(),
+  attempt: z.number().int().nonnegative().optional(),
+  lease: z.object({
+    id: z.string().min(1), owner: z.string().min(1), host: z.string().min(1),
+    pid: z.number().int().positive(), acquiredAt: z.string().datetime(),
+    heartbeatAt: z.string().datetime(), expiresAt: z.string().datetime(),
+  }).optional(),
   updatedAt: z.string().datetime(), notes: z.array(z.string()),
 });
 export type WorkspaceTask = z.infer<typeof WorkspaceTaskSchema>;

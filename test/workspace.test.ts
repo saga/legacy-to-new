@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { loadWorkflowSkill } from "../src/skills/loader.js";
 import { approveTask, completeTask, initializeWorkspace, invalidateTasksFrom, loadWorkspace, markCheckDone, migrateWorkspace, resetInProgressTasks, startTask, taskIsDone, writeWorkspaceArtifact } from "../src/workspace/store.js";
-import { readArtifact, writeArtifact } from "../src/storage/artifacts.js";
+import { readArtifact, writeArtifact, removeArtifact } from "../src/storage/artifacts.js";
 
 test("working folder has context, dependency-aware tasks, and an entity graph", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-workspace-"));
@@ -17,6 +17,7 @@ test("working folder has context, dependency-aware tasks, and an entity graph", 
     assert.equal(state.context.preflight.status, "pending");
     assert.equal(taskIsDone(state, "workspace-init"), true);
     assert.ok(await readArtifact(root, "context.json"));
+    assert.ok(await readArtifact(root, "workspace-state.json"));
     assert.ok(await readArtifact(root, "tasks.json"));
     assert.ok(await readArtifact(root, "INTENT.md"));
     assert.ok(await readArtifact(root, "PREFLIGHT.md"));
@@ -200,6 +201,7 @@ test("v2 工作区必须显式迁移，旧评估和计划审批失效", async ()
   try {
     const workflow = await loadWorkflowSkill(resolve("."));
     const state = await initializeWorkspace(root, workflow);
+    await removeArtifact(root, "workspace-state.json"); // 模拟旧版仅有 context/tasks 两个镜像文件
     const context = JSON.parse((await readArtifact(root, "context.json"))!) as Record<string, unknown>;
     (context.workflow as Record<string, unknown>).version = 2;
     await writeArtifact(root, "context.json", JSON.stringify(context, null, 2) + "\n");
@@ -221,7 +223,7 @@ test("v2 工作区必须显式迁移，旧评估和计划审批失效", async ()
     await writeArtifact(root, "MODERNIZATION_BRIEF.md", "# 老计划\n");
 
     const migrated = await migrateWorkspace(root, workflow);
-    assert.equal(migrated.context.workflow.version, 3);
+    assert.equal(migrated.context.workflow.version, 4);
     assert.equal(migrated.tasks.tasks.find((task) => task.id === "business-reverse-engineering")?.enabled, true);
     assert.equal(migrated.tasks.tasks.find((task) => task.id === "business-reverse-engineering-review")?.status, "pending");
     for (const id of ["assessment", "assessment-review", "migration-planning", "migration-plan-review"]) {
