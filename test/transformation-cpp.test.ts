@@ -33,7 +33,7 @@ test("C++ Tree-sitter AST 可提取数据成员、方法和表达式 IR 并生�
   assert.match(result.changes.files[0]!.content, /package com\.example\.model;/);
   assert.match(result.changes.files[0]!.content, /public String name;/);
   assert.match(result.changes.files[0]!.content, /public int getAge\(\)/);
-  assert.match(result.changes.files[0]!.content, /return age \+ value/);
+  assert.match(result.changes.files[0]!.content, /return \(this\.age \+ value\);/);
   assert.equal(result.validation.status, "partial");
 });
 
@@ -47,7 +47,7 @@ test("同一个 AST IR 可通过目标适配器生成 Python", async () => {
   assert.match(result.changes.files[0]!.content, /name: str/);
   assert.match(result.changes.files[0]!.content, /scores: list\[int\]/);
   assert.match(result.changes.files[0]!.content, /def getAge\(self\)/);
-  assert.match(result.changes.files[0]!.content, /return self\.age \+ value/);
+  assert.match(result.changes.files[0]!.content, /return \(self\.age \+ value\)/);
 });
 
 test("多个 C++ 文件可合并进入一个项目 IR", async () => {
