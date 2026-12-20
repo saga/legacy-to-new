@@ -402,10 +402,8 @@ function buildGraphEvidenceIndex(entities: EntityGraph, semanticGraph?: Semantic
     cobolFindingsByPath, unresolvedByPath };
 }
 
-function scopedGraphEvidence(path: string, kind: UnitKind, startLine: number | undefined, endLine: number | undefined,
+function scopedGraphEvidence(path: string, startLine: number | undefined, endLine: number | undefined,
   index: GraphEvidenceIndex, semanticSupplied: boolean): Record<string, unknown> {
-  const inRange = (line: number | undefined): boolean =>
-    line === undefined || startLine === undefined || endLine === undefined || (line >= startLine && line <= endLine);
   const entityNodes = queryIntervalIndex(index.entityNodesByPath, path, startLine, endLine);
   const entityRelations = queryLineIndex(index.entityRelationsByPath, path, startLine, endLine);
   const entityIds = new Set(entityNodes.map((item) => item.id));
@@ -598,7 +596,7 @@ async function planUnits(
   const graphEvidenceFor = (unit: typeof raw[number]): Record<string, unknown> => {
     const existing = graphEvidenceByUnit.get(unit.id);
     if (existing) return existing;
-    const evidence = scopedGraphEvidence(unit.path, unit.kind, unit.startLine, unit.endLine, graphIndex, Boolean(semanticGraph));
+    const evidence = scopedGraphEvidence(unit.path, unit.startLine, unit.endLine, graphIndex, Boolean(semanticGraph));
     graphEvidenceByUnit.set(unit.id, evidence);
     return evidence;
   };
