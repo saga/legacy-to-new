@@ -1,0 +1,33 @@
+# 测试分层
+
+## 默认快速回归
+
+`npm test` 运行 `test/*.test.ts`，当前固定为 61 项。它覆盖最重要的业务与工程不变量：
+
+- Advisor 输入预算、HTTP 重试、profile 路由、跨批综合和人工处置门禁；
+- Business Function 增量缓存、依赖图证据失效、批量 checkpoint、来源范围校验和 10,000 单元硬上限；
+- AST / shard 缓存、失败 drain、工作区并发锁和审批失效；
+- COBOL 主机语法、Clang 编译数据库安全边界，以及 C++ 转换的主要 IR / fail-closed 路径；
+- 结构化 Specialist memo 的合法 JSON 预算裁剪。
+
+`npm run verify` 仍然执行 build + 默认快速回归，普通 push CI 不会额外跑扩展用例。
+
+## 扩展回归
+
+原有低频边界组合和较细粒度的 parser/provider/transformer 测试移到了 `test/extended/`。通过以下命令执行：
+
+```bash
+npm run test:extended
+npm run test:all
+npm run verify:all
+```
+
+`test:all` 执行默认 61 项加扩展 60 项。GitHub Actions 的 **Extended Regression Tests** workflow 也可以手动触发完整回归。
+
+## 明确删除的慢测试
+
+删除了 `超长 Business Function 单元重复运行仍保持 partial，不会被缓存复用掩盖`。该测试在 CI 中单项耗时约 22.7 秒，主要成本来自构造超大文件并重复运行完整业务反向工程流水线；partial 状态、行边界分段、单元缓存和 checkpoint 已有独立测试覆盖。没有把它仅仅移到扩展套件，以免手动完整回归仍被这个长测试拖慢。
+
+## 维护规则
+
+新增测试优先验证跨模块不变量和可复现缺陷，不为每个字段/分支重复建立独立工作区端到端用例。纯函数、Schema 和索引行为应优先使用小输入测试；需要真实文件系统、WASM、子进程或完整工作流的用例留在必要的集成路径中。扩展套件不是永久弃用区，重大发布或相关模块变更时应运行 `npm run test:all`。
