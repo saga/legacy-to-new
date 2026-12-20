@@ -94,6 +94,8 @@ const artifactManifestSchema = z.object({
     relationCount: z.number().int().nonnegative(),
     omittedRelationCount: z.number().int().nonnegative(),
     semanticEvidenceSupplied: z.boolean(),
+    semanticPreAnalysisSupplied: z.boolean(),
+    preAnalyzedCallSitesCompressed: z.number().int().nonnegative(),
   }),
   artifactDigests: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
 }).strict();
@@ -126,26 +128,23 @@ function numberedLines(content: string): string {
     String(index + 1).padStart(5, " ") + " | " + line).join("\n");
 }
 
-function compactAst(ast: AstSnapshot): Record<string, unknown> {
-  return {
-    generator: ast.generator,
-    candidateFiles: ast.candidateFiles,
-    analyzedFiles: ast.analyzedFiles,
-    parsedFiles: ast.parsedFiles,
-    truncated: ast.truncated,
-    coverage: ast.coverage,
-    unsupportedExtensions: ast.unsupportedExtensions,
-    files: ast.files.slice(0, 350).map((file) => ({
-      path: file.path,
-      language: file.language,
-      parser: file.parser,
-      status: file.status,
-      symbols: file.symbols.slice(0, 50),
-      imports: file.imports.slice(0, 30),
-      calls: file.calls.slice(0, 40),
+function compactAst(ast: AstSnapshot, summarizedCallLocations: Set<string> = new Set()): Record<string, unknown> {
+  let preAnalyzedCallsOmitted = 0;
+  const files = ast.files.slice(0, 350).map((file) => {
+    const calls = file.calls.filter((call) => !summarizedCallLocations.has(file.path + ":" + call.line));
+    preAnalyzedCallsOmitted += file.calls.length - calls.length;
+    return {
+      path: file.path, language: file.language, parser: file.parser, status: file.status,
+      symbols: file.symbols.slice(0, 50), imports: file.imports.slice(0, 30),
+      calls: calls.slice(0, 40), preAnalyzedCallsOmitted: file.calls.length - calls.length,
       diagnostics: file.diagnostics.slice(0, 10),
-    })),
-    omittedFiles: Math.max(0, ast.files.length - 350),
+    };
+  });
+  return {
+    generator: ast.generator, candidateFiles: ast.candidateFiles, analyzedFiles: ast.analyzedFiles,
+    parsedFiles: ast.parsedFiles, truncated: ast.truncated, coverage: ast.coverage,
+    unsupportedExtensions: ast.unsupportedExtensions, files,
+    omittedFiles: Math.max(0, ast.files.length - 350), preAnalyzedCallsOmitted,
   };
 }
 
@@ -157,6 +156,25 @@ function compactEntities(graph: EntityGraph): Record<string, unknown> {
     omittedEntities: Math.max(0, graph.entities.length - 600),
     omittedRelations: Math.max(0, graph.relations.length - 900),
   };
+}
+
+function extractHighConfidenceCallLocations(raw: string | undefined, ast: AstSnapshot): Set<string> {
+  const locations = new Set<string>();
+  if (!raw) return locations;
+  try {
+    const run = JSON.parse(raw) as { packets?: Array<{ requiresStrongReview?: boolean; finding?: {
+      assessment?: string; confidence?: string; sourceRefs?: Array<{ path: string; line: number }>;
+    } }> };
+    for (const packet of run.packets ?? []) {
+      const finding = packet.finding;
+      if (packet.requiresStrongReview || finding?.assessment !== "supported" || finding.confidence !== "high") continue;
+      for (const ref of finding.sourceRefs ?? []) {
+        const file = ast.files.find((item) => item.path === ref.path);
+        if (file?.calls.some((call) => call.line === ref.line)) locations.add(ref.path + ":" + ref.line);
+      }
+    }
+  } catch { /* malformed or manually edited hints are never used for compression */ }
+  return locations;
 }
 
 function compactSemanticPreAnalysis(raw: string | undefined): Record<string, unknown> {
@@ -544,6 +562,7 @@ export async function createBusinessReverseEngineeringArtifacts(
     legacyHazards: legacyHazardsRaw ? sha256(legacyHazardsRaw) : null,
   };
   const sourceFileDigests = await digestDiscoveredFiles(rootPath, snapshot);
+  const summarizedCallLocations = extractHighConfidenceCallLocations(semanticPreAnalysisRaw, ast);
   const analysisFingerprint = sha256(JSON.stringify({ inputFingerprints, sourceFileDigests }));
   const sourceRevision = parseSourceRevision(preflight);
   const functionExtraction = await extractBusinessFunctions(
@@ -646,10 +665,11 @@ export async function createBusinessReverseEngineeringArtifacts(
       files: inventory.slice(0, 2500),
       omittedFiles: Math.max(0, inventory.length - 2500),
     },
-    ast: compactAst(ast),
+    ast: compactAst(ast, summarizedCallLocations),
     entityGraph: compactEntities(entities),
     semanticGraph: compactSemantic(semanticGraph),
     semanticPreAnalysis: compactSemanticPreAnalysis(semanticPreAnalysisRaw),
+    preAnalysisCompression: { highConfidenceCallSitesSummarized: summarizedCallLocations.size, rawAstArtifactPreserved: true },
     legacyHazardAudit: compactLegacyHazards(legacyHazardsRaw),
     shardPortfolio: portfolio ? JSON.parse(portfolio) : { supplied: false },
     sourceFileDigests,
@@ -699,7 +719,7 @@ export async function createBusinessReverseEngineeringArtifacts(
       "必须专门核对 inline comments、README、设计文档、接口文档、数据字典和 runbook 与当前源码中的入口、分支、字段、默认值、调用、副作用及异常处理是否一致。不要把注释或历史文档自动当作当前真值。",
       "历史系统中 comment/document lagging behind source 很常见，但也不能反过来假设源码一定正确。对每个具体不一致，BUSINESS_GAPS 必须同时给出文档/注释路径与行号、源码路径与行号，分别标记 documented 与 source-derived；若没有生产/测试证据，只能标记 conflict 或 unknown，不能直接裁定某一方正确。",
       "对已确认只是文档落后于当前稳定生产行为的情况，登记 documentation-drift candidate，提出需要更新的文档范围，但不要自动改写注释、README、接口契约或 runbook。代码缺陷与文档过期是不同问题，不能混在一起。",
-      "semanticPreAnalysis 是 economy model 对静态候选的辅助分类，不是生产观察或已确认业务事实；必须回看其引用的原始证据，不能将其直接提升为 observed/confirmed。",
+      "semanticPreAnalysis 是 economy model 对静态候选的辅助分类，不是生产观察或已确认业务事实；必须回看其引用的原始证据，不能将其直接提升为 observed/confirmed。只有带精确源码行引用且 high-confidence supported 的调用点，才从全局 AST 摘要中压缩为预分析摘要；完整 AST 与 EntityGraph 原始产物仍保留，函数级抽取也不依赖此压缩。
       "legacyHazardAudit 是独立静态规则生成的候选清单。未使用的静态符号、#if/#ifdef 分支、断链或 TODO 均不得直接认定为 dead code 或真实缺陷；必须考虑宏配置、编译变体、函数指针、注册表、反射、调度器和外部调用。",
       "businessItems 必须返回空数组；业务条目只来自前置 Business Function 独立抽取，并在确定性合并后写入最终产物。不要在此全局汇总阶段重新生成或覆盖函数级 businessItems。",
       "全局叙述输入中的函数单元与业务项可能被摘要裁剪；必须明确说明完整明细以 BUSINESS_FUNCTIONS.json 和 BUSINESS_TRACEABILITY.json 为准，不得把 omitted 当作不存在。",
@@ -858,6 +878,8 @@ export async function createBusinessReverseEngineeringArtifacts(
       relationCount: entities.relations.length,
       omittedRelationCount: Math.max(0, entities.relations.length - 900),
       semanticEvidenceSupplied: Boolean(semanticGraph),
+      semanticPreAnalysisSupplied: Boolean(semanticPreAnalysisRaw),
+      preAnalyzedCallSitesCompressed: summarizedCallLocations.size,
     },
     artifactDigests: {
       ...Object.fromEntries(artifactNames.map((name) => [name, sha256(artifacts[name])])),
