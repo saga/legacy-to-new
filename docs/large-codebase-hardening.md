@@ -1,0 +1,51 @@
+# 大仓库工作流加固记录
+
+日期：2026-12-20
+
+本次改动针对大仓库 Business Function 分析和并发失败边界，不等同于已经验证百万行仓库的端到端吞吐能力。
+
+## 已落实的代码修正
+
+### Business Function 规划
+
+- EntityGraph 文件实体 ID、按文件导入目标、SemanticGraph 节点 ID 与按证据路径的边索引在规划开始时一次性建立。
+- 单元规划阶段不再逐单元扫描全局 EntityGraph relations，也不再对每条 semantic edge 线性查找目标 node。
+- 导入 specifier 通过预建路径后缀索引解析，不再为每个单元遍历整个文件清单。
+- 仍需注意：单个文件中拥有大量函数和大量局部关系时，范围过滤仍会随该文件局部证据规模增长；动态调用、反射、函数指针和外部作业调度不在静态图的完整保证范围内。
+
+### 超长单元
+
+- 模块上下文和函数源码大于单次模型输入上限时，优先按物理行边界切分。
+- 每个片段使用独立稳定 ID 和指纹，来源行范围与片段对应；引用校验不能越过片段边界。
+- 片段提示明确禁止将部分函数体推断为完整函数业务行为。
+- 存在分段单元时，Business Function 覆盖状态保持 partial。
+- 单行本身超过输入上限时仍保留为 skipped-large；不会任意切字节或字符破坏源代码坐标。
+- 分段抽取不等同于跨片段控制流还原。片段结果只能作为局部证据，不能视为完整业务语义。
+
+### 并发和覆盖状态
+
+- shard worker 首次失败后不再领取新分片，但会等待所有已启动 worker 收敛，再将首个错误抛给调用方，防止后台 checkpoint 写入与失败处理竞态。
+- inventory 被截断时，合并后的 AST coverage 和 truncated 状态保持 partial。
+- Business Function worker concurrency 使用 workspace 的 agent-routing.json.maxParallelAgents，不再固定为 3。
+- Specialist Memo schema 对摘要、数组、字段长度和证据条数设定上限；maxSummaryChars 对 structured memo 同样生效。
+
+### Advisor multiple-eyes review
+
+- 原先单轮 60k 字符预算改为有界分批审查：单条证据片段不超过 18k 字符，每批不超过 50k 字符。
+- 每个 profile 按批次顺序审查；不同 profile 仍可并行。
+- 逐批聚合 findings、assumptions、alternatives、unresolved questions 和最保守 recommendation。
+- 记录总批次数、提交批次数、各 profile 完成批次数和服务实际返回的 worker model。
+- 默认最多 300 批；超限时显式标记 contextTruncated，保留 decisionRequired，不能将不完整审查解释为通过。
+- 实际模型记录只来自 Advisor 服务响应。若服务不返回实际 model，记录为空，不用配置值冒充运行事实。
+
+## 验证边界
+
+CI 单元测试覆盖 worker 失败收敛、长单元切分及来源行范围、Advisor 分批字符覆盖。CI 通过不等于百万 LOC 性能认证。
+
+仍需单独完成并运行 100k / 500k / 1M LOC synthetic workload、混合语言主机程序语料和真实大型仓库试验，至少记录：
+- discovered files / AST functions / graph nodes / graph edges / Business Function units；
+- planner wall time、peak RSS、缓存命中率；
+- 模型请求数、输入/输出 tokens、429 重试和总费用；
+- Advisor 批次数、每视角完成率和失败率。
+
+在这些数据形成前，容量承诺仍应限定为大仓库分片清点和增量静态分析，而不是百万行端到端业务语义完整性。
