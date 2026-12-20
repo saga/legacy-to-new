@@ -396,6 +396,36 @@ export async function analyzeLegacyHazards(
     }
   }
 
+  const fileEntityById = new Map(entities.entities.filter((entity) => entity.type === "file")
+    .map((entity) => [entity.id, entity.source?.path ?? entity.name]));
+  const staticallyImportedFiles = new Set<string>();
+  for (const relation of entities.relations) {
+    if (relation.type !== "imports") continue;
+    const targetPath = fileEntityById.get(relation.target);
+    if (targetPath) staticallyImportedFiles.add(targetPath);
+  }
+  const recognizedEntryPoints = new Set(snapshot.entryPoints);
+  for (const parsed of ast.files) {
+    if (parsed.status !== "parsed" || parsed.symbols.length === 0) continue;
+    if (staticallyImportedFiles.has(parsed.path) || recognizedEntryPoints.has(parsed.path)) continue;
+    const fileName = basename(parsed.path).toLowerCase();
+    if (/^(?:main|index|app|server|cli|startup|bootstrap|program|entry|launcher)\./.test(fileName)) continue;
+    if (!SOURCE_EXT.has(parsed.path.slice(parsed.path.lastIndexOf(".")))) continue;
+    const evidence = [{
+      path: parsed.path,
+      detail: "AST 中包含 " + parsed.symbols.length + " 个定义；EntityGraph 未发现入向 imports 关系，扫描器也未将其识别为入口。",
+    }];
+    add({
+      id: idFor("unreferenced-module-candidate", evidence), category: "unreferenced-symbol",
+      rule: "unreferenced-module-candidate", severity: "low", confidence: "low", status: "candidate",
+      title: "未发现静态导入方的模块：" + parsed.path,
+      description: "没有静态导入边不能证明模块无用。它可能由 OS 命令、作业调度器、JCL、插件/反射、动态加载、服务注册、链接脚本或其他仓库启动。只把它列为核验对象，不可据此删除。",
+      evidence,
+      recommendedVerification: "检查 build/package/deployment manifest、可执行入口、JCL 与外部 Scheduler、服务注册、插件目录、链接器输入、跨仓库调用和生产进程清单；确认所有受支持部署后再判断。",
+      disposition: "preserve-until-verified",
+    });
+  }
+
   const pathSet = new Set(snapshot.files.map((f) => f.path.replace(/\\/g, "/")));
   const docs = sources.filter((s) => DOC_EXT.has(s.file.extension));
   const macros = new Set<string>();
