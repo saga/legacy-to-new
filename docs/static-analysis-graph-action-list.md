@@ -37,7 +37,7 @@
 - [~] B-05 已提供索引邻居遍历、最短有界路径搜索和入向影响范围查询（支持关系过滤、深度与路径数量上限）；模块子图与真实大图性能验证仍待补齐。
 - [ ] B-06 改进调用解析：同文件/跨文件符号绑定、命名空间/作用域、重载、宏、函数指针、虚调用、动态注册和外部入口分别记录解析状态；不能把 unresolved target 伪装成已解析调用。
 - [ ] B-07 改进数据流关系：变量定义-使用、参数/返回值传播、SQL 读写表字段、Copybook 数据结构、文件/消息/队列读写；无法确定时保留 unresolved。
-- [~] B-08 已生成稳定排序、schema version 固定的 `.legacy-modernization/code-evidence-graph.json`，导出邻居/路径/影响范围查询 API；尚未提供独立 CLI 查询命令。
+- [x] B-08 已生成稳定排序、schema version 固定的 `.legacy-modernization/code-evidence-graph.json`，导出邻居/路径/影响范围查询 API，并提供 `graph neighbors|impact|path` CLI 查询命令。
 - [ ] B-09 支持增量图更新：以文件内容 hash、解析器版本和配置指纹为输入，只重建变更文件及受影响边；删除文件时清理孤立节点/边。
 - [ ] B-10 支持分片图持久化/合并，避免百万行仓库每次都把全量实体和关系一次性物化在单个 Node.js 进程。当前 AST shard 可复用，但 EntityGraph 全局仍整体重建。
 - [~] B-11 当前 package.json 未引入 Graphify 包，代码不调用其 CLI/服务；复刻参考代码的许可证与归属审查清单尚待建立。

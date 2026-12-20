@@ -8,7 +8,7 @@ import { createAgentProvider } from "./agents/factory.js";
 import { createAgentResolver, loadAgentRouting } from "./agents/routing.js";
 import { analyzeRepositoryAst, summarizeUnparsedSourceFiles, type AstSnapshot } from "./discovery/ast.js";
 import { buildEntityGraph, type EntityGraph } from "./discovery/entity-graph.js";
-import { buildCodeEvidenceGraph, type CodeEvidenceGraph } from "./discovery/evidence-graph.js";
+import { buildCodeEvidenceGraph, findCodeEvidencePaths, getCodeEvidenceImpact, queryCodeEvidenceGraph, type CodeEvidenceGraph } from "./discovery/evidence-graph.js";
 import { runShardedAnalysis } from "./discovery/shards.js";
 import { buildSemanticGraph, type SemanticGraph } from "./semantic/graph.js";
 import { assertDiscoveryFresh, scanRepository, type DiscoverySnapshot } from "./discovery/scanner.js";
@@ -46,7 +46,7 @@ const APP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 interface ParsedArgs {
   positionals: string[];
   provider?: string; model?: string; timeoutMs?: number; maxFiles?: number; maxDepth?: number;
-  shardSize?: number; concurrency?: number; target?: string; force?: boolean;
+  shardSize?: number; concurrency?: number; target?: string; force?: boolean; direction?: "incoming" | "outgoing" | "both";
   actor?: string; comment?: string; compilationDatabase?: string; clang?: string; commandIndex?: number;
   exceptionPhase?: "phase-a" | "phase-b";
   exceptionChangeKind?: "business-behavior" | "defect-fix" | "security-fix" | "compatibility-change" | "replatform";
@@ -62,7 +62,7 @@ function parseArgs(args: string[]): ParsedArgs {
       if (!value || value.startsWith("--")) throw new Error("缺少参数值：" + name);
       index += 1; return value;
     };
-    if (current === "--target") parsed.target = readValue(current);
+    if (current === "--direction") {\n      const value = readValue(current);\n      if (value !== "incoming" && value !== "outgoing" && value !== "both") throw new Error("--direction 必须是 incoming、outgoing 或 both");\n      parsed.direction = value;\n    } else if (current.startsWith("--direction=")) {\n      const value = current.slice("--direction=".length);\n      if (value !== "incoming" && value !== "outgoing" && value !== "both") throw new Error("--direction 必须是 incoming、outgoing 或 both");\n      parsed.direction = value;\n    } else if (current === "--target") parsed.target = readValue(current);
     else if (current.startsWith("--target=")) parsed.target = current.slice("--target=".length);
     else if (current === "--provider") parsed.provider = readValue(current);
     else if (current.startsWith("--provider=")) parsed.provider = current.slice("--provider=".length);
@@ -149,7 +149,7 @@ function printHelp(): void {
   console.log([
     "遗留系统现代化工具", "",
     "用法：",
-    "  npm run dev -- shard <仓库路径>          初始化并完成清点、分片 AST 和关系图",
+    "  npm run dev -- shard <仓库路径>          初始化并完成清点、分片 AST 和关系图",\n    "  npm run dev -- graph neighbors|impact <仓库> <节点 ID> [--direction incoming|outgoing|both] [--max-depth N]",\n    "  npm run dev -- graph path <仓库> <起点 ID> <终点 ID> [--max-depth N] 查找最短证据路径",
     "  npm run dev -- migrate <仓库路径>        显式升级现有工作区到当前工作流版本",
     "  npm run dev -- semantic <仓库路径>       可选：叠加编译器、LSP、运行时和主机系统证据",
     "  npm run dev -- cpp-semantic <仓库路径> <翻译单元.cpp...> [--compilation-database 路径] [--clang clang++] [--command-index N] 运行 Clang 语义解析",
@@ -1165,9 +1165,30 @@ async function executeCommand(command: string, parsed: ParsedArgs): Promise<void
   if (command === "help" || command === "--help" || command === "-h" || parsed.positionals.includes("--help")) {
     printHelp(); return;
   }
-  if (!["init", "migrate", "discover", "shard", "semantic", "cpp-semantic", "business", "baseline", "assess", "approve", "plan", "transform", "status", "decision", "review", "exception"].includes(command)) throw new Error("未知命令：" + command);
+  if (!["init", "migrate", "discover", "shard", "semantic", "cpp-semantic", "business", "baseline", "graph", "assess", "approve", "plan", "transform", "status", "decision", "review", "exception"].includes(command)) throw new Error("未知命令：" + command);
   if (Number(process.versions.node.split(".")[0]) < 26) {
     console.warn("警告：当前 Node.js " + process.version + " 低于最低要求 >=26.0.0，建议升级后再运行。");
+  }
+  if (command === "graph") {
+    const [action, rootArgument, nodeId, targetId] = parsed.positionals;
+    const root = resolve(rootArgument ?? process.cwd());
+    if (!action || !nodeId || !["neighbors", "impact", "path"].includes(action)) {
+      throw new Error("用法：npm run dev -- graph neighbors|impact <仓库> <节点 ID> [--direction incoming|outgoing|both] [--max-depth N]；graph path <仓库> <起点 ID> <终点 ID>");
+    }
+    const graph = await readJsonArtifact<CodeEvidenceGraph>(root, "code-evidence-graph.json");
+    if (action === "path") {
+      if (!targetId) throw new Error("graph path 缺少终点节点 ID。");
+      console.log(JSON.stringify(findCodeEvidencePaths(graph, {
+        fromNodeId: nodeId, toNodeId: targetId, direction: parsed.direction ?? "outgoing",
+        maxDepth: parsed.maxDepth ?? 4,
+      }), null, 2));
+    } else {
+      const query = { nodeId, direction: parsed.direction ?? (action === "impact" ? "incoming" as const : "both" as const),
+        maxDepth: parsed.maxDepth ?? 1 };
+      const result = action === "impact" ? getCodeEvidenceImpact(graph, nodeId, query) : queryCodeEvidenceGraph(graph, query);
+      console.log(JSON.stringify(result, null, 2));
+    }
+    return;
   }
   if (command === "approve") {
     const target = parsed.positionals[0];
