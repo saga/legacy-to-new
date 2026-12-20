@@ -1,6 +1,8 @@
 name: Extended Regression Tests
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
