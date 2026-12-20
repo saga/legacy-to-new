@@ -15,7 +15,9 @@ test("Tree-sitter parses multiple languages and builds a provenance-backed entit
     await writeFile(join(root, "src", "main.ts"), [
       'import { normalize } from "./util";',
       "export class Application {",
-      "  start(value: string) { return normalize(value); }",
+      "  start(value: string) { localHelper(value); return normalize(value); }",
+      "  function localHelper(value: string) { return value; }",
+      "  function missingTarget(value: string) { return missingLegacyApi(value); }",
       "}",
       "",
     ].join("\n"));
@@ -73,6 +75,19 @@ test("Tree-sitter parses multiple languages and builds a provenance-backed entit
     assert.ok(graph.entities.some((entity) => entity.type === "symbol" && entity.name === "Worker"));
     assert.ok(graph.relations.some((relation) => relation.type === "contains"));
     assert.ok(graph.relations.some((relation) => relation.type === "imports"));
+    const importedNormalize = graph.entities.find((entity) =>
+      entity.type === "symbol" && entity.name === "normalize" && entity.source?.path === "src/util.ts");
+    const localHelper = graph.entities.find((entity) =>
+      entity.type === "symbol" && entity.name === "Application.start.localHelper");
+    assert.ok(importedNormalize && localHelper);
+    assert.ok(graph.relations.some((relation) =>
+      relation.type === "calls" && relation.target === localHelper.id &&
+      relation.evidence.resolution === "resolved"));
+    assert.ok(graph.relations.some((relation) =>
+      relation.type === "calls" && relation.target === importedNormalize.id &&
+      relation.evidence.resolution === "inferred"));
+    assert.ok(graph.relations.some((relation) =>
+      relation.type === "calls" && relation.evidence.resolution === "unresolved"));
     const appEntity = graph.entities.find((entity) => entity.name === "Application");
     assert.ok(appEntity?.source?.path === "src/main.ts");
     assert.ok(graph.aliasIndex.Application?.includes(appEntity.id));

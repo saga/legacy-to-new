@@ -15,7 +15,7 @@ export type EvidenceRelationType =
   | "performs" | "schedules" | "triggers" | "data_flow" | "controls" | "configured_by" | "unknown";
 
 export type EvidenceClass = "EXTRACTED" | "RESOLVED" | "INFERRED" | "RUNTIME_OBSERVED" | "UNKNOWN";
-export type EvidenceResolution = "resolved" | "syntactic" | "inferred" | "observed" | "unresolved";
+export type EvidenceResolution = "resolved" | "syntactic" | "inferred" | "observed" | "ambiguous" | "unresolved";
 
 export interface EvidenceProvenance {
   source: "entity-graph" | "semantic-graph";
@@ -108,28 +108,37 @@ function relationType(value: string): EvidenceRelationType {
   return aliases[value] ?? "unknown";
 }
 function entityProvenance(entity: KnowledgeEntity): EvidenceProvenance {
+  const unresolvedReference = entity.type === "external_reference" &&
+    entity.description.startsWith("Unresolved");
   return {
     source: "entity-graph",
-    evidenceClass: entity.provenance.method === "ast" ? "EXTRACTED" : "RESOLVED",
+    evidenceClass: unresolvedReference ? "UNKNOWN" : "EXTRACTED",
     parserOrProducer: entity.source?.parser ?? entity.provenance.method,
     ...(entity.source?.path ? { path: entity.source.path } : {}),
     ...(entity.source?.startLine ? { line: entity.source.startLine } : {}),
     ...(entity.source?.endLine ? { endLine: entity.source.endLine } : {}),
-    confidence: entity.provenance.confidence,
-    resolution: entity.provenance.method === "import-resolution" ? "inferred" : "resolved",
+    confidence: unresolvedReference ? "low" : entity.provenance.confidence,
+    resolution: unresolvedReference ? "unresolved"
+      : entity.provenance.method === "import-resolution" ? "syntactic" : "resolved",
+    ...(unresolvedReference ? { detail: entity.description } : {}),
   };
 }
 function entityEdgeProvenance(edge: KnowledgeRelation): EvidenceProvenance {
-  const syntactic = edge.type === "calls";
+  const resolution = edge.evidence.resolution ?? (edge.type === "calls" ? "syntactic"
+    : edge.type === "imports" || edge.type === "contains" ? "resolved" : "syntactic");
+  const evidenceClass: EvidenceClass = resolution === "resolved" ? "RESOLVED"
+    : resolution === "inferred" ? "INFERRED"
+    : resolution === "unresolved" || resolution === "ambiguous" ? "UNKNOWN" : "EXTRACTED";
+  const detail = edge.evidence.detail ?? (edge.type === "calls"
+    ? "AST call expression; semantic binding status is recorded separately." : undefined);
   return {
-    source: "entity-graph",
-    evidenceClass: syntactic ? "EXTRACTED" : "RESOLVED",
+    source: "entity-graph", evidenceClass,
     parserOrProducer: "tree-sitter/entity-graph",
     path: edge.evidence.path,
     ...(edge.evidence.line ? { line: edge.evidence.line } : {}),
+    ...(detail ? { detail } : {}),
     confidence: edge.confidence,
-    resolution: syntactic ? "syntactic" : "resolved",
-    ...(syntactic ? { detail: "AST call expression; target has not been semantically resolved." } : {}),
+    resolution: resolution === "ambiguous" ? "ambiguous" : resolution,
   };
 }
 function semanticProvenance(edge: SemanticEdge): EvidenceProvenance {

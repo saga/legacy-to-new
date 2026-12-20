@@ -17,8 +17,14 @@ export interface KnowledgeRelation {
   source: string;
   target: string;
   type: "contains" | "imports" | "depends_on" | "calls";
-  evidence: { path: string; line?: number };
-  confidence: "high" | "medium";
+  evidence: {
+    path: string;
+    line?: number;
+    resolution?: "resolved" | "syntactic" | "inferred" | "ambiguous" | "unresolved";
+    candidateTargetIds?: string[];
+    detail?: string;
+  };
+  confidence: "high" | "medium" | "low";
 }
 export interface EntityGraph {
   schemaVersion: 1;
@@ -57,6 +63,102 @@ function resolveRelativeImport(fromPath: string, specifier: string, paths: Set<s
     if (paths.has(resolved)) return resolved;
   }
   return undefined;
+}
+
+/**
+ * Resolve only conservative, statically defensible call bindings.
+ * Same-file unique names are resolved; a unique symbol in a directly imported file
+ * is retained as inferred because import aliases/export visibility are not yet modeled.
+ */
+function resolveCallRelations(
+  entityMap: Map<string, KnowledgeEntity>,
+  relations: readonly KnowledgeRelation[],
+): KnowledgeRelation[] {
+  const fileIdByPath = new Map<string, string>();
+  const symbolsByPath = new Map<string, KnowledgeEntity[]>();
+  for (const entity of entityMap.values()) {
+    if (entity.type === "file" && entity.source?.path) fileIdByPath.set(entity.source.path, entity.id);
+    if (entity.type === "symbol" && entity.source?.path) {
+      const items = symbolsByPath.get(entity.source.path) ?? [];
+      items.push(entity);
+      symbolsByPath.set(entity.source.path, items);
+    }
+  }
+  const importsByPath = new Map<string, Set<string>>();
+  for (const relation of relations) {
+    if (relation.type !== "imports") continue;
+    const source = entityMap.get(relation.source), target = entityMap.get(relation.target);
+    const fromPath = source?.source?.path, toPath = target?.source?.path;
+    if (!fromPath || !toPath) continue;
+    const targets = importsByPath.get(fromPath) ?? new Set<string>();
+    targets.add(toPath);
+    importsByPath.set(fromPath, targets);
+  }
+  const matches = (path: string, callee: string): KnowledgeEntity[] =>
+    (symbolsByPath.get(path) ?? []).filter((symbol) =>
+      symbol.name === callee || symbol.aliases.includes(callee) ||
+      symbol.name.endsWith("." + callee) || symbol.name.endsWith("::" + callee));
+
+  const resolved: KnowledgeRelation[] = [];
+  for (const relation of relations) {
+    if (relation.type !== "calls" || entityMap.get(relation.target)?.type !== "external_reference") {
+      resolved.push(relation);
+      continue;
+    }
+    const source = entityMap.get(relation.source);
+    const sourcePath = source?.source?.path ?? relation.evidence.path;
+    const external = entityMap.get(relation.target);
+    const callee = external?.name.trim() ?? "";
+    // Qualified/member, indirect, and computed calls require language-specific dispatch analysis.
+    if (!sourcePath || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(callee)) {
+      resolved.push({ ...relation, evidence: { ...relation.evidence, resolution: "unresolved",
+        detail: "Call target is qualified, indirect, computed, or otherwise outside conservative name binding." },
+        confidence: "low" });
+      continue;
+    }
+    const local = matches(sourcePath, callee);
+    let candidate: KnowledgeEntity | undefined;
+    let resolution: KnowledgeRelation["evidence"]["resolution"] = "unresolved";
+    let candidateTargetIds: string[] | undefined;
+    let detail = "No unique same-file or direct-import symbol candidate was found.";
+    if (local.length === 1) {
+      candidate = local[0];
+      resolution = "resolved";
+      detail = "Unique same-file symbol match by unqualified callee name.";
+    } else if (local.length > 1) {
+      resolution = "ambiguous";
+      candidateTargetIds = local.map((item) => item.id).sort();
+      detail = "Multiple same-file symbols share this unqualified name; overload/dispatch resolution is unavailable.";
+    } else {
+      const importedPaths = [...(importsByPath.get(sourcePath) ?? [])].sort();
+      const imported = importedPaths.flatMap((path) => matches(path, callee));
+      const unique = [...new Map(imported.map((item) => [item.id, item])).values()];
+      if (unique.length === 1) {
+        candidate = unique[0];
+        resolution = "inferred";
+        detail = "Unique name match in a directly imported file; export visibility and import alias binding are not proven.";
+      } else if (unique.length > 1) {
+        resolution = "ambiguous";
+        candidateTargetIds = unique.map((item) => item.id).sort();
+        detail = "Multiple directly imported files contain matching symbols; import binding is not resolved.";
+      }
+    }
+    const targetId = candidate?.id ?? relation.target;
+    const evidence = {
+      ...relation.evidence,
+      resolution,
+      detail,
+      ...(candidateTargetIds ? { candidateTargetIds } : {}),
+    };
+    resolved.push({
+      ...relation,
+      id: stableId("rel", relation.source + ":calls:" + targetId + ":" + (relation.evidence.line ?? 0)),
+      target: targetId,
+      evidence,
+      confidence: resolution === "resolved" ? "high" : resolution === "inferred" ? "medium" : "low",
+    });
+  }
+  return resolved.sort((left, right) => left.id.localeCompare(right.id));
 }
 
 export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, resolutionFiles: readonly ScannedFile[] = snapshot.files): EntityGraph {
@@ -141,7 +243,10 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
         provenance: { method: "ast", confidence: "medium" } });
       addRelation({ id: stableId("rel", fromId + ":calls:" + targetId + ":" + call.line),
         source: fromId, target: targetId, type: "calls",
-        evidence: { path: parsed.path, line: call.line }, confidence: "medium" });
+        evidence: {
+          path: parsed.path, line: call.line, resolution: "syntactic",
+          detail: "Tree-sitter call expression; binding has not yet been resolved.",
+        }, confidence: "medium" });
     }
   }
 
@@ -158,11 +263,18 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
       });
     }
   }
+  const relationList = resolveCallRelations(entities, [...relations.values()]);
   const entityList = [...entities.values()].sort((a, b) => a.id.localeCompare(b.id));
-  const relationList = [...relations.values()].sort((a, b) => a.id.localeCompare(b.id));
+  const resolvedAliasIndex: Record<string, string[]> = {};
+  for (const entity of entityList) for (const label of [entity.name, ...entity.aliases]) {
+    const values = resolvedAliasIndex[label] ?? [];
+    if (!values.includes(entity.id)) values.push(entity.id);
+    resolvedAliasIndex[label] = values;
+  }
+  for (const values of Object.values(resolvedAliasIndex)) values.sort();
   return { schemaVersion: 1, generatedAt: new Date().toISOString(), generator: "deterministic-ast-entity-graph",
     entities: entityList, relations: relationList,
-    aliasIndex: Object.fromEntries(Object.entries(aliasIndex).sort(([a], [b]) => a.localeCompare(b))),
+    aliasIndex: Object.fromEntries(Object.entries(resolvedAliasIndex).sort(([a], [b]) => a.localeCompare(b))),
     stats: { entities: entityList.length, relations: relationList.length, files: snapshot.files.length,
       symbols: entityList.filter((entity) => entity.type === "symbol").length,
       unresolvedImports: entityList.filter((entity) => entity.type === "external_reference" &&
@@ -190,8 +302,8 @@ export function mergeEntityGraphs(graphs: readonly EntityGraph[], snapshot: Disc
       });
     }
   }
+  const relationList = resolveCallRelations(entities, [...relations.values()]);
   const entityList = [...entities.values()].sort((a, b) => a.id.localeCompare(b.id));
-  const relationList = [...relations.values()].sort((a, b) => a.id.localeCompare(b.id));
   const aliasIndex: Record<string, string[]> = {};
   for (const entity of entityList) {
     for (const label of [entity.name, ...entity.aliases]) {

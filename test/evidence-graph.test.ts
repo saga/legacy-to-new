@@ -16,7 +16,7 @@ const entities: EntityGraph = {
   ],
   relations: [
     { id: "r1", source: "f1", target: "s1", type: "contains", evidence: { path: "src/main.ts", line: 1 }, confidence: "high" },
-    { id: "r2", source: "s1", target: "s2", type: "calls", evidence: { path: "src/main.ts", line: 2 }, confidence: "medium" },
+    { id: "r2", source: "s1", target: "s2", type: "calls", evidence: { path: "src/main.ts", line: 2, resolution: "resolved" }, confidence: "high" },
   ],
   aliasIndex: {}, stats: { entities: 3, relations: 2, files: 1, symbols: 2, unresolvedImports: 0 },
 };
@@ -43,7 +43,8 @@ test("unified evidence graph merges duplicate file identities and preserves evid
   assert.ok(file);
   assert.equal(file.provenance.length, 2);
   const call = graph.edges.find((edge) => edge.type === "calls");
-  assert.equal(call?.provenance[0]?.resolution, "syntactic");
+  assert.equal(call?.provenance[0]?.resolution, "resolved");
+  assert.equal(call?.provenance[0]?.evidenceClass, "RESOLVED");
   const dataEdge = graph.edges.find((edge) => edge.type === "reads_data");
   assert.equal(dataEdge?.provenance[0]?.evidenceClass, "INFERRED");
 });
@@ -91,4 +92,27 @@ test("unknown semantic node and relation kinds are preserved as unknown", () => 
   const graph = buildCodeEvidenceGraph(entities, extended);
   assert.ok(graph.nodes.some((node) => node.kind === "unknown" && node.name === "CUSTOM"));
   assert.ok(graph.edges.some((edge) => edge.type === "unknown"));
+});
+
+test("unresolved dependency evidence is never labeled RESOLVED", () => {
+  const unresolvedGraph: EntityGraph = {
+    ...entities,
+    entities: [...entities.entities, {
+      id: "missing", type: "external_reference", name: "../missing",
+      aliases: [], description: "Unresolved relative import; requires resolution.",
+      provenance: { method: "import-resolution", confidence: "medium" },
+    }],
+    relations: [...entities.relations, {
+      id: "r3", source: "f1", target: "missing", type: "depends_on",
+      evidence: { path: "src/main.ts", line: 4, resolution: "unresolved" }, confidence: "low",
+    }],
+    stats: { ...entities.stats, entities: 4, relations: 3, unresolvedImports: 1 },
+  };
+  const graph = buildCodeEvidenceGraph(unresolvedGraph);
+  const unresolvedNode = graph.nodes.find((node) => node.name === "../missing");
+  const unresolvedEdge = graph.edges.find((edge) => edge.type === "depends_on");
+  assert.equal(unresolvedNode?.provenance[0]?.evidenceClass, "UNKNOWN");
+  assert.equal(unresolvedNode?.provenance[0]?.resolution, "unresolved");
+  assert.equal(unresolvedEdge?.provenance[0]?.evidenceClass, "UNKNOWN");
+  assert.equal(unresolvedEdge?.provenance[0]?.resolution, "unresolved");
 });
