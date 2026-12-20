@@ -331,6 +331,7 @@ export async function createBusinessReverseEngineeringArtifacts(
   config: AppConfig,
   semanticGraph?: SemanticGraph,
 ): Promise<BusinessReverseEngineeringResult> {
+  await assertDiscoveryFresh(rootPath, snapshot);
   const [discoveryRaw, astRaw, entitiesRaw, semanticRaw, intent, preflight, portfolio, contextFiles] = await Promise.all([
     readArtifact(rootPath, "discovery.json"),
     readArtifact(rootPath, "ast.json"),
@@ -351,8 +352,8 @@ export async function createBusinessReverseEngineeringArtifacts(
     entities: sha256(entitiesRaw),
     semanticGraph: semanticRaw ? sha256(semanticRaw) : null,
   };
-  const analysisFingerprint = sha256(JSON.stringify(inputFingerprints));
   const sourceFileDigests = await digestDiscoveredFiles(rootPath, snapshot);
+  const analysisFingerprint = sha256(JSON.stringify({ inputFingerprints, sourceFileDigests }));
   const sourceRevision = parseSourceRevision(preflight);
   const inventory = snapshot.files.map((file) => ({
     path: file.path,
@@ -483,6 +484,11 @@ export async function createBusinessReverseEngineeringArtifacts(
       extraction.businessGapsMarkdown, "业务理解缺口", sourceRevision, analysisFingerprint,
     ),
   };
+  await assertDiscoveryFresh(rootPath, snapshot);
+  const finalSourceDigests = await digestDiscoveredFiles(rootPath, snapshot);
+  if (JSON.stringify(finalSourceDigests) !== JSON.stringify(sourceFileDigests)) {
+    throw new Error("业务反向工程期间源码发生变化；结果未写入工作区，请重新执行 shard 和 business。");
+  }
   const manifest: BusinessArtifactManifest = artifactManifestSchema.parse({
     schemaVersion: 1,
     generatedAt: new Date().toISOString(),
