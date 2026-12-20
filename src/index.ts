@@ -11,7 +11,7 @@ export { buildEntityGraph } from "./discovery/entity-graph.js";
 export type { EntityGraph, KnowledgeEntity, KnowledgeRelation } from "./discovery/entity-graph.js";
 export { loadCapabilitySkill, loadSkill, loadWorkflowSkill } from "./skills/loader.js";
 export type { AgentSkill } from "./skills/loader.js";
-export { initializeWorkspace, loadWorkspace, startTask, markCheckDone, completeTask, approveTask } from "./workspace/store.js";
+export { initializeWorkspace, loadWorkspace, migrateWorkspace, startTask, markCheckDone, completeTask, approveTask } from "./workspace/store.js";
 export type { WorkspaceContext, WorkspaceTask, TasksDocument, TaskCheck } from "./workspace/types.js";
 export { createAssessment, createMigrationPlan } from "./modernization/service.js";
 export { readArtifact, writeArtifact } from "./storage/artifacts.js";
