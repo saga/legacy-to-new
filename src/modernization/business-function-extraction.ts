@@ -478,6 +478,15 @@ async function planUnits(
   const astByPath = getAstFileMap(ast);
   const graphIndex = buildGraphEvidenceIndex(entities, semanticGraph);
   const raw: Array<Omit<PlannedUnit, "baseFingerprint" | "inputFingerprint" | "dependencyIds" | "graphEvidence">> = [];
+  const addRawUnit = (unit: Omit<PlannedUnit, "baseFingerprint" | "inputFingerprint" | "dependencyIds" | "graphEvidence">): void => {
+    if (raw.length >= MAX_FUNCTION_UNITS) {
+      throw new Error(
+        "Business Function 单元达到安全上限 " + MAX_FUNCTION_UNITS +
+        "；已在继续创建单元前停止规划。请缩小清点范围或拆分模块，不会退化为全仓库单次抽取。",
+      );
+    }
+    raw.push(unit);
+  };
   const moduleFingerprints = new Map<string, string>();
 
   for (const file of [...snapshot.files].sort((a, b) => a.path.localeCompare(b.path))) {
@@ -519,7 +528,7 @@ async function planUnits(
     if (moduleSource.some((line) => line.trim().length > 0)) {
       const chunks = splitSourceByLines(moduleBody);
       if (!chunks) {
-        raw.push({
+        addRawUnit({
           id: moduleId, key: moduleKey, path: file.path, language: file.language, kind: "module",
           source: moduleBody, sourceChars: moduleBody.length,
           moduleContextFingerprint, calls: [], importSpecifiers,
@@ -529,7 +538,7 @@ async function planUnits(
           if (!hasSourceContent(chunk)) return;
           const segmented = chunks.length > 1;
           const key = segmented ? moduleKey + "#segment-" + (index + 1) : moduleKey;
-          raw.push({
+          addRawUnit({
             id: segmented ? makeStableUnitId(key) : moduleId,
             key, path: file.path, language: file.language, kind: "module",
             ...(segmented ? {
@@ -556,7 +565,7 @@ async function planUnits(
         const calls = (parsed?.calls ?? [])
           .filter((call) => call.line >= symbol.startLine && call.line <= symbol.endLine)
           .map((call) => call.callee);
-        raw.push({
+        addRawUnit({
           id, key, path: file.path, language: file.language, kind: "function",
           symbol: symbol.qualifiedName, symbolKind: symbol.kind,
           startLine: symbol.startLine, endLine: symbol.endLine,
@@ -572,7 +581,7 @@ async function planUnits(
           const calls = (parsed?.calls ?? [])
             .filter((call) => call.line >= chunkStartLine && call.line <= chunkEndLine)
             .map((call) => call.callee);
-          raw.push({
+          addRawUnit({
             id: segmented ? makeStableUnitId(chunkKey) : id,
             key: chunkKey, path: file.path, language: file.language, kind: "function",
             symbol: segmented ? symbol.qualifiedName + " [segment " + (index + 1) + "/" + chunks.length + "]" : symbol.qualifiedName,
