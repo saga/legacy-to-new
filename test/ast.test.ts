@@ -14,10 +14,9 @@ test("Tree-sitter parses multiple languages and builds a provenance-backed entit
     await writeFile(join(root, "src", "util.ts"), "export function normalize(input: string) { return input.trim(); }\n");
     await writeFile(join(root, "src", "main.ts"), [
       'import { normalize } from "./util";',
+      "export function localHelper(value: string) { return value; }",
       "export class Application {",
-      "  start(value: string) { localHelper(value); return normalize(value); }",
-      "  function localHelper(value: string) { return value; }",
-      "  function missingTarget(value: string) { return missingLegacyApi(value); }",
+      "  start(value: string) { localHelper(value); missingLegacyApi(value); return normalize(value); }",
       "}",
       "",
     ].join("\n"));

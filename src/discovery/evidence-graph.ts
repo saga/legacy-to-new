@@ -257,21 +257,36 @@ export interface EvidenceGraphQuery {
   direction?: "outgoing" | "incoming" | "both";
   relationTypes?: EvidenceRelationType[];
   maxDepth?: number;
+  maxNodes?: number;
+  maxEdges?: number;
 }
-export function queryCodeEvidenceGraph(graph: CodeEvidenceGraph, query: EvidenceGraphQuery): {
-  nodes: CodeEvidenceNode[]; edges: CodeEvidenceEdge[]; depthByNode: Record<string, number>;
-} {
+export interface EvidenceGraphTraversalResult {
+  nodes: CodeEvidenceNode[];
+  edges: CodeEvidenceEdge[];
+  depthByNode: Record<string, number>;
+  truncated: boolean;
+  visitedNodes: number;
+  visitedEdges: number;
+}
+export function queryCodeEvidenceGraph(graph: CodeEvidenceGraph, query: EvidenceGraphQuery): EvidenceGraphTraversalResult {
   const maxDepth = Math.max(0, Math.min(8, Math.floor(query.maxDepth ?? 1)));
+  const maxNodes = Math.max(1, Math.min(100_000, Math.floor(query.maxNodes ?? 20_000)));
+  const maxEdges = Math.max(1, Math.min(500_000, Math.floor(query.maxEdges ?? 50_000)));
   const direction = query.direction ?? "both";
   const relationTypes = query.relationTypes ? new Set(query.relationTypes) : undefined;
   const nodesById = new Map(graph.nodes.map((node) => [node.id, node]));
   const edgesById = new Map(graph.edges.map((edge) => [edge.id, edge]));
-  if (!nodesById.has(query.nodeId)) return { nodes: [], edges: [], depthByNode: {} };
+  if (!nodesById.has(query.nodeId)) {
+    return { nodes: [], edges: [], depthByNode: {}, truncated: false, visitedNodes: 0, visitedEdges: 0 };
+  }
   const depthByNode: Record<string, number> = { [query.nodeId]: 0 };
   const selectedEdges = new Set<string>();
   const queue = [query.nodeId];
-  while (queue.length) {
-    const current = queue.shift()!;
+  let cursor = 0;
+  let visitedEdges = 0;
+  let truncated = false;
+  while (cursor < queue.length && !truncated) {
+    const current = queue[cursor++]!;
     const depth = depthByNode[current]!;
     if (depth >= maxDepth) continue;
     const candidates = [
@@ -279,21 +294,27 @@ export function queryCodeEvidenceGraph(graph: CodeEvidenceGraph, query: Evidence
       ...(direction !== "outgoing" ? (graph.indexes.incoming[current] ?? []) : []),
     ];
     for (const edgeId of candidates) {
+      if (selectedEdges.has(edgeId)) continue;
       const edge = edgesById.get(edgeId);
       if (!edge || (relationTypes && !relationTypes.has(edge.type))) continue;
+      visitedEdges += 1;
+      if (visitedEdges > maxEdges) { truncated = true; break; }
       selectedEdges.add(edgeId);
       const next = edge.source === current ? edge.target : edge.source;
-      if (depthByNode[next] === undefined) { depthByNode[next] = depth + 1; queue.push(next); }
+      if (depthByNode[next] === undefined) {
+        if (Object.keys(depthByNode).length >= maxNodes) { truncated = true; break; }
+        depthByNode[next] = depth + 1;
+        queue.push(next);
+      }
     }
   }
   return {
     nodes: Object.keys(depthByNode).sort().map((id) => nodesById.get(id)!).filter(Boolean),
     edges: [...selectedEdges].sort().map((id) => edgesById.get(id)!).filter(Boolean),
-    depthByNode,
+    depthByNode, truncated, visitedNodes: Object.keys(depthByNode).length, visitedEdges,
   };
 }
 
- 
 export interface EvidencePathQuery {
   fromNodeId: string;
   toNodeId: string;
@@ -301,58 +322,111 @@ export interface EvidencePathQuery {
   relationTypes?: EvidenceRelationType[];
   maxDepth?: number;
   maxPaths?: number;
+  maxVisitedNodes?: number;
+  maxVisitedEdges?: number;
 }
 export interface EvidenceGraphPath {
   nodeIds: string[];
   edgeIds: string[];
   depth: number;
 }
+export interface EvidencePathSearchResult {
+  paths: EvidenceGraphPath[];
+  truncated: boolean;
+  visitedNodes: number;
+  visitedEdges: number;
+}
 
 /**
- * Find bounded, deterministic paths between two evidence nodes.
- * Returns shortest paths only; maxPaths caps ambiguous/high-fanout results.
+ * Search shortest paths with bounded node/edge expansion. Predecessor lists avoid
+ * enumerating every simple path in a high-fanout graph before the destination is found.
  */
-export function findCodeEvidencePaths(graph: CodeEvidenceGraph, query: EvidencePathQuery): EvidenceGraphPath[] {
+export function findCodeEvidencePathsDetailed(graph: CodeEvidenceGraph, query: EvidencePathQuery): EvidencePathSearchResult {
   const maxDepth = Math.max(0, Math.min(8, Math.floor(query.maxDepth ?? 4)));
   const maxPaths = Math.max(1, Math.min(32, Math.floor(query.maxPaths ?? 8)));
+  const maxNodes = Math.max(1, Math.min(100_000, Math.floor(query.maxVisitedNodes ?? 20_000)));
+  const maxEdges = Math.max(1, Math.min(500_000, Math.floor(query.maxVisitedEdges ?? 50_000)));
   const direction = query.direction ?? "outgoing";
   const allowed = query.relationTypes ? new Set(query.relationTypes) : undefined;
-  const nodes = new Set(graph.nodes.map((node) => node.id));
-  if (!nodes.has(query.fromNodeId) || !nodes.has(query.toNodeId)) return [];
-  if (query.fromNodeId === query.toNodeId) return [{ nodeIds: [query.fromNodeId], edgeIds: [], depth: 0 }];
+  const nodeIds = new Set(graph.nodes.map((node) => node.id));
+  if (!nodeIds.has(query.fromNodeId) || !nodeIds.has(query.toNodeId)) {
+    return { paths: [], truncated: false, visitedNodes: 0, visitedEdges: 0 };
+  }
+  if (query.fromNodeId === query.toNodeId) {
+    return { paths: [{ nodeIds: [query.fromNodeId], edgeIds: [], depth: 0 }],
+      truncated: false, visitedNodes: 1, visitedEdges: 0 };
+  }
 
   const edgesById = new Map(graph.edges.map((edge) => [edge.id, edge]));
-  type State = { nodeId: string; nodeIds: string[]; edgeIds: string[] };
-  let frontier: State[] = [{ nodeId: query.fromNodeId, nodeIds: [query.fromNodeId], edgeIds: [] }];
-  const results: EvidenceGraphPath[] = [];
+  const distance = new Map<string, number>([[query.fromNodeId, 0]]);
+  const predecessors = new Map<string, Array<{ nodeId: string; edgeId: string }>>();
+  const queue = [query.fromNodeId];
+  let cursor = 0;
+  let visitedEdges = 0;
   let foundDepth: number | undefined;
-  while (frontier.length && foundDepth === undefined) {
-    const nextFrontier: State[] = [];
-    for (const state of frontier) {
-      if (state.edgeIds.length >= maxDepth) continue;
-      const edgeIds = [
-        ...(direction !== "incoming" ? (graph.indexes.outgoing[state.nodeId] ?? []) : []),
-        ...(direction !== "outgoing" ? (graph.indexes.incoming[state.nodeId] ?? []) : []),
-      ].sort();
-      for (const edgeId of edgeIds) {
-        const edge = edgesById.get(edgeId);
-        if (!edge || (allowed && !allowed.has(edge.type))) continue;
-        const nextId = edge.source === state.nodeId ? edge.target : edge.source;
-        if (state.nodeIds.includes(nextId)) continue;
-        const path: State = { nodeId: nextId, nodeIds: [...state.nodeIds, nextId], edgeIds: [...state.edgeIds, edgeId] };
-        if (nextId === query.toNodeId) {
-          foundDepth = path.edgeIds.length;
-          results.push({ nodeIds: path.nodeIds, edgeIds: path.edgeIds, depth: foundDepth });
-          if (results.length >= maxPaths) break;
-        } else {
-          nextFrontier.push(path);
+  let truncated = false;
+  while (cursor < queue.length && !truncated) {
+    const current = queue[cursor++]!;
+    const depth = distance.get(current)!;
+    if (depth >= maxDepth || (foundDepth !== undefined && depth >= foundDepth)) continue;
+    const candidates = [
+      ...(direction !== "incoming" ? (graph.indexes.outgoing[current] ?? []) : []),
+      ...(direction !== "outgoing" ? (graph.indexes.incoming[current] ?? []) : []),
+    ].sort();
+    for (const edgeId of candidates) {
+      const edge = edgesById.get(edgeId);
+      if (!edge || (allowed && !allowed.has(edge.type))) continue;
+      visitedEdges += 1;
+      if (visitedEdges > maxEdges) { truncated = true; break; }
+      const next = edge.source === current ? edge.target : edge.source;
+      const nextDepth = depth + 1;
+      const knownDepth = distance.get(next);
+      if (knownDepth === undefined) {
+        if (distance.size >= maxNodes) { truncated = true; break; }
+        distance.set(next, nextDepth);
+        predecessors.set(next, [{ nodeId: current, edgeId }]);
+        queue.push(next);
+      } else if (knownDepth === nextDepth) {
+        const parents = predecessors.get(next) ?? [];
+        if (parents.length < maxPaths && !parents.some((item) => item.edgeId === edgeId)) {
+          parents.push({ nodeId: current, edgeId });
+          parents.sort((a, b) => a.edgeId.localeCompare(b.edgeId));
+          predecessors.set(next, parents);
         }
       }
-      if (results.length >= maxPaths) break;
+      if (next === query.toNodeId) foundDepth = Math.min(foundDepth ?? nextDepth, nextDepth);
     }
-    frontier = nextFrontier;
   }
-  return results.sort((a, b) => a.edgeIds.join("|").localeCompare(b.edgeIds.join("|")));
+
+  const paths: EvidenceGraphPath[] = [];
+  const reverseNodes = [query.toNodeId];
+  const reverseEdges: string[] = [];
+  const reconstruct = (nodeId: string): void => {
+    if (paths.length >= maxPaths) return;
+    if (nodeId === query.fromNodeId) {
+      paths.push({
+        nodeIds: [...reverseNodes].reverse(),
+        edgeIds: [...reverseEdges].reverse(),
+        depth: reverseEdges.length,
+      });
+      return;
+    }
+    for (const parent of predecessors.get(nodeId) ?? []) {
+      if (paths.length >= maxPaths) break;
+      reverseNodes.push(parent.nodeId);
+      reverseEdges.push(parent.edgeId);
+      reconstruct(parent.nodeId);
+      reverseEdges.pop();
+      reverseNodes.pop();
+    }
+  };
+  if (foundDepth !== undefined) reconstruct(query.toNodeId);
+  paths.sort((a, b) => a.edgeIds.join("|").localeCompare(b.edgeIds.join("|")));
+  return { paths, truncated, visitedNodes: distance.size, visitedEdges };
+}
+
+export function findCodeEvidencePaths(graph: CodeEvidenceGraph, query: EvidencePathQuery): EvidenceGraphPath[] {
+  return findCodeEvidencePathsDetailed(graph, query).paths;
 }
 
 /** Return the bounded dependency/impact neighborhood rooted at a node. */
