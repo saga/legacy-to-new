@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { loadWorkflowSkill } from "../src/skills/loader.js";
-import { approveTask, completeTask, initializeWorkspace, invalidateTasksFrom, loadWorkspace, markCheckDone, resetInProgressTasks, startTask, taskIsDone, writeWorkspaceArtifact } from "../src/workspace/store.js";
-import { readArtifact } from "../src/storage/artifacts.js";
+import { approveTask, completeTask, initializeWorkspace, invalidateTasksFrom, loadWorkspace, markCheckDone, migrateWorkspace, resetInProgressTasks, startTask, taskIsDone, writeWorkspaceArtifact } from "../src/workspace/store.js";
+import { readArtifact, writeArtifact } from "../src/storage/artifacts.js";
 
 test("working folder has context, dependency-aware tasks, and an entity graph", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-workspace-"));
@@ -65,9 +65,20 @@ test("human approval is a separate required task and disabled execution stays bl
     await startTask(state, "entity-graph");
     await markCheckDone(state, "entity-graph", "entities-written", ["entities.json"]);
     await completeTask(state, "entity-graph");
-    await assert.rejects(startTask(state, "assessment"), /尚未满足依赖：preflight-review/);
+    await assert.rejects(startTask(state, "business-reverse-engineering"), /尚未满足依赖：preflight-review/);
     await approveTask(state, "preflight-review", "PREFLIGHT.md manually completed and approved");
     assert.equal((await loadWorkspace(root)).context.preflight.status, "approved");
+
+    await startTask(state, "business-reverse-engineering");
+    for (const checkId of [
+      "business-context-written", "business-logic-written", "business-traceability-written",
+      "business-scenarios-written", "business-gaps-written",
+    ]) {
+      await markCheckDone(state, "business-reverse-engineering", checkId, [".legacy-modernization/" + checkId]);
+    }
+    await completeTask(state, "business-reverse-engineering");
+    await assert.rejects(startTask(state, "assessment"), /尚未满足依赖：business-reverse-engineering-review/);
+    await approveTask(state, "business-reverse-engineering-review", "五项业务 artifacts 已审阅，AS-IS 行为保真基线完整性通过审核");
     await startTask(state, "assessment");
     await markCheckDone(state, "assessment", "assessment-written", [".legacy-modernization/ASSESSMENT.md"]);
     await completeTask(state, "assessment");
@@ -170,6 +181,45 @@ test("失败任务可以从 in_progress 恢复并重试", async () => {
     assert.equal(refreshed.tasks.tasks.find((task) => task.id === "repository-discovery")?.status, "pending");
     await startTask(refreshed, "repository-discovery");
     assert.equal(refreshed.tasks.tasks.find((task) => task.id === "repository-discovery")?.status, "in_progress");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("v2 工作区必须显式迁移，旧评估和计划审批失效", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-workspace-migrate-"));
+  try {
+    const workflow = await loadWorkflowSkill(resolve("."));
+    const state = await initializeWorkspace(root, workflow);
+    const context = JSON.parse((await readArtifact(root, "context.json"))!) as Record<string, unknown>;
+    (context.workflow as Record<string, unknown>).version = 2;
+    await writeArtifact(root, "context.json", JSON.stringify(context, null, 2) + "\\n");
+
+    const taskDoc = JSON.parse((await readArtifact(root, "tasks.json"))!) as {
+      tasks: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+    taskDoc.tasks = taskDoc.tasks.filter((task) =>
+      task.id !== "business-reverse-engineering" && task.id !== "business-reverse-engineering-review");
+    const assessment = taskDoc.tasks.find((task) => task.id === "assessment")!;
+    assessment.dependsOn = ["preflight-review"];
+    for (const id of ["assessment", "assessment-review", "migration-planning", "migration-plan-review"]) {
+      const task = taskDoc.tasks.find((item) => item.id === id)!;
+      task.status = "done";
+    }
+    await writeArtifact(root, "tasks.json", JSON.stringify(taskDoc, null, 2) + "\\n");
+    await writeArtifact(root, "ASSESSMENT.md", "# 老评估\\n");
+    await writeArtifact(root, "MODERNIZATION_BRIEF.md", "# 老计划\\n");
+
+    const migrated = await migrateWorkspace(root, workflow);
+    assert.equal(migrated.context.workflow.version, 3);
+    assert.equal(migrated.tasks.tasks.find((task) => task.id === "business-reverse-engineering")?.enabled, true);
+    assert.equal(migrated.tasks.tasks.find((task) => task.id === "business-reverse-engineering-review")?.status, "pending");
+    for (const id of ["assessment", "assessment-review", "migration-planning", "migration-plan-review"]) {
+      assert.equal(migrated.tasks.tasks.find((task) => task.id === id)?.status, "pending");
+    }
+    assert.equal(await readArtifact(root, "ASSESSMENT.md"), undefined);
+    assert.equal(await readArtifact(root, "MODERNIZATION_BRIEF.md"), undefined);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
