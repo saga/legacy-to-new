@@ -28,8 +28,9 @@ function renderPythonStatements(
         break;
       case "variable":
         if (!statement.name) throw new Error("局部变量缺少名称");
+        if (!statement.expression) throw new Error("Python 目标适配器拒绝猜测未初始化 C++ 局部变量的默认值：" + statement.name);
         lines.push(indent + statement.name + (statement.targetType ? ": " + statement.targetType : "") +
-          (statement.expression ? " = " + expression(statement.expression) : " = None"));
+          " = " + expression(statement.expression));
         break;
       case "if":
         if (!statement.condition) throw new Error("if 语句缺少条件");

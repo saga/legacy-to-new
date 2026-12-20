@@ -157,8 +157,9 @@ function toExpression(node: TreeSitterNode): ProgramExpressionIR {
   if (node.type === "unary_expression" || node.type === "update_expression") {
     const argument = node.childForFieldName("argument") ?? node.childForFieldName("operand") ?? firstNamed(node);
     const operator = node.childForFieldName("operator")?.text ??
-      node.children.find((child) => !child.isNamed && child.text.trim())?.text;
-    const postfix = node.type === "update_expression" && node.children.at(-1)?.text === operator;
+      (node.text.includes("++") ? "++" : node.text.includes("--") ? "--" : undefined);
+    const postfix = node.type === "update_expression" &&
+      new RegExp("[A-Za-z0-9_)\\]]\\s*" + (operator === "++" ? "\\+\\+" : "--") + "$").test(node.text.trim());
     return {
       kind: node.type === "update_expression" ? "update" : "unary",
       operator,
@@ -277,7 +278,8 @@ function parseStatement(node: TreeSitterNode, path: string): ProgramStatementIR 
     };
   }
   if (node.type === "for_statement") {
-    const initializerNode = node.childForFieldName("initializer");
+    const initializerNode = node.childForFieldName("initializer") ?? node.namedChildren.find((child) =>
+      child.type === "declaration" || child.type === "expression_statement");
     const condition = unwrapExpression(node.childForFieldName("condition"));
     const updateNode = node.childForFieldName("update");
     const bodyNode = node.childForFieldName("body");
@@ -707,7 +709,7 @@ function mapStatementTypes(
     return mapped.statement;
   });
   const alternateBody = statement.alternateBody.map((item) => {
-    const mapped = mapStatementTypes(item, target, overrides, knownTypes, options);
+    const mapped = mapStatementTypes(item, target, overrides, knownTypes, options, templateParameters);
     imports.push(...mapped.imports);
     return mapped.statement;
   });
@@ -719,7 +721,7 @@ function mapStatementTypes(
       imports.push(...mapped.imports);
     }
     const catchBody = clause.body.map((item) => {
-      const mapped = mapStatementTypes(item, target, overrides, knownTypes, options);
+      const mapped = mapStatementTypes(item, target, overrides, knownTypes, options, templateParameters);
       imports.push(...mapped.imports);
       return mapped.statement;
     });
