@@ -446,22 +446,41 @@ function parseTemplateParameters(node: TreeSitterNode): string[] {
 function parseBaseTypes(node: TreeSitterNode, declarationKind: "class" | "struct", name: string): string[] {
   const clause = findDescendant(node, "base_class_clause");
   if (!clause) return [];
-  return clause.namedChildren.filter((child) => child.type === "base_class_specifier").map((base) => {
-    const text = base.text.trim();
-    if (/\bvirtual\b/.test(text)) throw new Error("C++ 虚继承暂不支持：" + name + " : " + text);
-    const explicitAccess = text.match(/^(public|protected|private)\s+/)?.[1];
-    const defaultAccess = declarationKind === "struct" ? "public" : "private";
-    if ((explicitAccess ?? defaultAccess) !== "public") {
-      throw new Error("当前仅支持 public C++ 继承，避免改变 protected/private 继承语义：" + name + " : " + text);
+  const defaultAccess = declarationKind === "struct" ? "public" : "private";
+  let access: string = defaultAccess;
+  let virtualBase = false;
+  const result: string[] = [];
+  for (const child of clause.children) {
+    if (child.type === "access_specifier") {
+      access = child.text.trim();
+      continue;
     }
-    const type = text.replace(/^(public|protected|private)\s+/, "").replace(/^virtual\s+/, "").trim();
-    if (!/^[A-Za-z_][A-Za-z0-9_:]*(?:\s*<.*>)?$/.test(type)) {
-      throw new Error("C++ 基类包含尚未建模的复杂类型：" + name + " : " + text);
+    if (child.text === ",") {
+      access = defaultAccess;
+      virtualBase = false;
+      continue;
     }
-    return type;
-  });
+    if (!child.isNamed && child.text === "virtual") {
+      virtualBase = true;
+      continue;
+    }
+    if (!child.isNamed || !["type_identifier", "qualified_identifier", "template_type"].includes(child.type)) continue;
+    const type = child.text.trim();
+    if (virtualBase) throw new Error("C++ 虚继承暂不支持：" + name + " : " + type);
+    if (access !== "public") {
+      throw new Error("当前仅支持 public C++ 继承，避免改变 protected/private 继承语义：" + name + " : " + type);
+    }
+    if (!/^[A-Za-z_][A-Za-z0-9_:]*(?:\\s*<.*>)?$/.test(type)) {
+      throw new Error("C++ 基类包含尚未建模的复杂类型：" + name + " : " + type);
+    }
+    result.push(type);
+    virtualBase = false;
+  }
+  if (!result.length && clause.text.trim()) {
+    throw new Error("无法从 C++ 基类语法节点中解析类型：" + name + " : " + clause.text);
+  }
+  return result;
 }
-
 async function parseCppFile(unit: CppSourceUnit): Promise<ParsedCppFile> {
   return withCppSyntaxTree(unit.source, (root) => {
     for (const topLevel of root.namedChildren) {
