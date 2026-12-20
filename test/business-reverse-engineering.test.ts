@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -86,10 +86,14 @@ function makeJsonOutput(): string {
   });
 }
 
-function makeSnapshot(root: string): DiscoverySnapshot {
+async function makeSnapshot(root: string): Promise<DiscoverySnapshot> {
+  const readme = await stat(join(root, "README.md"));
+  const interest = await stat(join(root, "src", "interest.cbl"));
+  const rootDirectory = await stat(root);
+  const sourceDirectory = await stat(join(root, "src"));
   const files: DiscoverySnapshot["files"] = [
-    { path: "README.md", extension: ".md", language: "Markdown", sizeBytes: 100, modifiedAtMs: 1 },
-    { path: "src/interest.cbl", extension: ".cbl", language: "COBOL", sizeBytes: 100, modifiedAtMs: 1 },
+    { path: "README.md", extension: ".md", language: "Markdown", sizeBytes: readme.size, modifiedAtMs: readme.mtimeMs },
+    { path: "src/interest.cbl", extension: ".cbl", language: "COBOL", sizeBytes: interest.size, modifiedAtMs: interest.mtimeMs },
   ];
   return {
     schemaVersion: 1,
@@ -102,7 +106,7 @@ function makeSnapshot(root: string): DiscoverySnapshot {
     manifests: [],
     entryPoints: [],
     files,
-    directories: [{ path: ".", modifiedAtMs: 1 }, { path: "src", modifiedAtMs: 1 }],
+    directories: [{ path: ".", modifiedAtMs: rootDirectory.mtimeMs }, { path: "src", modifiedAtMs: sourceDirectory.mtimeMs }],
     exclusions: {
       excludedFiles: 0, excludedDirectories: 0, oversizedFiles: 0, symlinks: 0,
       byReason: {}, samples: [],
@@ -165,7 +169,7 @@ async function prepareWorkspace(root: string): Promise<DiscoverySnapshot> {
   await writeFile(join(root, "README.md"), "# Legacy interest system\n", "utf8");
   await writeFile(join(root, "src", "interest.cbl"),
     "CHECK-ACCOUNT.\nIF ACCOUNT-STATUS = 'A'\nPERFORM CALCULATE-INTEREST\n", "utf8");
-  const snapshot = makeSnapshot(root);
+  const snapshot = await makeSnapshot(root);
   await writeArtifact(root, "discovery.json", JSON.stringify(snapshot));
   await writeArtifact(root, "ast.json", JSON.stringify(makeAst()));
   await writeArtifact(root, "entities.json", JSON.stringify(makeEntities()));
