@@ -21,8 +21,9 @@ function runTreeSitter(args: string[]): void {
 
 async function main(): Promise<void> {
   const source = await readFile(grammarSource, "utf8");
-  const transpiled = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  using api = new API();
+  const transpiled = api.transpileModule(source, {
+    compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ES2022 },
     reportDiagnostics: true,
   });
   const errors = (transpiled.diagnostics ?? []).filter((item) => item.category === ts.DiagnosticCategory.Error);
