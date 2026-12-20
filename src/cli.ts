@@ -1192,6 +1192,10 @@ async function executeCommand(command: string, parsed: ParsedArgs): Promise<void
       return;
     }
     if (action === "compare") {
+      if (!(await readArtifact(root, "BUSINESS_TRACEABILITY.json")) ||
+          !(await readArtifact(root, "BUSINESS_ARTIFACTS.json"))) {
+        throw new Error("行为比较必须在 business artifacts 已生成后执行，以便将差异自动登记到风险和不确定性清单。");
+      }
       const comparison = await compareBehaviorRun(root, phaseValue, runPath);
       const audit = await refreshBehaviorAuditRegisters(root);
       console.log("行为比较：" + phaseValue);
