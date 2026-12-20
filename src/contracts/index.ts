@@ -104,14 +104,25 @@ export type WorkspaceTask = z.infer<typeof WorkspaceTaskSchema>;
 export const TasksDocumentSchema = z.object({ schemaVersion: z.literal(2), updatedAt: z.string().datetime(), tasks: z.array(WorkspaceTaskSchema) });
 export type TasksDocument = z.infer<typeof TasksDocumentSchema>;
 
-export const EvidenceReferenceSchema = z.object({ path: z.string().min(1), startLine: z.number().int().positive(),
-  endLine: z.number().int().positive(), detail: z.string() });
-export const FindingSchema = z.object({ title: z.string().min(1), description: z.string().min(1),
-  confidence: z.enum(["high", "medium", "low"]), evidence: z.array(EvidenceReferenceSchema) });
-export const RiskSchema = z.object({ title: z.string().min(1), description: z.string().min(1),
-  severity: z.enum(["critical", "high", "medium", "low"]), evidence: z.array(EvidenceReferenceSchema) });
-export const SpecialistMemoSchema = z.object({ summary: z.string().min(1), findings: z.array(FindingSchema),
-  risks: z.array(RiskSchema), unknowns: z.array(z.string()), followUpEvidence: z.array(z.string()) });
+export const EvidenceReferenceSchema = z.object({
+  path: z.string().min(1).max(500), startLine: z.number().int().positive(),
+  endLine: z.number().int().positive(), detail: z.string().max(2_000),
+});
+export const FindingSchema = z.object({
+  title: z.string().min(1).max(300), description: z.string().min(1).max(4_000),
+  confidence: z.enum(["high", "medium", "low"]), evidence: z.array(EvidenceReferenceSchema).max(20),
+});
+export const RiskSchema = z.object({
+  title: z.string().min(1).max(300), description: z.string().min(1).max(4_000),
+  severity: z.enum(["critical", "high", "medium", "low"]), evidence: z.array(EvidenceReferenceSchema).max(20),
+});
+export const SpecialistMemoSchema = z.object({
+  summary: z.string().min(1).max(20_000),
+  findings: z.array(FindingSchema).max(80),
+  risks: z.array(RiskSchema).max(80),
+  unknowns: z.array(z.string().max(2_000)).max(80),
+  followUpEvidence: z.array(z.string().max(2_000)).max(80),
+});
 export type SpecialistMemo = z.infer<typeof SpecialistMemoSchema>;
 export const AssessmentOutputSchema = z.object({
   title: z.string().min(1), completeness: z.enum(["preliminary", "complete"]), executiveSummary: z.string().min(1),
