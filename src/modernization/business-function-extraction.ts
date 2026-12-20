@@ -102,6 +102,7 @@ export interface BusinessFunctionManifest {
     status: "complete" | "partial";
   };
   units: UnitManifestEntry[];
+  businessItems: BusinessFunctionItem[];
   removedUnits: Array<{ id: string; path: string; symbol?: string; reason: string }>;
   unresolvedPreviousUnits: Array<{ id: string; path: string; symbol?: string; reason: string }>;
   limitations: string[];
@@ -610,6 +611,7 @@ export async function extractBusinessFunctions(
         ? "partial" : "complete",
     },
     units: manifestUnits,
+    businessItems: items,
     removedUnits,
     unresolvedPreviousUnits,
     limitations: [
