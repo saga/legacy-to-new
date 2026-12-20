@@ -475,7 +475,7 @@ test("超长多行模块上下文按行边界拆分为独立可复用单元", as
     assert.equal(result.functionManifest.stats.skippedLarge, 0);
     assert.equal(result.functionManifest.stats.status, "partial",
       "分段抽取不能冒充完整函数或模块语义");
-    assert.ok(splitUnits.every((unit) => /#segment-\\d+$/.test(unit.key)));
+    assert.ok(splitUnits.every((unit) => /#segment-\d+$/.test(unit.key)));
   } finally {
     await rm(root, { recursive: true, force: true });
   }
