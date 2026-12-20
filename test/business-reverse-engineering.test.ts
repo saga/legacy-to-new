@@ -244,10 +244,12 @@ test("生成五项 AS-IS 业务 artifacts，校验 Enhanced Markdown 和来源�
       await writeArtifact(root, name, value);
     }
     await writeArtifact(root, "BUSINESS_FUNCTIONS.json", result.functionManifestText);
+    await writeArtifact(root, "BUSINESS_FUNCTIONS_REVIEW.md", result.functionReviewText);
     await writeArtifact(root, "BUSINESS_ARTIFACTS.json", JSON.stringify(result.manifest, null, 2) + "\n");
     const verified = await verifyBusinessArtifacts(root);
     assert.equal(verified.manifestDigest.length, 64);
-    assert.equal(Object.keys(verified.artifactDigests).length, 6);
+    assert.equal(Object.keys(verified.artifactDigests).length, 7);
+    assert.match(result.functionReviewText, /BUSINESS_FUNCTIONS.json SHA-256/);
     assert.equal(result.functionManifest.stats.units, 2);
     assert.equal(result.functionManifest.businessItems.length, 1);
   } finally {
@@ -271,6 +273,7 @@ test("任一业务 artifact 被修改后，manifest 校验失败", async () => {
       await writeArtifact(root, name, value);
     }
     await writeArtifact(root, "BUSINESS_FUNCTIONS.json", result.functionManifestText);
+    await writeArtifact(root, "BUSINESS_FUNCTIONS_REVIEW.md", result.functionReviewText);
     await writeArtifact(root, "BUSINESS_ARTIFACTS.json", JSON.stringify(result.manifest, null, 2) + "\n");
     await writeArtifact(root, "BUSINESS_CONTEXT.md", result.artifacts["BUSINESS_CONTEXT.md"] + "\n修改后内容\n");
     await assert.rejects(verifyBusinessArtifacts(root), /已在业务反向工程生成后发生变化/);
