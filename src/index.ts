@@ -22,3 +22,6 @@ export type { BehaviorRun, BehaviorComparison } from "./modernization/behavior-b
 
 export { analyzeLegacyHazards, verifyLegacyHazards } from "./modernization/legacy-hazards.js";
 export type { LegacyHazardReport, LegacyHazardFinding } from "./modernization/legacy-hazards.js";
+
+export { buildCodeEvidenceGraph, queryCodeEvidenceGraph } from "./discovery/evidence-graph.js";
+export type { CodeEvidenceGraph, CodeEvidenceNode, CodeEvidenceEdge, EvidenceProvenance, EvidenceGraphQuery } from "./discovery/evidence-graph.js";

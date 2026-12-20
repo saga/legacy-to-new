@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { buildCodeEvidenceGraph, queryCodeEvidenceGraph } from "../src/discovery/evidence-graph.js";
+import type { EntityGraph } from "../src/discovery/entity-graph.js";
+import type { SemanticGraph } from "../src/semantic/graph.js";
+
+const entities: EntityGraph = {
+  schemaVersion: 1, generatedAt: "2026-01-01T00:00:00.000Z", generator: "deterministic-ast-entity-graph",
+  entities: [
+    { id: "f1", type: "file", name: "src/main.ts", aliases: [], description: "source",
+      source: { path: "src/main.ts", parser: "file-inventory" }, provenance: { method: "manifest", confidence: "high" } },
+    { id: "s1", type: "symbol", name: "main", aliases: [], description: "function",
+      source: { path: "src/main.ts", startLine: 1, endLine: 3, parser: "tree-sitter" }, provenance: { method: "ast", confidence: "high" } },
+    { id: "s2", type: "symbol", name: "calculate", aliases: [], description: "function",
+      source: { path: "src/math.ts", startLine: 2, endLine: 4, parser: "tree-sitter" }, provenance: { method: "ast", confidence: "high" } },
+  ],
+  relations: [
+    { id: "r1", source: "f1", target: "s1", type: "contains", evidence: { path: "src/main.ts", line: 1 }, confidence: "high" },
+    { id: "r2", source: "s1", target: "s2", type: "calls", evidence: { path: "src/main.ts", line: 2 }, confidence: "medium" },
+  ],
+  aliasIndex: {}, stats: { entities: 3, relations: 2, files: 1, symbols: 2, unresolvedImports: 0 },
+};
+const semantic: SemanticGraph = {
+  schemaVersion: 1, generatedAt: "2026-01-01T00:00:00.000Z", generator: "semantic-evidence-layer",
+  repository: { id: "repo", name: "demo", root: "/demo" },
+  nodes: [
+    { id: "sf", kind: "file", name: "src/main.ts", repositoryId: "repo", source: { path: "src/main.ts" } },
+    { id: "st", kind: "table", name: "LEDGER", repositoryId: "repo" },
+  ],
+  edges: [{
+    id: "se1", source: "sf", target: "st", type: "reads_data",
+    evidence: { kind: "static-pattern", path: "src/main.ts", line: 3 }, confidence: "medium",
+  }],
+  unresolved: [], coverage: { inventoryFiles: 1, inspectedFiles: 1, skippedOversizeFiles: 0,
+    inventoryTruncated: false, externalEvidence: {}, runtimeSpans: 0, compilerLspEdges: 0, evidenceCounts: {} },
+  platforms: [], cobolFindings: [], stats: { nodes: 2, edges: 1, nodesByKind: {}, edgesByType: {}, edgesByEvidence: {} },
+};
+
+test("unified evidence graph merges duplicate file identities and preserves evidence provenance", () => {
+  const graph = buildCodeEvidenceGraph(entities, semantic);
+  assert.equal(graph.coverage.mergedNodes, 4);
+  const file = graph.nodes.find((node) => node.kind === "file" && node.name === "src/main.ts");
+  assert.ok(file);
+  assert.equal(file.provenance.length, 2);
+  const call = graph.edges.find((edge) => edge.type === "calls");
+  assert.equal(call?.provenance[0]?.resolution, "syntactic");
+  const dataEdge = graph.edges.find((edge) => edge.type === "reads_data");
+  assert.equal(dataEdge?.provenance[0]?.evidenceClass, "INFERRED");
+});
+
+test("evidence graph query traverses indexed neighbors and filters relation types", () => {
+  const graph = buildCodeEvidenceGraph(entities, semantic);
+  const main = graph.nodes.find((node) => node.kind === "symbol" && node.name === "main");
+  assert.ok(main);
+  const result = queryCodeEvidenceGraph(graph, { nodeId: main.id, direction: "outgoing", maxDepth: 1, relationTypes: ["calls"] });
+  assert.equal(result.nodes.length, 2);
+  assert.equal(result.edges.length, 1);
+  assert.equal(result.edges[0]?.type, "calls");
+});

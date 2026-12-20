@@ -8,6 +8,7 @@ import { createAgentProvider } from "./agents/factory.js";
 import { createAgentResolver, loadAgentRouting } from "./agents/routing.js";
 import { analyzeRepositoryAst, summarizeUnparsedSourceFiles, type AstSnapshot } from "./discovery/ast.js";
 import { buildEntityGraph, type EntityGraph } from "./discovery/entity-graph.js";
+import { buildCodeEvidenceGraph, type CodeEvidenceGraph } from "./discovery/evidence-graph.js";
 import { runShardedAnalysis } from "./discovery/shards.js";
 import { buildSemanticGraph, type SemanticGraph } from "./semantic/graph.js";
 import { assertDiscoveryFresh, scanRepository, type DiscoverySnapshot } from "./discovery/scanner.js";
@@ -249,6 +250,9 @@ async function runDeterministicStep(
       const graph = buildEntityGraph(snapshot, ast);
       artifactName = "entities.json";
       await writeWorkspaceArtifact(state, artifactName, JSON.stringify(graph, null, 2) + "\n");
+      const codeEvidenceGraph = buildCodeEvidenceGraph(graph);
+      await writeWorkspaceArtifact(state, "code-evidence-graph.json", JSON.stringify(codeEvidenceGraph, null, 2) + "\n");
+      console.log("统一代码证据图：" + codeEvidenceGraph.coverage.mergedNodes + " 个节点 / " + codeEvidenceGraph.coverage.mergedEdges + " 条关系");
       console.log("实体关系图：" + graph.stats.entities + " 个实体 / " + graph.stats.relations + " 条关系");
       break;
     }
@@ -417,6 +421,8 @@ async function runSemantic(root: string): Promise<void> {
     });
     await logger.emit("stage.started", { stage: "semantic-evidence" });
     const graph = await buildSemanticGraph(root, snapshot, ast);
+    const entities = await readJsonArtifact<EntityGraph>(root, "entities.json");
+    const codeEvidenceGraph = buildCodeEvidenceGraph(entities, graph);
     const output = JSON.stringify(graph, null, 2) + "\n";
     const artifact = ".legacy-modernization/semantic-graph.json";
     // 新语义证据成功构建后才撤销依赖旧证据的下游审批与产物，避免失败时丢失旧评估。
@@ -426,6 +432,7 @@ async function runSemantic(root: string): Promise<void> {
         "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json",
         "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
     await writeWorkspaceArtifact(state, "semantic-graph.json", output);
+    await writeWorkspaceArtifact(state, "code-evidence-graph.json", JSON.stringify(codeEvidenceGraph, null, 2) + "\n");
     await logger.emit("artifact.written", {
       artifact, nodes: graph.stats.nodes, edges: graph.stats.edges,
       cobolFindings: graph.cobolFindings.length,
@@ -435,6 +442,7 @@ async function runSemantic(root: string): Promise<void> {
     await logger.emit("stage.completed", { stage: "semantic-evidence", artifact });
     await logger.emit("run.completed", { artifact, logPath: ".legacy-modernization/" + logger.path });
     console.log("语义证据图：" + graph.stats.nodes + " 个节点 / " + graph.stats.edges + " 条关系");
+    console.log("统一代码证据图：" + codeEvidenceGraph.coverage.mergedNodes + " 个节点 / " + codeEvidenceGraph.coverage.mergedEdges + " 条关系");
     console.log("编译器 / LSP 关系：" + graph.coverage.compilerLspEdges);
     console.log("运行时轨迹：" + graph.coverage.runtimeSpans);
     console.log("COBOL 业务规则候选：" + graph.cobolFindings.length);

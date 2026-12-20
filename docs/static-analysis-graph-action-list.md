@@ -33,11 +33,11 @@
 - [~] B-01 统一 EntityGraph 与 SemanticGraph 的实体身份、关系类型、证据来源和查询接口。当前两套 schema 并存，存在重复表达和实体映射缺口。
 - [ ] B-02 建立统一节点模型：repository、module/package、file、symbol、type、function、variable、table、column、job、program、copybook、queue、API、external dependency。
 - [ ] B-03 建立统一边模型：contains、defines、references、calls、imports、inherits、implements、reads、writes、publishes、subscribes、schedules、triggers、data-flow、controls、configured-by。
-- [ ] B-04 每条边必须保存 provenance：source path、行列范围、解析器/规则/外部来源、源码 revision/hash、confidence、evidence class；明确区分 EXTRACTED、RESOLVED、INFERRED、RUNTIME_OBSERVED、UNKNOWN。
-- [ ] B-05 为符号定义/引用、调用目标、模块、文件、数据实体建立可查询索引；支持正向/反向邻居、路径查询、模块子图、影响范围和跨模块追踪。
+- [~] B-04 CodeEvidenceGraph 已为节点/边保存来源、解析器/证据类型、路径/行号、置信度及 EXTRACTED/RESOLVED/INFERRED/RUNTIME_OBSERVED 分类；源码 revision/hash 和 UNKNOWN 边的完整覆盖仍待补齐。
+- [~] B-05 已提供按名称/路径/入边/出边索引及有界邻居遍历，可按关系类型过滤；多跳路径、模块子图和影响范围分析仍待补齐。
 - [ ] B-06 改进调用解析：同文件/跨文件符号绑定、命名空间/作用域、重载、宏、函数指针、虚调用、动态注册和外部入口分别记录解析状态；不能把 unresolved target 伪装成已解析调用。
 - [ ] B-07 改进数据流关系：变量定义-使用、参数/返回值传播、SQL 读写表字段、Copybook 数据结构、文件/消息/队列读写；无法确定时保留 unresolved。
-- [ ] B-08 生成可读、可机器查询的 graph artifact，并提供查询 CLI/API；输出稳定排序和 schema version，保证同一源码与解析器版本生成确定性内容。
+- [~] B-08 已生成稳定排序、schema version 固定的 `.legacy-modernization/code-evidence-graph.json`，并导出查询 API；artifact 仍含节点/边来源元数据，尚未提供独立 CLI 查询命令。
 - [ ] B-09 支持增量图更新：以文件内容 hash、解析器版本和配置指纹为输入，只重建变更文件及受影响边；删除文件时清理孤立节点/边。
 - [ ] B-10 支持分片图持久化/合并，避免百万行仓库每次都把全量实体和关系一次性物化在单个 Node.js 进程。当前 AST shard 可复用，但 EntityGraph 全局仍整体重建。
 - [ ] B-11 明确禁止依赖 Graphify 包、CLI、服务或运行时；Graphify 仅作为实现研究参考，建立许可证/来源归属清单。
@@ -104,7 +104,7 @@
 - [x] H-05 检查 main CI run 50628755106：build 成功，测试 71 项中 69 项通过、2 项失败；失败为 Advisor transform snapshot 测试 JSON fixture 换行错误，以及 batch audit 测试把字面反斜杠-n 当作换行分隔符。
 - [x] H-06 修复上述两个测试 fixture（仅修正测试中的换行字面量，不改变生产逻辑）。
 - [x] H-07 本 Action List 与测试修复提交到 main（commit `eeeaef081a5466e2d52e174d147b345a0dc4819a`）。
-- [ ] H-08 修复提交后的 CI 通过；CLI smoke test 通过。
+- [x] H-08 前一轮修复提交 `72c48ef` 的 CI run #610 已通过；本轮新增图代码的 CI 仍需单独验证。
 - [ ] H-09 真实仓库运行静态分析+Haiku 前置分析 A/B，量化 token/成本与业务识别质量。
 
 ## 本轮审计结论

@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { isAstSourceFile, analyzeRepositoryAst, summarizeUnparsedSourceFiles, type AstCoverage, type AstSnapshot } from "./ast.js";
 import { buildEntityGraph, type EntityGraph } from "./entity-graph.js";
+import { buildCodeEvidenceGraph } from "./evidence-graph.js";
 import type { DiscoverySnapshot, ScannedFile } from "./scanner.js";
 import { readWorkspaceFile, removeWorkspaceDirectory, writeWorkspaceFile } from "../storage/artifacts.js";
 import type { RunLogger } from "../observability/run-logger.js";
@@ -435,6 +436,8 @@ export async function runShardedAnalysis(
   // 保持 assess / plan 命令兼容；详细证据仍按分片保存在磁盘上。
   await writeWorkspaceFile(root, "ast.json", JSON.stringify(mergedAst, null, 2) + "\n");
   await writeWorkspaceFile(root, "entities.json", JSON.stringify(entities, null, 2) + "\n");
+  const codeEvidenceGraph = buildCodeEvidenceGraph(entities);
+  await writeWorkspaceFile(root, "code-evidence-graph.json", JSON.stringify(codeEvidenceGraph, null, 2) + "\n");
   await logger?.emit("shard.run.completed", {
     manifestHash, cacheHits, rebuiltShards, shardCount: shards.length,
     crossShardDependencyCount: dependencies.length,
