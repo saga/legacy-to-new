@@ -180,6 +180,28 @@ if (issues.length > 0) throw new Error("业务逻辑规格尚未达到代码生�
 
 只有在分片合并、来源核实和业务审核后，才应将规则整理为 `BUSINESS_LOGIC.md`。转换旧分片到 Claim 时必须保留原始状态、证据和冲突，不得把置信度或模型结论自动提升为 `confirmed`。
 
+## 在现代化流程中的强制地位和配套产物
+
+`BUSINESS_LOGIC.md` 是所有现代化路径都必须交付的业务语义规格，不是只供业务重写使用的可选文件。保真 1:1 转换同样需要先知道要保留的业务流程、规则、计算、状态、数据语义和可观察副作用。
+
+它是五项强制业务反向工程 artifacts 之一：
+
+| Artifact | 责任 |
+|---|---|
+| `BUSINESS_CONTEXT.md` | 系统目的、业务能力、参与者、边界、上下游、事件和领域词汇 |
+| `BUSINESS_LOGIC.md` | 本文定义的语言无关业务语义、Claim、Evidence 和 Review |
+| `BUSINESS_TRACEABILITY.json` | 业务 ID 与源码、程序 / 语义图、数据、接口、作业、配置、测试及运行证据的双向映射和覆盖 |
+| `BUSINESS_SCENARIOS.md` | 可复核的 Given/When/Then 行为场景、边界、异常、恢复和副作用 |
+| `BUSINESS_GAPS.md` | 未知、冲突、推断、未分析范围、待确认事项及影响 |
+
+`BUSINESS_LOGIC.md` 中的 `@scenario` 描述业务语义场景；`BUSINESS_SCENARIOS.md` 则进一步整理成可用于特征测试、差分测试和验收的行为案例。两者关联同一组稳定 ID，不应各自维护互不相干的定义。
+
+五项文件都必须存在。没有证据时应显式记录 unknown / partial / conflict / not assessed / not applicable 和原因，不得省略该文件或由模型补造事实。每项关键 Claim 都要关联来源版本和可复查 Evidence；人工确认仍遵循本文 Claim / Review 规则。
+
+业务 artifacts 必须在最终选择保真转换、业务重写或混合路径之前完成反向工程和审核。ProgramIR、Tree-sitter、Clang、编译器和运行时证据描述程序行为与实现，不能替代业务理解；业务规格也不能替代程序语义分析。两者通过稳定业务 ID、源码映射和测试建立追踪。
+
+产物契约及门禁见 [ADR-0010](adr/0010-mandatory-business-reverse-engineering.md) 和 [业务反向工程 Skill](../skills/capabilities/business-reverse-engineering/SKILL.md)。
+
 ## 不做什么
 
 - 不解析 COBOL、C++ 等源代码语法；由 Tree-sitter 或其它语言 Parser 提供源位置。
