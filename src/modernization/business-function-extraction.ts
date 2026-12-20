@@ -393,6 +393,10 @@ async function planUnits(
           raw.push({
             id: segmented ? makeStableUnitId(key) : moduleId,
             key, path: file.path, language: file.language, kind: "module",
+            ...(segmented ? {
+              startLine: chunk.lineOffset + 1,
+              endLine: chunk.lineOffset + chunk.lineCount,
+            } : {}),
             source: chunk.source, sourceChars: chunk.source.length,
             moduleContextFingerprint, calls: [], importSpecifiers,
           });
@@ -592,10 +596,11 @@ function normalizeExtraction(
       if (reference.path !== unit.path) {
         throw new Error("Business Function " + unit.id + " 只能引用本单元的来源文件；跨模块依赖应登记为 open question。");
       }
-      if (unit.kind === "function" &&
-          ((reference.startLine !== undefined && (reference.startLine < unit.startLine! || reference.startLine > unit.endLine!)) ||
-           (reference.endLine !== undefined && (reference.endLine < unit.startLine! || reference.endLine > unit.endLine!)))) {
-        throw new Error("Business Function " + unit.id + " 的来源行号超出函数范围。");
+      if (unit.startLine !== undefined &&
+          ((reference.startLine !== undefined && (reference.startLine < unit.startLine || reference.startLine > unit.endLine!)) ||
+           (reference.endLine !== undefined && (reference.endLine < unit.startLine || reference.endLine > unit.endLine!)))) {
+        throw new Error("Business Function " + unit.id +
+          (unit.kind === "function" ? " 的来源行号超出函数范围。" : " 的来源行号超出模块片段范围。"));
       }
     }
   }
