@@ -10,7 +10,7 @@ import { buildEntityGraph } from "../src/discovery/entity-graph.js";
 import { scanRepository } from "../src/discovery/scanner.js";
 import { createAssessment, createMigrationPlan } from "../src/modernization/service.js";
 import { RunLogger } from "../src/observability/run-logger.js";
-import { readWorkspaceFile } from "../src/storage/artifacts.js";
+import { readWorkspaceFile, writeWorkspaceFile } from "../src/storage/artifacts.js";
 
 class RecordingProvider implements AgentProvider {
   readonly id = "copilot" as const;
@@ -65,6 +65,83 @@ class RecordingProvider implements AgentProvider {
 }
 const config: AppConfig = { provider: "copilot", model: "unit-test-model", timeoutMs: 10_000 };
 
+async function writeApprovedBusinessArtifacts(root: string): Promise<void> {
+  const traceability = {
+    schemaVersion: 1,
+    sourceRevision: "test-source-revision",
+    inventory: {
+      totalFiles: 2,
+      mappedFiles: 1,
+      partiallyMappedFiles: 0,
+      unmappedFiles: 0,
+      unknownFiles: 1,
+      businessItems: 1,
+      businessItemsWithoutSource: 0,
+    },
+    businessItems: [{
+      id: "CAP-TEST",
+      kind: "capability",
+      title: "测试业务能力",
+      description: "当前系统的测试业务能力。",
+      status: "observed",
+      sourceRefs: [{ path: "src/main.ts", evidenceType: "code", startLine: 1, endLine: 1 }],
+      relatedIds: [],
+      openQuestions: [],
+    }],
+    sourceFiles: [
+      { path: "src/main.ts", language: "TypeScript", sizeBytes: 64, role: "业务入口", mappingStatus: "mapped", businessItemIds: ["CAP-TEST"], note: "" },
+      { path: "README.md", language: "Markdown", sizeBytes: 32, role: "项目说明", mappingStatus: "unknown", businessItemIds: [], note: "未获得业务映射证据。" },
+    ],
+    unmappedSourcePaths: [],
+    unknownSourcePaths: ["README.md"],
+    unresolvedBusinessItemIds: [],
+    limitations: ["测试夹具只提供有限业务证据。"],
+  };
+  const files: Record<string, string> = {
+    "BUSINESS_CONTEXT.md": "# 测试系统业务上下文\n\n当前系统提供测试业务能力。\n",
+    "BUSINESS_LOGIC.md": "# 测试系统业务逻辑\n\n## @logic test-logic\nname: 测试业务逻辑\n\n## @rule current-behavior\ntitle: 当前行为\n\n当前实现行为作为保真基线。\n",
+    "BUSINESS_TRACEABILITY.json": JSON.stringify(traceability, null, 2) + "\n",
+    "BUSINESS_SCENARIOS.md": "# 测试业务场景\n\n## 正常场景\n\n- Given：有效输入。\n- When：调用当前入口。\n- Then：返回当前实现结果。\n",
+    "BUSINESS_GAPS.md": "# 测试业务缺口\n\n- 运行时证据尚未提供。\n",
+  };
+  for (const [name, content] of Object.entries(files)) {
+    await writeWorkspaceFile(root, name, content);
+  }
+  await writeWorkspaceFile(root, "BUSINESS_ARTIFACTS.json", JSON.stringify({
+    schemaVersion: 1,
+    generatedAt: new Date().toISOString(),
+    sourceRevision: "test-source-revision",
+    analysisFingerprint: "a".repeat(64),
+    inputFingerprints: {
+      discovery: "b".repeat(64),
+      ast: "c".repeat(64),
+      entities: "d".repeat(64),
+      semanticGraph: null,
+    },
+    sourceFileDigests: {
+      "README.md": "e".repeat(64),
+      "src/main.ts": "f".repeat(64),
+    },
+    coverage: {
+      status: "complete",
+      inventoryFiles: 2,
+      inventoryTruncated: false,
+      sourceExcerptFiles: 2,
+      omittedSourceExcerptFiles: 0,
+      astCandidateFiles: 1,
+      astAnalyzedFiles: 1,
+      astOmittedFiles: 0,
+      astCoverageStatus: "complete",
+      entityCount: 0,
+      omittedEntityCount: 0,
+      relationCount: 0,
+      omittedRelationCount: 0,
+      semanticEvidenceSupplied: false,
+    },
+    artifactDigests: Object.fromEntries(Object.keys(files).map((name) => [name, "a".repeat(64)])),
+  }, null, 2) + "\n");
+}
+
 test("assessment and planning consume AST/graph evidence and Skill instructions with redacted file excerpts", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-modernization-"));
   try {
@@ -77,6 +154,7 @@ test("assessment and planning consume AST/graph evidence and Skill instructions 
     const snapshot = await scanRepository(root);
     const ast = await analyzeRepositoryAst(root, snapshot);
     const graph = buildEntityGraph(snapshot, ast);
+    await writeApprovedBusinessArtifacts(root);
     const provider = new RecordingProvider();
     const assessment = await createAssessment(root, snapshot, ast, graph,
       "Workflow skill instructions", "Assessment skill instructions", provider, config);
@@ -125,6 +203,7 @@ test("assessment labels truncated inventory and AST evidence as preliminary cove
     const graph = buildEntityGraph(snapshot, ast);
     const partialSnapshot = { ...snapshot, totalFiles: 3_500, truncated: true };
     const partialAst = { ...ast, candidateFiles: 2_600, analyzedFiles: 2_000, truncated: true };
+    await writeApprovedBusinessArtifacts(root);
     const provider = new RecordingProvider();
     await createAssessment(root, partialSnapshot, partialAst, graph,
       "Workflow skill instructions", "Assessment skill instructions", provider, config);
@@ -157,6 +236,7 @@ test("assessment keeps scope and supplied-artifact facts visible when inventory 
       totalFiles: manyFiles.length + snapshot.files.length,
       files: [...snapshot.files, ...manyFiles],
     };
+    await writeApprovedBusinessArtifacts(root);
     const provider = new RecordingProvider();
     await createAssessment(root, largeSnapshot, ast, graph,
       "Workflow skill instructions", "Assessment skill instructions", provider, config);
@@ -181,6 +261,7 @@ test("synthesis output is not truncated by the specialist summary budget", async
     const ast = await analyzeRepositoryAst(root, snapshot);
     const graph = buildEntityGraph(snapshot, ast);
     const longText = "## Section\n\n" + "evidence ".repeat(1_500);
+    await writeApprovedBusinessArtifacts(root);
     const provider = new RecordingProvider(longText);
     const assessment = await createAssessment(root, snapshot, ast, graph,
       "Workflow skill instructions", "Assessment skill instructions", provider, config,
@@ -200,6 +281,7 @@ test("specialist request retries once on transient failure and logs audit fields
     const ast = await analyzeRepositoryAst(root, snapshot);
     const graph = buildEntityGraph(snapshot, ast);
     const logger = new RunLogger(root, { command: "assess", workflowVersion: 2 });
+    await writeApprovedBusinessArtifacts(root);
     const provider = new RecordingProvider("Reviewable proposal", 1);
     const assessment = await createAssessment(root, snapshot, ast, graph,
       "Workflow skill instructions", "Assessment skill instructions", provider, config,
