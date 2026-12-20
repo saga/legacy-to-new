@@ -174,7 +174,6 @@ async function hashShardInput(rootPath: string, files: readonly ScannedFile[]): 
 
 async function loadCachedShard(
   root: string, shard: AnalysisShard, force: boolean, parserFingerprint: string,
-  graphFingerprint: string, resolutionFingerprint: string,
 ): Promise<{ ast: AstSnapshot; graph: EntityGraph; checkpoint: ShardCheckpoint } | undefined> {
   if (force) return undefined;
   const base = "shards/" + shard.id + "/";
@@ -327,7 +326,7 @@ export async function runShardedAnalysis(
       shardId: shard.id, moduleRoot: shard.moduleRoot, fileCount: shard.files.length,
       inputHash: shard.inputHash, sourceBytes: shard.sourceBytes,
     });
-    const cached = await loadCachedShard(root, shard, Boolean(options.force), parserFingerprint, graphFingerprint, resolutionFingerprint);
+    const cached = await loadCachedShard(root, shard, Boolean(options.force), parserFingerprint);
     if (cached) {
       shardAst.set(shard.id, cached.ast);
       cacheHits += 1;
