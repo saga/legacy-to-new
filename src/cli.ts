@@ -21,7 +21,7 @@ import { analyzeCppWithClang, type CppClangAnalysisReport } from "./parsers/cpp/
 import { validateGeneratedCode } from "./transformation/validate.js";
 import { parseJsonWithSchema, TransformationConfigSchema, TransformationTargetSchema, ValidationReportSchema } from "./contracts/index.js";
 import { describeError, RunLogger } from "./observability/run-logger.js";
-import { refreshBehaviorAuditRegisters, recordAuditDecision } from "./modernization/audit-register.js";
+import { assertHighRiskDisposition, refreshBehaviorAuditRegisters, recordAuditDecision } from "./modernization/audit-register.js";
 import {
   runAdvisorMultiEyesReview, assertAdvisorReviewDisposition, recordAdvisorReviewDisposition,
   type AdvisorReviewStage, type AdvisorReviewInput,
@@ -107,6 +107,7 @@ function printHelp(): void {
     "  npm run dev -- semantic <仓库路径>       可选：叠加编译器、LSP、运行时和主机系统证据",
     "  npm run dev -- cpp-semantic <仓库路径> <翻译单元.cpp...> [--compilation-database 路径] [--clang clang++] [--command-index N] 运行 Clang 语义解析",
     "  npm run dev -- business <仓库路径>       反向工程并生成五项 AS-IS 业务 artifacts",
+    "  npm run dev -- review advisor business|assessment|plan <仓库路径> 基于当前 artifacts 重新执行 multiple-eyes review",
     "  npm run dev -- approve advisor <阶段> <仓库路径> 记录 Advisor 风险处置（必须提供 --actor、--comment）",
     "  npm run dev -- approve <阶段> <仓库路径> 人工批准 preflight / business / assessment / plan（可选 --actor、--comment）",
     "  npm run dev -- decision risk|uncertainty <ID> <状态> <仓库路径> 更新风险 / 不确定性处置（必须提供 --actor、--comment）",
@@ -400,6 +401,15 @@ async function assertBusinessApprovalFresh(
 ): Promise<void> {
   await verifyBusinessArtifacts(root);
   await assertApprovalFresh(state, "business-reverse-engineering-review", "BUSINESS_ARTIFACTS.json");
+  const reviewTask = state.tasks.tasks.find((task) => task.id === "business-reverse-engineering-review");
+  const evidence = reviewTask?.checks.flatMap((check) => check.evidence) ?? [];
+  for (const name of ["RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json"]) {
+    const expected = findApprovedArtifactDigest(evidence, name);
+    const content = await readArtifact(root, name);
+    if (!content || !expected || createHash("sha256").update(content).digest("hex") !== expected) {
+      throw new Error(name + " 在业务人工审批后发生变化或未被绑定；请重新审核并执行 approve business。");
+    }
+  }
 }
 
 async function loadAdvisorInputs(root: string, names: string[]): Promise<AdvisorReviewInput[]> {
@@ -409,6 +419,38 @@ async function loadAdvisorInputs(root: string, names: string[]): Promise<Advisor
     if (content !== undefined) inputs.push({ path: ".legacy-modernization/" + name, content });
   }
   return inputs;
+}
+
+async function rerunAdvisorReview(root: string, stage: AdvisorReviewStage): Promise<void> {
+  const state = await loadWorkspace(root);
+  const names: Record<AdvisorReviewStage, string[]> = {
+    business: [
+      "BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
+      "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_ARTIFACTS.json",
+      "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json",
+    ],
+    assessment: [
+      "ASSESSMENT.md", "BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md",
+      "BUSINESS_TRACEABILITY.json", "BUSINESS_GAPS.md", "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json",
+    ],
+    plan: [
+      "MODERNIZATION_BRIEF.md", "ASSESSMENT.md", "BUSINESS_LOGIC.md",
+      "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json",
+    ],
+    transform: [],
+  };
+  if (stage === "transform") {
+    throw new Error("transform Advisor 审查随 transform 命令自动执行；如需重新审查，请重新运行对应的 transform。");
+  }
+  const inputs = await loadAdvisorInputs(root, names[stage]);
+  if (!inputs.length) throw new Error("没有可供 Advisor 审查的阶段 artifacts：" + stage);
+  const workerModel = process.env.ADVISOR_WORKER_MODEL?.trim() || loadConfig().model;
+  const review = await runAdvisorMultiEyesReview(root, state.context.workspaceId, stage, workerModel, inputs);
+  console.log("Advisor review 已重新生成：" + stage + " / " + review.status);
+  console.log("审查视角：" + review.profiles.join(", "));
+  console.log(review.decisionRequired
+    ? "当前报告需要人工处置：npm run dev -- approve advisor " + stage + " " + root + " --actor <审阅人> --comment <处置理由>"
+    : "本轮审查未触发额外人工处置条件；仍需执行对应阶段的普通人工审批。");
 }
 
 async function runBusinessReverseEngineering(
@@ -542,6 +584,7 @@ async function runAssessment(root: string, providerName?: string, model?: string
   await assertDiscoveryFresh(root, snapshot);
   await assertApprovalFresh(state, "preflight-review", "PREFLIGHT.md");
   await assertBusinessApprovalFresh(state, root);
+  await assertAdvisorReviewDisposition(root, "business");
   await invalidateTasksFrom(state, "assessment",
     "评估重新生成，必须重新审阅评估并重新批准计划。",
     ["ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
@@ -629,6 +672,7 @@ async function recordApproval(
     const artifact = await readArtifact(root, artifactName);
     if (!artifact) throw new Error("无法审批：.legacy-modernization/" + artifactName + " 不存在。");
     if (target === "business") {
+      await assertHighRiskDisposition(root);
       const verified = await verifyBusinessArtifacts(root);
       if (!verified.manifest.artifactDigests["BUSINESS_CONTEXT.md"] ||
           !verified.manifest.artifactDigests["BUSINESS_LOGIC.md"] ||
@@ -657,7 +701,13 @@ async function recordApproval(
     });
     const businessDigestEvidence = target === "business"
       ? "；五项业务 artifacts 已分别核对 SHA-256：" +
-        Object.entries((await verifyBusinessArtifacts(root)).artifactDigests).map(([name, hash]) => name + "=" + hash).join("，")
+        Object.entries((await verifyBusinessArtifacts(root)).artifactDigests).map(([name, hash]) => name + "=" + hash).join("，") +
+        "；风险与不确定性登记摘要：" +
+        (await Promise.all(["RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json"].map(async (name) => {
+          const content = await readArtifact(root, name);
+          if (!content) throw new Error("缺少 " + name + "，不能批准业务理解。");
+          return " .legacy-modernization/" + name + " sha256:" + createHash("sha256").update(content).digest("hex");
+        }))).join("；")
       : "";
     const evidence = ".legacy-modernization/" + artifactName + " sha256:" + digest +
       "；已使用 " + skill.name + " 完成人工审阅。" + businessDigestEvidence;
@@ -686,6 +736,8 @@ async function runPlan(root: string, providerName?: string, model?: string, time
   await assertDiscoveryFresh(root, snapshot);
   await assertApprovalFresh(state, "assessment-review", "ASSESSMENT.md");
   await assertBusinessApprovalFresh(state, root);
+  await assertAdvisorReviewDisposition(root, "business");
+  await assertAdvisorReviewDisposition(root, "assessment");
   await invalidateTasksFrom(state, "migration-planning",
     "迁移计划重新生成，必须重新审阅并批准。",
     ["MODERNIZATION_BRIEF.md"]);
@@ -768,6 +820,9 @@ async function runTransform(
   await assertDiscoveryFresh(root, snapshot);
   await assertApprovalFresh(state, "migration-plan-review", "MODERNIZATION_BRIEF.md");
   await assertBusinessApprovalFresh(state, root);
+  await assertAdvisorReviewDisposition(root, "business");
+  await assertAdvisorReviewDisposition(root, "assessment");
+  await assertAdvisorReviewDisposition(root, "plan");
 
   if (!sourceArguments.length) throw new Error("至少需要指定一个源文件。");
   if (isCobol && sourceArguments.length !== 1) throw new Error("当前 COBOL 试点一次只接受一个程序文件。");
@@ -984,7 +1039,7 @@ async function executeCommand(command: string, parsed: ParsedArgs): Promise<void
   if (command === "help" || command === "--help" || command === "-h" || parsed.positionals.includes("--help")) {
     printHelp(); return;
   }
-  if (!["init", "migrate", "discover", "shard", "semantic", "cpp-semantic", "business", "assess", "approve", "plan", "transform", "status", "decision"].includes(command)) throw new Error("未知命令：" + command);
+  if (!["init", "migrate", "discover", "shard", "semantic", "cpp-semantic", "business", "assess", "approve", "plan", "transform", "status", "decision", "review"].includes(command)) throw new Error("未知命令：" + command);
   if (Number(process.versions.node.split(".")[0]) < 26) {
     console.warn("警告：当前 Node.js " + process.version + " 低于最低要求 >=26.0.0，建议升级后再运行。");
   }
@@ -1004,6 +1059,16 @@ async function executeCommand(command: string, parsed: ParsedArgs): Promise<void
     }
     const root = resolve(parsed.positionals[1] ?? process.cwd());
     await recordApproval(root, target, { actor: parsed.actor, comment: parsed.comment }); return;
+  }
+  if (command === "review") {
+    if (parsed.positionals[0] !== "advisor") throw new Error("用法：npm run dev -- review advisor business|assessment|plan <仓库路径>");
+    const stage = parsed.positionals[1];
+    const root = resolve(parsed.positionals[2] ?? process.cwd());
+    if (stage !== "business" && stage !== "assessment" && stage !== "plan") {
+      throw new Error("Advisor review 阶段必须是 business、assessment 或 plan；transform 会随转换命令自动执行。");
+    }
+    await rerunAdvisorReview(root, stage);
+    return;
   }
   if (command === "decision") {
     const [kind, id, status, rootArgument] = parsed.positionals;
@@ -1087,7 +1152,7 @@ async function main(): Promise<void> {
     return;
   }
   const allowed = ["init", "migrate", "discover", "shard", "semantic", "cpp-semantic",
-    "business", "assess", "approve", "plan", "transform", "decision"];
+    "business", "assess", "approve", "plan", "transform", "decision", "review"];
   if (!allowed.includes(command)) {
     await executeCommand(command, parsed);
     return;
@@ -1097,6 +1162,7 @@ async function main(): Promise<void> {
     : command === "transform" ? parsed.positionals[1]
     : command === "cpp-semantic" ? parsed.positionals[0]
     : command === "decision" ? parsed.positionals[3]
+    : command === "review" ? parsed.positionals[2]
     : parsed.positionals[0];
   const root = resolve(rootArgument ?? process.cwd());
   await withWorkspaceRunLock(root, () => executeCommand(command, parsed), { waitMs: 30_000 });

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { initializeArtifactLayout, readArtifact, writeArtifact } from "../src/storage/artifacts.js";
-import { refreshBehaviorAuditRegisters, recordAuditDecision } from "../src/modernization/audit-register.js";
+import { assertHighRiskDisposition, refreshBehaviorAuditRegisters, recordAuditDecision } from "../src/modernization/audit-register.js";
 
 test("business evidence generates reviewable risk and uncertainty registers", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-audit-register-"));
@@ -37,8 +37,16 @@ test("business evidence generates reviewable risk and uncertainty registers", as
     assert.ok(first.risks >= 3);
     assert.ok(first.uncertainties >= 3);
     const risks = JSON.parse((await readArtifact(root, "RISK_REGISTER.json"))!) as { entries: Array<{id:string;status:string}> };
-    const risk = risks.entries[0]!;
-    await recordAuditDecision(root, "risk", risk.id, "accepted", "architect", "Preserve current behavior; track separately.");
+    const highRisks = risks.entries.filter((item) => {
+      const full = item as typeof item & { severity?: string };
+      return full.severity === "high" || full.severity === "critical";
+    });
+    await assert.rejects(assertHighRiskDisposition(root), /critical\\/high 风险/);
+    for (const highRisk of highRisks) {
+      await recordAuditDecision(root, "risk", highRisk.id, "accepted", "architect", "Preserve current behavior; track separately.");
+    }
+    await assertHighRiskDisposition(root);
+    const risk = highRisks[0]!;
     const second = await refreshBehaviorAuditRegisters(root);
     const refreshed = JSON.parse((await readArtifact(root, "RISK_REGISTER.json"))!) as { entries: Array<{id:string;status:string;decision?:string;history:unknown[]}> };
     const same = refreshed.entries.find((item) => item.id === risk.id)!;

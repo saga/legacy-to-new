@@ -25,7 +25,7 @@ npm run dev -- shard /path/to/repository
 1. 填写 `.legacy-modernization/INTENT.md` 和 `PREFLIGHT.md`。
 2. 执行 `npm run dev -- approve preflight /path/to/repository`。
 3. 执行 `npm run dev -- business /path/to/repository`，生成五项 AS-IS 业务 artifacts。
-4. 检查 `RISK_REGISTER.json`、`UNCERTAINTY_REGISTER.json` 和 Advisor 多视角审查；若存在高风险发现或 Advisor 不可用，先执行 `approve advisor business <仓库路径> --actor <审阅人> --comment <处置理由>`，再审批业务理解。
+4. 检查 RISK_REGISTER.json、UNCERTAINTY_REGISTER.json 和 Advisor 多视角审查。先对每项 critical/high 风险执行 decision risk <ID> accepted|mitigating|resolved <仓库路径> --actor <审阅人> --comment <理由>；风险登记变化后运行 review advisor business <仓库路径> 刷新独立审查，再按报告执行 approve advisor business（若需要）和 approve business。
 5. 执行 `npm run dev -- approve business /path/to/repository`，然后执行 `npm run dev -- assess /path/to/repository`。评估会调用架构、安全和 Critical Reviewer 三个独立 Advisor。
 6. 检查 `advisor-reviews/assessment.json`；若报告要求人工处置，先执行 `approve advisor assessment <仓库路径> --actor <审阅人> --comment <处置理由>`，再执行 `approve assessment`。
 7. 执行 `npm run dev -- plan /path/to/repository`，审阅迁移计划。
@@ -55,6 +55,7 @@ COBOL / Copybook 已接入项目自有 Tree-sitter WASM 语法（语法源码为
 | `npm run dev -- assess <仓库>` | 生成现代化评估 |
 | `npm run dev -- plan <仓库>` | 生成迁移计划 |
 | `npm run dev -- status <仓库>` | 查看阶段状态 |
+| `npm run dev -- review advisor <阶段> <仓库>` | 对当前 business / assessment / plan artifacts 重新运行多视角审查 |
 | `npm run dev -- approve advisor <阶段> <仓库>` | 对 Advisor findings / 不可用结果作人工处置 |
 | `npm run dev -- decision risk|uncertainty <ID> <状态> <仓库>` | 更新风险 / 不确定性登记和决策历史 |
 

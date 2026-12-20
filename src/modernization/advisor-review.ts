@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import { lstat, readFile } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { readWorkspaceFile, writeWorkspaceFile } from "../storage/artifacts.js";
 import { redactSensitiveValues } from "../discovery/scanner.js";
 
@@ -165,7 +167,7 @@ async function consult(
     }),
   });
   const payload = await response.json().catch(() => undefined);
-  if (!response.ok) {
+  if (!response.ok && response.status !== 429) {
     throw new Error("Advisor HTTP " + response.status + ": " +
       String(asRecord(payload).message ?? asRecord(payload).error ?? response.statusText).slice(0, 500));
   }
@@ -205,7 +207,9 @@ export async function runAdvisorMultiEyesReview(
     const disabled: AdvisorReviewRecord = {
       schemaVersion: 1, reviewId: randomUUID(), stage, status: "disabled", createdAt, workspaceId,
       workerModel, profiles: profileList, sourceDigests, contextTruncated: false,
-      decisionRequired: false, decisionReasons: ["ADVISOR_REVIEW_MODE=off：独立 Advisor 审查被显式禁用。"], reviews: [],
+      decisionRequired: true,
+      decisionReasons: ["ADVISOR_REVIEW_MODE=off：高风险审查被显式禁用；必须由人工记录例外处置。"],
+      reviews: [],
     };
     await writeWorkspaceFile(root, "advisor-reviews/" + stage + ".json", JSON.stringify(disabled, null, 2) + "\n");
     return disabled;
@@ -224,8 +228,7 @@ export async function runAdvisorMultiEyesReview(
     };
     await writeWorkspaceFile(root, "advisor-reviews/" + stage + ".json", JSON.stringify(unavailable, null, 2) + "\n");
     if (mode === "required") {
-      // Keep a durable record before the caller decides whether a human override is appropriate.
-      return unavailable;
+      throw new Error("ADVISOR_REVIEW_MODE=required，但 Advisor URL 或认证令牌未配置；已保存 unavailable 报告并阻断阶段。");
     }
     return unavailable;
   }
@@ -304,13 +307,44 @@ export async function runAdvisorMultiEyesReview(
     })),
   };
   await writeWorkspaceFile(root, "advisor-reviews/" + stage + ".json", JSON.stringify(record, null, 2) + "\n");
+  if (mode === "required" && record.status !== "completed") {
+    throw new Error("Advisor_REVIEW_MODE=required，但多视角审查未全部完成；已保存 unavailable/partial 报告并阻断本阶段。");
+  }
   return record;
+}
+
+async function readReviewInput(root: string, sourcePath: string): Promise<string | undefined> {
+  const workspacePrefix = ".legacy-modernization/";
+  if (sourcePath.startsWith(workspacePrefix)) {
+    return readWorkspaceFile(root, sourcePath.slice(workspacePrefix.length));
+  }
+  const absolute = resolve(root, sourcePath);
+  const rel = relative(resolve(root), absolute);
+  if (isAbsolute(rel) || rel === ".." || rel.startsWith(".." + sep)) {
+    throw new Error("Advisor review 输入路径越界：" + sourcePath);
+  }
+  const info = await lstat(absolute).catch((error: unknown) => {
+    if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") return undefined;
+    throw error;
+  });
+  if (!info || info.isSymbolicLink() || !info.isFile()) return undefined;
+  return readFile(absolute, "utf8");
+}
+
+async function assertReviewInputsFresh(root: string, review: AdvisorReviewRecord): Promise<void> {
+  for (const [sourcePath, expectedDigest] of Object.entries(review.sourceDigests ?? {})) {
+    const current = await readReviewInput(root, sourcePath);
+    if (current === undefined || sha256(current) !== expectedDigest) {
+      throw new Error(review.stage + " 阶段 Advisor review 输入已变化：" + sourcePath + "；必须重新执行独立审查。");
+    }
+  }
 }
 
 export async function assertAdvisorReviewDisposition(root: string, stage: AdvisorReviewStage): Promise<void> {
   const reviewRaw = await readWorkspaceFile(root, "advisor-reviews/" + stage + ".json");
   if (!reviewRaw) throw new Error("缺少 " + stage + " 阶段 Advisor review 记录。");
   const review = asRecord(JSON.parse(reviewRaw)) as unknown as AdvisorReviewRecord;
+  await assertReviewInputsFresh(root, review);
   if (!review.decisionRequired) return;
 
   const approvalRaw = await readWorkspaceFile(root, "advisor-reviews/" + stage + "-approval.json");
@@ -335,6 +369,7 @@ export async function recordAdvisorReviewDisposition(
   const reviewRaw = await readWorkspaceFile(root, "advisor-reviews/" + stage + ".json");
   if (!reviewRaw) throw new Error("Advisor review 不存在；不能记录处置。");
   const review = asRecord(JSON.parse(reviewRaw)) as unknown as AdvisorReviewRecord;
+  await assertReviewInputsFresh(root, review);
   if (!review.decisionRequired) throw new Error("本阶段 Advisor review 没有待人工处置项；无需额外批准。");
   const timestamp = new Date().toISOString();
   const approval = {

@@ -59,14 +59,15 @@ npm run dev -- migrate /path/to/repository
 
 业务反向工程对所有路径强制，不能因为选择 1:1 转换而跳过。其产物契约见 [ADR-0010](adr/0010-mandatory-business-reverse-engineering.md)。
 
-CLI 已接入第 5、6 阶段：business 生成五项 artifacts，approve business 校验 manifest 和文件摘要并记录审批；assess、plan、transform 会验证业务审批及产物新鲜度。完整拓扑映射、基线执行、版本差异、受控执行、安全加固和独立验证仍有未完成部分。当前 COBOL 平面 01 级记录到 Java record 试点不代表业务过程翻译、编译或行为等价验证已经完成。
+CLI 已接入业务、风险、不确定性与 Advisor 门禁：business 生成五项业务 artifacts、manifest、RISK_REGISTER 和 UNCERTAINTY_REGISTER；business / assessment / plan / transform 均调用 Advisor multiple-eyes review；高风险发现和审查不可用需要显式人工处置。assess、plan、transform 会验证上游业务审批、Advisor 输入 SHA-256 和证据新鲜度。完整拓扑映射、可执行基线、受控执行、安全加固和行为等价验证仍有未完成部分。当前 COBOL 平面 01 级记录到 Java record 试点不代表业务过程翻译、编译或行为等价验证已经完成。
 
 ## 4. 工作区
 
 目标仓库下的 `.legacy-modernization/` 是控制面：
 
-- `context.json`：目标、范围、版本、工作流及产物登记。
-- `tasks.json`：唯一任务状态、依赖、检查项和证据。
+- `workspace-state.json`：canonical context + tasks 原子快照，带 revision。
+- `context.json`、`tasks.json`：兼容镜像，不是并发写入时的权威状态来源。
+- `locks/run.lock`、`locks/workspace.lock`：整条 CLI 命令互斥与状态短事务互斥。
 - `INTENT.md`：业务问题、预期结果、约束和非目标。
 - `PREFLIGHT.md`：源码边界、版本、工具链、负责人和禁止操作。
 - `BASELINE.md`：基线状态；初始化不会执行构建或测试。
@@ -74,9 +75,11 @@ CLI 已接入第 5、6 阶段：business 生成五项 artifacts，approve busine
 - `discovery.json`、`ast.json`、`entities.json`：确定性证据。
 - `semantic-graph.json`：可选语义证据叠加层。
 - `ASSESSMENT.md`、`MODERNIZATION_BRIEF.md`：评估和计划产物。
+- `RISK_REGISTER.json`、`UNCERTAINTY_REGISTER.json`、`AUDIT_TRAIL.jsonl`：风险、不确定性和人工处置审计。
+- `advisor-reviews/`：各阶段多视角独立审查、处置和追加审批历史。
 - `shards/`、`evidence/`、`logs/`、`cache/`：分片、证据、日志和缓存。
 
-目录权限默认限制为当前用户；写入采用原子替换，并拒绝符号链接。工作区初始化时会写入 `.legacy-modernization/.gitignore`（内容为 `*`），使目标仓库无需修改自身 `.gitignore` 即可忽略工作区。
+同一目标仓库一次只允许一个写入型 CLI 命令运行；评估 / 计划中的 Specialist Agent 由协调器有限并行，不能并发启动多个 CLI 修改同一工作区。任务 lease 有 PID/host/token 和 heartbeat。锁只支持单机本地文件系统；多主机工作区需要外部 DB / 分布式租约和 fencing token。目录权限默认限制为当前用户；写入采用原子替换，并拒绝符号链接。工作区初始化时会写入 `.legacy-modernization/.gitignore`（内容为 `*`），使目标仓库无需修改自身 `.gitignore` 即可忽略工作区。
 
 ## 业务反向工程产物契约
 
@@ -113,3 +116,18 @@ npm run dev -- transform cobol-java /path/to/repository src/CUSTOMER.cbl
 ```
 
 执行前必须完成迁移计划人工审批，且源码版本必须与发现快照一致。生成的源 IR、CodeChangeSet、Java 文件和验证报告只写入 `.legacy-modernization/`；任务状态标记为 partial。遇到未支持的数据布局或子句会直接拒绝生成。当前不转换 Paragraph / PERFORM / CALL、CICS、IMS、JCL、DB2 或 VSAM 业务过程，也不执行 Java 编译和行为等价测试。
+
+
+## Advisor 和风险处置
+
+默认运行以下多视角审查：business：domain、architect、critical-reviewer；assessment / plan：architect、security、critical-reviewer；transform：engineering、security、critical-reviewer。
+
+服务由项目外部部署，通过 ADVISOR_SERVICE_URL 和 ADVISOR_SERVICE_TOKEN 连接；服务端 host 自己验证身份并生成 budget key。客户端不发送 budgetKey。若修改风险或不确定性登记后导致审查输入摘要失效，可执行：
+
+```bash
+npm run dev -- review advisor business /path/to/repository
+npm run dev -- approve advisor business /path/to/repository --actor <reviewer> --comment "已逐项评估 findings"
+npm run dev -- approve business /path/to/repository
+```
+
+critical/high 风险必须先用 decision risk <ID> accepted|mitigating|resolved 记录责任人和理由。Advisor 建议不能替代业务批准。具体协议见风险和不确定性登记文档与 ADR-0012。

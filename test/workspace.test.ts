@@ -239,3 +239,24 @@ test("v2 工作区必须显式迁移，旧评估和计划审批失效", async ()
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+test("stale workspace snapshots cannot claim or submit another executor's task", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-workspace-lease-"));
+  try {
+    const workflow = await loadWorkflowSkill(resolve("."));
+    const ownerState = await initializeWorkspace(root, workflow);
+    const staleState = await loadWorkspace(root);
+    await startTask(ownerState, "repository-discovery");
+    await assert.rejects(startTask(staleState, "repository-discovery"), /另一执行器持有|工作区已有阶段正在执行/);
+    await assert.rejects(
+      markCheckDone(staleState, "repository-discovery", "discovery-written", ["stale-discovery.json"]),
+      /不拥有任务租约|租约已失效/,
+    );
+    const persisted = await loadWorkspace(root);
+    assert.equal(persisted.tasks.tasks.find((task) => task.id === "repository-discovery")?.status, "in_progress");
+    assert.ok(persisted.tasks.tasks.find((task) => task.id === "repository-discovery")?.lease);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

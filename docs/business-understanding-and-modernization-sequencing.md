@@ -211,7 +211,10 @@ Phase A 的批准不能自动授权 Phase B。
 | 业务反向工程 CLI | **已实现第一版**：`business` 命令调用结构化模型输出，生成五项 artifacts，并校验 Enhanced Markdown、来源路径和行号 | 从单次有限上下文提取升级为按 Business Function / shard 增量提取、归并和独立质疑 |
 | 业务 artifacts 与 manifest | **已实现**：五项文件、`BUSINESS_ARTIFACTS.json`、分析输入指纹、源码文件 SHA-256 和 artifact SHA-256 | 增加 schema 版本迁移、跨分片稳定 ID 冲突检测及可增量更新 |
 | 业务审核审批 | **已实现**：`approve business` 绑定 manifest 与五项 artifact 摘要；`assess`、`plan`、`transform` 核验审批及证据新鲜度 | 目前 actor 仍是 CLI 自报字符串；后续需宿主身份认证 / 授权，并将差异例外审批结构化 |
-| 工作区迁移 | **已实现**：v2 工作区显式 `migrate` 到 v3，新增业务阶段并使旧评估和计划失效 | 对未来 workflow/schema 变化建立可测试的逐版本迁移链 |
+| 工作区迁移 | **已实现**：v2–v4 工作区显式 `migrate` 到 v5，新增业务、风险登记和 Advisor 检查，并使旧评估和计划失效 | 对未来 workflow/schema 变化建立可测试的逐版本迁移链 |
+| 工作区并发与长任务 | **已实现单机版**：mutating CLI run lock、短事务锁、canonical workspace-state.json revision、task lease/PID/host/token、heartbeat、异常进程恢复；动态转换任务先注册再执行 | 当前锁依赖单机本地文件系统；多主机 / 共享文件系统需要数据库租约和 fencing token；应继续增加 kill -9、锁竞争和跨进程故障注入测试 |
+| 风险与不确定性审计 | **已实现第一版**：RISK_REGISTER.json、UNCERTAINTY_REGISTER.json、稳定 ID、证据指纹、状态、处置理由、history、AUDIT_TRAIL.jsonl；critical/high 风险未处置会阻止业务审批 | 需要正式的 preservation exception / approved-change schema，并将每项行为偏离与业务 Claim、测试差异、授权人和有效范围绑定 |
+| Advisor multiple-eyes review | **已实现 HTTP 接入**：business / assessment / plan / transform 使用独立 profile 并行审查；报告、输入 SHA-256、usage、findings、recommendation、confidence 和人工处置均持久化 | 仍需在部署环境提供 Advisor service、模型对策略和 host authorization；CLI actor 尚未接企业 IAM |
 | 业务证据追踪 | **部分实现**：稳定业务 ID、Claim/Evidence、源码行号、文件级映射、unmapped / unknown 清单 | 补足多对多程序 / 数据表 / 字段 / SQL / API / JCL / Job / 测试 / 运行证据映射，支持跨 shard 合并 |
 | 业务分析覆盖 | **部分实现且明确标记 partial**：manifest 记录源码摘录、AST、实体图、语义证据覆盖；不完整时任务为 partial，评估强制 preliminary | 当前单次模型请求仍受上下文和记录数上限约束；需要真正的 shard 级分析、合并、全量覆盖核算与缺口回扫 |
 | 业务行为测试 | **尚未实现**：目前生成 `BUSINESS_SCENARIOS.md`，没有从场景生成可执行特征测试 | 将场景映射到 characterization / golden-master / differential tests，保存输入、数据前后状态和副作用 |
@@ -224,13 +227,16 @@ Phase A 的批准不能自动授权 Phase B。
 
 ### 已实现的强制门禁
 
-- 工作流 v3 启用业务反向工程和业务审核两个阶段。
-- 现有 v2 工作区必须显式运行 `migrate`；迁移使旧评估和计划审批失效。
+- 工作流 v5 将风险登记、不确定性登记和 Advisor 多视角审查设为业务、评估和计划阶段的必需产物 / 检查项。
+- 现有 v2–v4 工作区必须显式运行 `migrate` 升级到当前 v5；迁移使旧评估和计划审批失效。
 - `business` 生成五项业务文件和 manifest；无效 DSL、越界路径或行号、源内容变化会阻止产物通过验证。
 - `approve business` 对 manifest 和五项业务文件做摘要绑定。
 - `assess`、`plan`、`transform` 都要求业务 artifacts 完整且审批新鲜。
 - 业务来源证据或静态分析输入变化后，相关业务产物、评估和计划会失效。
 - 业务分析上下文或静态证据抽样时，manifest / task 会标记 partial；最终评估被强制为 preliminary。
+- 写入型 CLI 通过本机 run lock 串行化；任务 lease 与 heartbeat 支持同机异常进程恢复，但不能当成分布式锁。
+- business 生成风险和不确定性登记；critical/high 风险必须显式处置，人工决策与 Advisor 报告绑定 SHA-256。
+- business / assessment / plan / transform 执行多视角 Advisor 审查；未完成、不可用、非 accept、关键 findings、保留问题或截断上下文均要求人工处置。
 
 ## 7. 后续实现顺序
 
@@ -255,3 +261,12 @@ Phase A 的批准不能自动授权 Phase B。
 10. Sneed & Verhoef, [Re-implementing a legacy system](https://doi.org/10.1016/j.jss.2019.05.012), Journal of Systems and Software, 2019.
 11. Sneed & Verhoef, [From COBOL to Business Rules](https://doi.org/10.1007/978-3-030-26574-8_14), Springer, 2020.
 12. Chiranjeevi B. S. & Chimalakonda, [LLM Vs Rule-Based — The COBRAIN Tool](https://conf.researchr.org/details/ease-2025/ease-2025-research-papers/57/LLM-Vs-Rule-Based-A-Tool-and-Empirical-Study-on-Extracting-Business-Rules-from-COBO), EASE 2025.
+
+
+### 并发和 Advisor 的实现边界
+
+当前工作区采用 single-writer command 模型：同一仓库的一次写入型 CLI 命令持有 run.lock，状态提交使用独立的短事务锁。评估与计划内部仍可以用 maxParallelAgents 并发启动独立 Specialist；每个 Specialist 只获得其职责所需的证据，最终由协调器汇总并写入。不要通过同时启动多个 CLI 来并行处理同一个工作区。
+
+workspace-state.json 是 canonical context + task 快照，revision 单调递增；context.json / tasks.json 仅为兼容镜像。任务 lease 包含 token、PID、host、attempt、heartbeat 和 expiry。发现同机执行进程已退出后可以恢复；对其他主机的 lease 保守阻断。本实现不是 NFS / 共享文件系统 / 多主机锁服务。
+
+Advisor 使用 @saga/advisor-service 的 /v1/consult，每个高影响阶段并发调用三个独立 profile。输入先脱敏、限制长度并绑定 SHA-256。auto 是默认模式；服务没有配置时写入 unavailable 报告而不是伪装为通过；required 在任一视角不可用时阻断；off 仍写入 disabled 报告并显式经过人工例外处置。风险、不确定性或业务材料变化后，旧 Advisor 报告失效，可执行 review advisor <stage> 重新审查。Advisor accept 不替代人工阶段审批。

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { readArtifact, writeArtifact } from "../storage/artifacts.js";
+import { appendWorkspaceFile, readArtifact, writeArtifact } from "../storage/artifacts.js";
+import { withWorkspaceLock } from "../storage/workspace-lock.js";
 
 type JsonRecord = Record<string, unknown>;
 type AuditStatus = "open" | "investigating" | "accepted" | "mitigating" | "resolved";
@@ -64,6 +65,7 @@ function preserveEntry(
     ...(previous?.decision ? { decision: previous.decision } : {}),
     ...(previous?.decisionBy ? { decisionBy: previous.decisionBy } : {}),
     ...(previous?.decisionAt ? { decisionAt: previous.decisionAt } : {}),
+    sourceNoLongerDetected: false,
     evidenceFingerprint: fingerprint,
     history,
   };
@@ -75,10 +77,12 @@ async function readRegister(root: string, name: string): Promise<Map<string, Aud
   try {
     const parsed = record(JSON.parse(raw));
     const entries = Array.isArray(parsed.entries) ? parsed.entries : [];
-    return new Map(entries.map((item) => {
+    const result = new Map<string, AuditEntry>();
+    for (const item of entries) {
       const entry = record(item) as AuditEntry;
-      return [entry.id, entry];
-    }).filter(([id]) => typeof id === "string"));
+      if (typeof entry.id === "string") result.set(entry.id, entry);
+    }
+    return result;
   } catch {
     throw new Error(name + " 不是有效 JSON；为防止覆盖人工审核记录，拒绝重新生成。");
   }
@@ -115,7 +119,13 @@ export async function refreshBehaviorAuditRegisters(root: string): Promise<Behav
     category: string, title: string, description: string, severity: "critical" | "high" | "medium" | "low",
     evidence: unknown[], relatedBusinessItemIds: string[] = [],
   ): void => {
-    const identity = { category, title, evidence: evidence.map((item) => record(item).path ?? item), relatedBusinessItemIds };
+    const paths = evidence.map((item) => record(item).path ?? item).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+    const identity = {
+      category,
+      relatedBusinessItemIds: [...relatedBusinessItemIds].sort(),
+      paths,
+      title: relatedBusinessItemIds.length ? undefined : title,
+    };
     const id = stableId("risk", identity);
     risks.push(preserveEntry({
       id, category, title, description, severity,
@@ -129,7 +139,13 @@ export async function refreshBehaviorAuditRegisters(root: string): Promise<Behav
     category: string, title: string, description: string,
     evidence: unknown[], relatedBusinessItemIds: string[] = [],
   ): void => {
-    const identity = { category, title, evidence, relatedBusinessItemIds };
+    const paths = evidence.map((item) => record(item).path ?? item).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+    const identity = {
+      category,
+      relatedBusinessItemIds: [...relatedBusinessItemIds].sort(),
+      paths,
+      title: category === "open-question" || relatedBusinessItemIds.length === 0 ? title : undefined,
+    };
     const id = stableId("uncertainty", identity);
     uncertainties.push(preserveEntry({
       id, category, title, description,
@@ -137,7 +153,8 @@ export async function refreshBehaviorAuditRegisters(root: string): Promise<Behav
     } as Omit<AuditEntry, "history" | "status" | "disposition" | "evidenceFingerprint">, previousUnknowns.get(id)));
   };
 
-  const incompleteCoverage = coverage.status === "partial" || trace.inventory === undefined;
+  const incompleteCoverage = coverage.status === "partial" ||
+    coverage.inventoryTruncated === true || trace.inventory === undefined;
   if (incompleteCoverage) {
     addRisk(
       "analysis-coverage",
@@ -204,6 +221,32 @@ export async function refreshBehaviorAuditRegisters(root: string): Promise<Behav
       [{ path, detail: source.note ?? source.role ?? "mapping unknown" }]);
   }
 
+  // 旧条目不能因为新一轮模型未再次提及就自动消失或被视为已解决。
+  const retainUndetected = (
+    current: AuditEntry[],
+    previous: Map<string, AuditEntry>,
+  ): AuditEntry[] => {
+    const ids = new Set(current.map((item) => item.id));
+    for (const [id, old] of previous) {
+      if (ids.has(id)) continue;
+      const alreadyRecorded = old.lastNotDetectedAnalysisFingerprint === analysisFingerprint;
+      current.push({
+        ...old,
+        sourceNoLongerDetected: true,
+        lastNotDetectedAnalysisFingerprint: analysisFingerprint,
+        history: alreadyRecorded ? [...(old.history ?? [])] : [...(old.history ?? []), {
+          at: generatedAt,
+          event: "not-reproduced-by-current-analysis; requires-human-verification",
+          fromStatus: old.status,
+          evidenceFingerprint: old.evidenceFingerprint,
+        }],
+      });
+    }
+    return current;
+  };
+  retainUndetected(risks, previousRisks);
+  retainUndetected(uncertainties, previousUnknowns);
+
   const riskDocument = {
     schemaVersion: 1,
     generatedAt,
@@ -240,6 +283,22 @@ export async function refreshBehaviorAuditRegisters(root: string): Promise<Behav
   };
 }
 
+export async function assertHighRiskDisposition(root: string): Promise<void> {
+  const raw = await readArtifact(root, "RISK_REGISTER.json");
+  if (!raw) throw new Error("缺少 RISK_REGISTER.json；必须先完成业务反向工程和风险登记。");
+  const document = record(JSON.parse(raw));
+  const unresolved = array(document.entries).filter((entry) => {
+    const severity = String(entry.severity ?? "").toLowerCase();
+    const status = String(entry.status ?? "open");
+    return (severity === "critical" || severity === "high") &&
+      !["accepted", "mitigating", "resolved"].includes(status);
+  });
+  if (unresolved.length) {
+    throw new Error("仍有 " + unresolved.length + " 项 critical/high 风险没有责任人处置。请先使用 decision risk <ID> accepted|mitigating|resolved <仓库> --actor <审阅人> --comment <理由>，再审批业务理解。未处置：" +
+      unresolved.map((entry) => String(entry.id) + " (" + String(entry.title ?? "") + ")").join("；"));
+  }
+}
+
 export async function recordAuditDecision(
   root: string,
   registerKind: "risk" | "uncertainty",
@@ -249,33 +308,55 @@ export async function recordAuditDecision(
   rationale: string,
 ): Promise<void> {
   if (!actor.trim() || !rationale.trim()) throw new Error("审计决策必须提供 --actor 和 --comment。");
-  const name = registerKind === "risk" ? "RISK_REGISTER.json" : "UNCERTAINTY_REGISTER.json";
-  const raw = await readArtifact(root, name);
-  if (!raw) throw new Error("审计登记不存在：" + name);
-  const document = record(JSON.parse(raw));
-  if (!Array.isArray(document.entries)) throw new Error(name + " 缺少 entries。");
-  const entries = document.entries.map((value) => record(value) as AuditEntry);
-  const entry = entries.find((item) => item.id === id);
-  if (!entry) throw new Error(name + " 中不存在 ID：" + id);
-  const previous = entry.status;
-  entry.status = status;
-  entry.decision = rationale;
-  entry.decisionBy = actor;
-  entry.decisionAt = new Date().toISOString();
-  entry.history = [...(entry.history ?? []), {
-    at: entry.decisionAt,
-    event: "human-disposition",
-    actor,
-    rationale,
-    fromStatus: previous,
-    toStatus: status,
-    evidenceFingerprint: entry.evidenceFingerprint,
-  }];
-  document.generatedAt = new Date().toISOString();
-  document.entries = entries;
-  const open = entries.filter((item) => item.status === "open").length;
-  document.summary = { ...record(document.summary), open, total: entries.length };
-  await writeArtifact(root, name, JSON.stringify(document, null, 2) + "\n");
+  await withWorkspaceLock(root, async () => {
+    const name = registerKind === "risk" ? "RISK_REGISTER.json" : "UNCERTAINTY_REGISTER.json";
+    const raw = await readArtifact(root, name);
+    if (!raw) throw new Error("审计登记不存在：" + name);
+    const beforeDigest = sha256(raw);
+    const document = record(JSON.parse(raw));
+    if (!Array.isArray(document.entries)) throw new Error(name + " 缺少 entries。");
+    const entries = document.entries.map((value) => record(value) as AuditEntry);
+    const entry = entries.find((item) => item.id === id);
+    if (!entry) throw new Error(name + " 中不存在 ID：" + id);
+    const previous = entry.status;
+    const decisionAt = new Date().toISOString();
+    entry.status = status;
+    entry.disposition = status === "accepted" ? "accepted" : status === "resolved" ? "resolved" : status;
+    entry.decision = rationale;
+    entry.decisionBy = actor;
+    entry.decisionAt = decisionAt;
+    entry.sourceNoLongerDetected = false;
+    entry.history = [...(entry.history ?? []), {
+      at: decisionAt,
+      event: "human-disposition",
+      actor,
+      rationale,
+      fromStatus: previous,
+      toStatus: status,
+      evidenceFingerprint: entry.evidenceFingerprint,
+    }];
+    document.generatedAt = decisionAt;
+    document.entries = entries;
+    const open = entries.filter((item) => item.status === "open").length;
+    document.summary = {
+      ...record(document.summary),
+      open,
+      total: entries.length,
+      criticalOrHigh: entries.filter((item) => item.severity === "critical" || item.severity === "high").length,
+    };
+    await appendWorkspaceFile(root, "AUDIT_TRAIL.jsonl", JSON.stringify({
+      timestamp: decisionAt,
+      event: "human-audit-disposition",
+      register: name,
+      entryId: id,
+      fromStatus: previous,
+      toStatus: status,
+      actor,
+      rationale,
+      previousRegisterSha256: beforeDigest,
+    }) + "\n");
+    await writeArtifact(root, name, JSON.stringify(document, null, 2) + "\n");
+  });
 }
 
 export async function auditRegisterIds(root: string, kind: "risk" | "uncertainty"): Promise<string[]> {
