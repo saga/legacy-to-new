@@ -231,7 +231,14 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
           provenance: { method: "import-resolution", confidence: unresolvedRelative ? "medium" : "high" } });
         addRelation({ id: stableId("rel", sourceId + ":depends_on:" + targetId + ":" + item.line),
           source: sourceId, target: targetId, type: "depends_on",
-          evidence: { path: parsed.path, line: item.line }, confidence: unresolvedRelative || unresolvedCopybook ? "medium" : "high" });
+          evidence: {
+            path: parsed.path, line: item.line,
+            resolution: unresolvedRelative || unresolvedCopybook ? "unresolved" : "syntactic",
+            detail: unresolvedRelative || unresolvedCopybook
+              ? "Import target is absent from the scanned source inventory."
+              : "External package or module name was extracted from a source import; installation/linkage was not verified.",
+          },
+          confidence: unresolvedRelative || unresolvedCopybook ? "low" : "medium" });
       }
     }
     for (const call of parsed.calls) {

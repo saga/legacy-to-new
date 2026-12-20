@@ -14,6 +14,7 @@ test("Tree-sitter parses multiple languages and builds a provenance-backed entit
     await writeFile(join(root, "src", "util.ts"), "export function normalize(input: string) { return input.trim(); }\n");
     await writeFile(join(root, "src", "main.ts"), [
       'import { normalize } from "./util";',
+      'import { neverFound } from "./missing-module";',
       "export function localHelper(value: string) { return value; }",
       "export class Application {",
       "  start(value: string) { localHelper(value); missingLegacyApi(value); return normalize(value); }",
@@ -87,6 +88,8 @@ test("Tree-sitter parses multiple languages and builds a provenance-backed entit
       relation.evidence.resolution === "inferred"));
     assert.ok(graph.relations.some((relation) =>
       relation.type === "calls" && relation.evidence.resolution === "unresolved"));
+    assert.ok(graph.relations.some((relation) =>
+      relation.type === "depends_on" && relation.evidence.resolution === "unresolved"));
     const appEntity = graph.entities.find((entity) => entity.name === "Application");
     assert.ok(appEntity?.source?.path === "src/main.ts");
     assert.ok(graph.aliasIndex.Application?.includes(appEntity.id));
