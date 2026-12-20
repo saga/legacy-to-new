@@ -301,9 +301,11 @@ function parseStatement(node: TreeSitterNode, path: string): ProgramStatementIR 
   if (node.type === "try_statement") {
     const bodyNode = node.childForFieldName("body") ?? node.namedChildren.find((child) => child.type === "compound_statement");
     const catches = node.namedChildren.filter((child) => child.type === "catch_clause").map((clause) => {
-      const parameters = clause.childForFieldName("parameters") ?? findDescendant(clause, "parameter_declaration");
-      const type = parameters?.childForFieldName("type")?.text;
-      const declarator = parameters?.childForFieldName("declarator");
+      const parameters = clause.childForFieldName("parameters");
+      const parameter = parameters?.type === "parameter_declaration"
+        ? parameters : findDescendant(parameters ?? clause, "parameter_declaration");
+      const type = parameter?.childForFieldName("type")?.text;
+      const declarator = parameter?.childForFieldName("declarator");
       const name = declarator ? findIdentifier(declarator) : undefined;
       const catchBody = clause.childForFieldName("body") ?? clause.namedChildren.find((child) => child.type === "compound_statement");
       return {
@@ -597,8 +599,10 @@ function mapType(
   overrides: Record<string, string>,
   knownTypes: Set<string>,
   options: CppTargetOptions,
+  templateParameters: ReadonlySet<string> = new Set<string>(),
 ): { target: string; imports: string[] } {
   const normalized = sourceType.replace(/\s+/g, " ").trim();
+  if (templateParameters.has(normalized)) return { target: normalized, imports: [] };
   const custom = overrides[normalized];
   if (custom) {
     if (target === "java" && custom.includes(".")) return { target: custom.split(".").at(-1)!, imports: [custom] };
@@ -608,7 +612,7 @@ function mapType(
   if (normalized === "void") return { target: target === "java" ? "void" : "None", imports: [] };
   const vector = normalized.match(/^(?:std::)?vector\s*<\s*(.+)\s*>$/);
   if (vector) {
-    const element = mapType(vector[1]!, target, overrides, knownTypes, options);
+    const element = mapType(vector[1]!, target, overrides, knownTypes, options, templateParameters);
     if (target === "java") {
       const boxed = new Map([
         ["boolean", "Boolean"], ["byte", "Byte"], ["short", "Short"], ["int", "Integer"],
@@ -620,7 +624,7 @@ function mapType(
   }
   const optional = normalized.match(/^(?:std::)?optional\s*<\s*(.+)\s*>$/);
   if (optional) {
-    const inner = mapType(optional[1]!, target, overrides, knownTypes, options);
+    const inner = mapType(optional[1]!, target, overrides, knownTypes, options, templateParameters);
     if (target === "java") {
       const boxed = new Map([
         ["boolean", "Boolean"], ["byte", "Byte"], ["short", "Short"], ["int", "Integer"],
@@ -634,16 +638,13 @@ function mapType(
   if (generic) {
     const base = generic[1]!.replace(/^.*::/, "");
     if (knownTypes.has(base)) {
+      const mappedBase = mapType(base, target, overrides, knownTypes, options, templateParameters);
       const mappedArguments = splitTemplateArguments(generic[2]!).map((item) =>
-        mapType(item, target, overrides, knownTypes, options));
-      const imports = mappedArguments.flatMap((item) => item.imports);
-      if (target === "python" && !declarationLocalName(base, knownTypes, options)) {
-        imports.push(...mapType(base, target, overrides, knownTypes, options).imports);
-      }
+        mapType(item, target, overrides, knownTypes, options, templateParameters));
       return {
-        target: base + (target === "java" ? "<" : "[") + mappedArguments.map((item) => item.target).join(", ") +
+        target: mappedBase.target + (target === "java" ? "<" : "[") + mappedArguments.map((item) => item.target).join(", ") +
           (target === "java" ? ">" : "]"),
-        imports,
+        imports: [...mappedBase.imports, ...mappedArguments.flatMap((item) => item.imports)],
       };
     }
   }
@@ -678,10 +679,6 @@ function mapType(
   throw new Error("C++ 类型尚无内置映射或项目内声明，请在 transformation.json 中配置：" + normalized);
 }
 
-function declarationLocalName(_name: string, _knownTypes: Set<string>, _options: CppTargetOptions): boolean {
-  return true;
-}
-
 function validateIdentifier(name: string, target: CppTargetLanguage): void {
   const reserved = target === "java"
     ? new Set(["abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class", "const", "continue", "default", "do", "double", "else", "enum", "extends", "final", "finally", "float", "for", "goto", "if", "implements", "import", "instanceof", "int", "interface", "long", "native", "new", "package", "private", "protected", "public", "return", "short", "static", "strictfp", "super", "switch", "synchronized", "this", "throw", "throws", "transient", "try", "void", "volatile", "while", "true", "false", "null", "_"])
@@ -695,16 +692,17 @@ function mapStatementTypes(
   overrides: Record<string, string>,
   knownTypes: Set<string>,
   options: CppTargetOptions,
+  templateParameters: ReadonlySet<string>,
 ): { statement: ProgramStatementIR; imports: string[] } {
   const imports: string[] = [];
   let initializer: ProgramStatementIR | undefined;
   if (statement.initializer) {
-    const mapped = mapStatementTypes(statement.initializer, target, overrides, knownTypes, options);
+    const mapped = mapStatementTypes(statement.initializer, target, overrides, knownTypes, options, templateParameters);
     initializer = mapped.statement;
     imports.push(...mapped.imports);
   }
   const body = statement.body.map((item) => {
-    const mapped = mapStatementTypes(item, target, overrides, knownTypes, options);
+    const mapped = mapStatementTypes(item, target, overrides, knownTypes, options, templateParameters);
     imports.push(...mapped.imports);
     return mapped.statement;
   });
@@ -716,7 +714,7 @@ function mapStatementTypes(
   const catchClauses = statement.catchClauses.map((clause) => {
     let targetType: string | undefined;
     if (clause.type) {
-      const mapped = mapType(clause.type, target, overrides, knownTypes, options);
+      const mapped = mapType(clause.type, target, overrides, knownTypes, options, templateParameters);
       targetType = mapped.target;
       imports.push(...mapped.imports);
     }
@@ -729,7 +727,7 @@ function mapStatementTypes(
   });
   let targetType: string | undefined;
   if (statement.kind === "variable" && statement.sourceType) {
-    const mapped = mapType(statement.sourceType, target, overrides, knownTypes, options);
+    const mapped = mapType(statement.sourceType, target, overrides, knownTypes, options, templateParameters);
     targetType = mapped.target;
     imports.push(...mapped.imports);
   }
@@ -774,6 +772,7 @@ export async function generateCppProject(
 
   const rawDeclarations = parsedFiles.flatMap((file) => file.declarations);
   const names = new Set<string>();
+  const templateParameters = new Set(rawDeclarations.flatMap((item) => item.typeParameters));
   for (const declaration of rawDeclarations) {
     if (names.has(declaration.name)) throw new Error("本次转换中存在同名 C++ 类，当前不支持命名空间重名：" + declaration.name);
     names.add(declaration.name);
@@ -787,7 +786,7 @@ export async function generateCppProject(
   for (const declaration of rawDeclarations) {
     const fields = declaration.fields.map((field) => {
       validateIdentifier(field.name, target);
-      const mapped = mapType(field.sourceType, target, options.typeMappings ?? {}, names, options);
+      const mapped = mapType(field.sourceType, target, options.typeMappings ?? {}, names, options, templateParameters);
       const referenced = referencedTypeName(field.sourceType, rawTypeNames);
       if (referenced) relationships.push({
         fromDeclaration: declaration.name, targetType: referenced, kind: "field", source: field.source,
@@ -809,9 +808,9 @@ export async function generateCppProject(
         throw new Error("方法体存在未建模语句或仅有声明而无定义；为避免生成空方法或丢失语义，已拒绝转换：" +
           declaration.name + "." + method.name + "（" + method.controlFlow.join("、") + "）");
       }
-      const returnType = mapType(method.sourceReturnType, target, options.typeMappings ?? {}, names, options);
+      const returnType = mapType(method.sourceReturnType, target, options.typeMappings ?? {}, names, options, templateParameters);
       const parameters = method.parameters.map((parameter) => {
-        const mapped = mapType(parameter.sourceType, target, options.typeMappings ?? {}, names, options);
+        const mapped = mapType(parameter.sourceType, target, options.typeMappings ?? {}, names, options, templateParameters);
         const referenced = referencedTypeName(parameter.sourceType, rawTypeNames);
         if (referenced) relationships.push({
           fromDeclaration: declaration.name, targetType: referenced, kind: "parameter", source: method.source,
@@ -824,7 +823,7 @@ export async function generateCppProject(
         };
       });
       const body = method.body.map((statement) => {
-        const mapped = mapStatementTypes(statement, target, options.typeMappings ?? {}, names, options);
+        const mapped = mapStatementTypes(statement, target, options.typeMappings ?? {}, names, options, templateParameters);
         return mapped.statement;
       });
       const methodIr: ProgramMethodIR = {
@@ -879,26 +878,26 @@ export async function generateCppProject(
     declarations.push(programDeclaration);
     const imports = fields.flatMap((field) => {
       const original = declaration.fields.find((item) => item.name === field.name)!;
-      return mapType(original.sourceType, target, options.typeMappings ?? {}, names, options).imports;
+      return mapType(original.sourceType, target, options.typeMappings ?? {}, names, options, templateParameters).imports;
     });
     for (const method of declaration.methods) {
       imports.push(...mapType(method.sourceReturnType, target, options.typeMappings ?? {}, names, options).imports);
       for (const parameter of method.parameters) imports.push(...mapType(parameter.sourceType, target, options.typeMappings ?? {}, names, options).imports);
       for (const statement of methods.find((item) => item.name === method.name)!.body) {
         const collectImports = (item: ProgramStatementIR): void => {
-          if (item.sourceType) imports.push(...mapType(item.sourceType, target, options.typeMappings ?? {}, names, options).imports);
+          if (item.sourceType) imports.push(...mapType(item.sourceType, target, options.typeMappings ?? {}, names, options, templateParameters).imports);
           item.body.forEach(collectImports);
           item.alternateBody.forEach(collectImports);
           if (item.initializer) collectImports(item.initializer);
           item.catchClauses.forEach((clause) => {
-            if (clause.type) imports.push(...mapType(clause.type, target, options.typeMappings ?? {}, names, options).imports);
+            if (clause.type) imports.push(...mapType(clause.type, target, options.typeMappings ?? {}, names, options, templateParameters).imports);
             clause.body.forEach(collectImports);
           });
         };
         collectImports(statement);
       }
     }
-    for (const base of declaration.baseTypes) imports.push(...mapType(base, target, options.typeMappings ?? {}, names, options).imports);
+    for (const base of declaration.baseTypes) imports.push(...mapType(base, target, options.typeMappings ?? {}, names, options, templateParameters).imports);
     targetDeclarations.push({
       declaration: programDeclaration,
       methods: targetMethods,

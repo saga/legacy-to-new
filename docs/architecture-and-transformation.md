@@ -2,92 +2,95 @@
 
 ## 目标
 
-项目采用语言无关的 Modernization Core，并通过语言适配器、平台适配器和语言无关 IR 承接不同遗留技术栈。COBOL 是首个接入的源语言，不是核心架构的唯一目标。
+项目以语言无关的 Modernization Core 和统一 IR 为中心，通过语言前端、平台适配器和目标语言适配器承接不同遗留技术栈。COBOL 是首个接入的源语言，C++ 是当前复杂语句和跨文件类型关系的验证前端；核心 Contract 不以任一源语言的 AST 节点命名。
 
 ## 分层边界
 
 - Modernization Core：工作流、任务状态、证据、依赖图、Agent 编排、审批与审计。
-- Language Adapter：扩展名、Tree-sitter 语法、预处理、符号与语义抽取。
+- Language Frontend：扩展名、Tree-sitter 语法、源预处理、符号/类型/语句/表达式抽取。
 - Platform Adapter：IBM z/OS、Java 企业应用、原生 C/C++ 等运行平台及构建生态线索。
-- 共享 IR Contract：数据项、程序结构和源位置使用统一容器；COBOL 和 C++ 转换都会输出 ProgramIR；COBOL 另保留 LegacyProgramIR，供 PIC / USAGE 等源语言细节追溯。当前 ProgramIR 已覆盖声明、字段、方法签名、参数、调用关系、控制流节点、表达式树、include 依赖和源码位置；暂不等同于完整可执行的跨语言业务行为 IR。
-- Target Adapter / Transformation：把经过审阅的 IR 映射到目标语言，并生成隔离的 CodeChangeSet。
-- Validation：编译、测试、差分、数据兼容和人工审批。生成代码不是行为等价证明。
+- Shared IR：语言中立的声明、类型引用、类型关系、递归语句、表达式、依赖和源位置。
+- Target Adapter：只消费共享 IR，负责目标类型、导入、语法、运行时约束和文件布局。
+- Validation：目标编译/语法检查、差分测试、数据兼容和人工审批。生成代码不是行为等价证明。
 
-## Contract 与 LLM
+## 统一 IR 的责任边界
 
-src/contracts/index.ts 是正式数据 Contract 的入口。跨模块 JSON、持久化工作区、Agent 请求和 LLM 输出应优先定义 Zod Schema，并由 Schema 推导 TypeScript 类型。模型输出通过 JSON Schema 提示、Zod 解析和一次修复重试；无法通过校验时必须失败，不得把不合格文本写成正式产物。
+`src/contracts/index.ts` 是正式 Contract 入口，所有跨模块结构由 Zod Schema 校验，并由 Schema 推导 TypeScript 类型。当前 ProgramIR 的公共结构包括：
 
-## 当前语言与平台适配
+- 声明：类型名称、类别、模板参数、基类、字段、方法及源码位置。
+- 类型：语言中立的 builtin / named / generic / array / pointer / reference / optional 类型引用；字段、参数、返回值及继承关系形成项目级关系边。
+- 表达式：标识符、字面量、二元/一元运算、更新、赋值、条件表达式、成员访问、调用、下标和括号表达式。
+- 语句：递归代码块、变量、return、if/else、for、while、do-while、try/catch、throw、break 和 continue。每个语句保留源码位置，for 循环独立保存初始化、条件、更新和循环体。
+- 依赖：源文件间 include/import 依赖及其目标路径、来源位置。
 
-src/languages/registry.ts 注册源码语言和 Tree-sitter grammar；COBOL 固定格式预处理由 COBOL Adapter 提供。src/platforms/registry.ts 单独识别平台候选，避免把 CICS / IMS / DB2 等运行平台概念塞进 COBOL 语法层。
+共享 IR 表达可跨语言消费的语义，不强迫所有语言都支持相同的语法子集。前端必须把源语法映射到明确节点；未知或无法保真的结构必须保留为 unsupported/other 并阻断目标生成，不能静默丢弃。语言特有信息可通过可追溯的类型引用、元数据扩展或独立源语言 IR 保存，不能将 Tree-sitter 节点名写入公共语义字段。
 
-平台识别结果仅是候选信号，不代表已经连接目标编译器或运行时。现有语义分析仍保留 COBOL / JCL 专用规则，后续应逐步迁移到平台适配包，不应继续向核心发现管线增加语言分支。
+目前 COBOL 转换试点仍使用 `LegacyProgramIR` 表达 PIC / USAGE 等 COBOL 特有数据细节。后续 COBOL 过程语句接入时，应映射到相同的 ProgramStatementIR / ProgramExpressionIR，不应另建一套与 C++ 不兼容的控制流模型。
 
-## 转换与安全
+## 转换阶段
 
-TransformationSpec 描述源语言、目标语言和转换策略；ProgramIR 是语言中立的声明/字段表示；LegacyProgramIR 仅承载 COBOL 源语言特有细节；CodeChangeSet 是待审阅的文件变更集合；ValidationReport 记录目标语言编译/语法检查、行为等价检查和限制。转换会在临时目录中尝试 javac 或 Python AST 检查，不执行源仓库构建，也不将语法通过等同于行为等价。
+### 第一阶段：语言无关的 IR 和转换引擎
 
-第一条转换试点为 COBOL 平面 01 级记录到 Java 17+ record。只接受明确支持的 PIC / usage 子集，遇到嵌套组、OCCURS、REDEFINES 等未建模语义即拒绝转换。结果只写入目标仓库 .legacy-modernization/output/java/，不修改原始源码，也不自动执行构建、测试或部署。
+- Contract 定义完整递归语句、表达式、类型引用、类型关系、跨文件依赖和源位置。
+- 公共遍历、校验、类型关系解析、unsupported 检查放在共享转换层。
+- 目标语言适配器基于 IR 生成语句，不直接读取 Tree-sitter AST 或源语言节点名称。
+- 语法树只负责语言前端抽取，不得将 C++ 专有字段扩散到目标适配器。
 
-这不是完整 COBOL→Java 转换器。业务过程、CICS 事务、IMS、JCL 批处理、COPY 展开、DB2 / VSAM 运行语义和行为等价验证仍需后续实现。
+### 第二阶段：语言前端扩展
 
+C++ 前端是首个覆盖复杂结构的验证实现，负责把 C++ AST 转成统一 IR。当前已经覆盖普通 class / struct、字段、方法、简单类型模板、public 单继承、项目内类型关系、if/else、简单计数 for、while、do-while、赋值和表达式、try/catch、throw/rethrow。COBOL 等其他前端后续应重用同一语义模型，而不是复制 C++ 解析逻辑。
 
-## C++ 数据类转换试点
+### 第三阶段：目标语言适配器
 
-当前使用 Tree-sitter C++ AST 提取一个或多个显式输入文件中的 class / struct、字段、方法签名、参数、调用关系、控制流节点和简单表达式。Java/Python Target Adapter 负责生成目标代码。支持空 void 方法和单 return 表达式的方法；其它控制流会记录到 IR，但在目标生成前明确阻断，不会静默丢弃。构造器/析构器、继承、模板、命名空间、宏、指针、引用、数组、位域和字段初始化暂不支持。
+Java 与 Python 适配器只消费统一 IR。当前支持：
+- Java：if/else、C 风格 for、while、do-while、简单变量/赋值、try/catch、throw/rethrow、条件/调用/下标等表达式、单继承和简单泛型。
+- Python：if/else、while、do-while 等价展开、可证明等价的简单计数 for、变量/赋值、try/except、raise/re-raise、表达式、继承和 `Generic[T]`。
 
-转换目标可通过 CLI 覆盖，也可由工作区配置。配置文件路径为 .legacy-modernization/transformation.json：
+不同目标的语义边界必须显式处理。例如 Python 没有 C 风格 for，当前只接受初始化变量、单调比较、自增/自减一致的计数循环；其它循环形式拒绝生成。Java 对 C++ 多重继承没有直接等价映射，因此拒绝生成多基类声明。C++ 裸 rethrow 只能在 catch 作用域映射到 Java 当前异常变量，在 Python 映射为裸 `raise`。
+
+## C++ 前端的明确限制
+
+以下结构仍不属于已验证的自动转换范围：
+
+- 构造器/析构器、对象生命周期、虚函数/虚继承、重载语义、static 成员和类成员模板。
+- 模板特化、非类型模板参数、模板模板参数、复杂模板约束和模板实例化。
+- 私有/受保护继承、多重继承到 Java、命名空间与重名类型、友元、运算符重载。
+- 指针、引用、数组、位域、字段初始化、const/volatile 字段、复杂声明符、逗号多声明符。
+- switch/case、range-based for、goto、lambda、宏展开、条件编译和预处理器副作用。
+- 对未知表达式/语句不做猜测。出现 unsupported 节点、缺失方法定义或目标适配器无法表示的语义时直接阻断。
+
+当前不执行 C++ 预处理；本地 include 必须显式列入本次转换。跨文件类型引用只在输入文件集合中可解析，仍需结合真实构建系统、编译器和完整 include 搜索路径进行验证。Python 无法严格保持 C++ public/protected/private 访问控制；Java/Python 类型映射也不能自动证明 ABI、布局、整数溢出、异常层次、并发、生命周期或业务行为等价。
+
+## 配置和 CLI
+
+转换配置文件为 `.legacy-modernization/transformation.json`：
 
 ~~~json
 {
   "schemaVersion": 1,
-  "defaults": {
-    "cpp": "python"
-  },
+  "defaults": { "cpp": "python" },
   "cpp": {
     "java": {
       "packageName": "com.example.model",
-      "typeMappings": {
-        "Money": "java.math.BigDecimal"
-      }
+      "typeMappings": { "Money": "java.math.BigDecimal" }
     },
     "python": {
       "moduleName": "models",
-      "typeMappings": {
-        "Money": "decimal.Decimal"
-      }
+      "typeMappings": { "Money": "decimal.Decimal" }
     }
   }
 }
 ~~~
 
-配置默认目标，也可在单次执行时指定：
+示例：
 
 ~~~bash
-npm run dev -- transform cpp /path/to/repository include/model.hpp src/model.cpp
-npm run dev -- transform cpp /path/to/repository src/model.hpp --target java
-npm run dev -- transform cpp /path/to/repository src/model.hpp --target python
+npm run dev -- transform cpp /path/to/repository include/model.hpp src/model.cpp --target java
+npm run dev -- transform cpp /path/to/repository include/model.hpp src/model.cpp --target python
 ~~~
 
-支持的内置字段类型包括布尔、整数、浮点、std::string、std::vector<T> 和 std::optional<T>。项目自定义类型必须通过目标专属 typeMappings 映射；Java 全限定类型会生成 import，Python 全限定类型会生成模块导入。生成结果位于 .legacy-modernization/output/java/ 或 .legacy-modernization/output/python/，原始源码不会被覆盖。转换命令可以接收多个源文件；本地 include 必须显式列入本次转换，避免缺失类型定义。每次转换的 IR、规格、变更集和验证报告按转换类型与源码路径摘要分别保存在 .legacy-modernization/transformation/runs/ 下，避免多个转换任务互相覆盖。
+生成结果写入 `.legacy-modernization/output/java/` 或 `.legacy-modernization/output/python/`，原始源码不会被覆盖。IR、TransformationSpec、CodeChangeSet 和 ValidationReport 按转换类型与源码路径摘要保存到 `.legacy-modernization/transformation/runs/`，避免任务相互覆盖。
 
-C++ 转换与仓库 AST 发现共用 tree-sitter-cpp WASM 和 ParserBundle。语法解析、符号抽取和转换 IR 来自同一棵语法树；不会用分号切分或正则替代语法解析。验证报告会区分 AST 解析、目标代码编译/语法检查和未证明的行为等价。
+## 验证原则
 
-
-Python 生成代码以 Python 3.10+ 为目标。转换会在临时目录调用 Python AST 解析或 javac 编译；缺少本机工具链时会标记 not-run，编译或语法错误会将转换任务标记为 blocked。行为等价仍需独立的源/目标测试与数据差分。
-
-
-## C++ 语法解析依赖
-
-C++ AST 使用上游 tree-sitter-cpp 0.23.4 语法，通过与项目相同版本的 Tree-sitter CLI 0.27.3 从源码构建 WASM，避免加载不同 ABI 的预编译运行时。构建脚本会在 .tmp/tree-sitter-cpp 安装语法源码（禁用依赖安装脚本），生成的 WASM 和查询文件用于 C++ AST 发现、语法诊断和符号提取。上游 C++ grammar 依赖 tree-sitter-c 0.24.x。
-
-转换器仍只接受一个 class/struct 的受限数据成员声明；语法解析覆盖扩大不等于方法、模板、继承、宏、预处理或 ABI 转换已经完成。
-
-
-## AST 到目标适配器
-
-- src/transformation/cpp.ts 只负责 C++ AST 到共享 ProgramIR 的映射、源依赖闭包检查和 TransformationSpec。
-- src/transformation/targets/registry.ts 根据配置选择 Java 或 Python 适配器；目标语法和项目布局不再混在 C++ 解析器中。
-- ProgramIR 保存字段类型、方法参数/返回类型、访问级别、调用名称、控制流节点、简单表达式树和源代码区间。
-- 当前方法代码生成只接受空 void 方法或单条 return 表达式。其它方法虽然会被 AST 识别，但转换被明确阻断，等待补齐 if/循环/异常/赋值等语句映射。
-- 多文件转换要求把本地 include 文件显式列在命令中，转换器会建立依赖记录并拒绝缺少的本地 include。它不自动运行 C++ 预处理器，也不假设未传入的头文件内容已知。
+转换验证分开报告 AST 抽取、IR Contract 校验、本地依赖闭包、目标语言编译/语法检查以及业务行为等价。缺少本机 javac 或 Python 时标记 not-run；编译或语法错误会阻断转换。当前测试证明的是选定语法子集的结构映射和输出语法，不代表所有 C++ 工程或任意输入程序已完成可靠迁移。
