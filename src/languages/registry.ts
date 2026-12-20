@@ -13,7 +13,7 @@ const adapters: LanguageAdapter[] = [
   { id: "go", extensions: [".go"], treeSitterGrammar: "go" },
   { id: "rust", extensions: [".rs"], treeSitterGrammar: "rust" },
   { id: "c", extensions: [".c", ".h"], treeSitterGrammar: "c" },
-  { id: "cpp", extensions: [".cc", ".cpp", ".hpp"], treeSitterGrammar: "cpp" },
+  { id: "cpp", extensions: [".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"], treeSitterGrammar: "cpp" },
   { id: "csharp", extensions: [".cs"], treeSitterGrammar: "c_sharp" },
   { id: "php", extensions: [".php"], treeSitterGrammar: "php" },
   { id: "ruby", extensions: [".rb"], treeSitterGrammar: "ruby" },

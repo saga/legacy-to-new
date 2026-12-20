@@ -15,6 +15,8 @@ import { createAssessment, createMigrationPlan } from "./modernization/service.j
 import { loadCapabilitySkill, loadWorkflowSkill } from "./skills/loader.js";
 import { readArtifact, readWorkspaceFile, writeWorkspaceFile } from "./storage/artifacts.js";
 import { generateCobolJavaRecord } from "./transformation/cobol-java.js";
+import { generateCppDataModel } from "./transformation/cpp.js";
+import { parseJsonWithSchema, TransformationConfigSchema, TransformationTargetSchema } from "./contracts/index.js";
 import { describeError, RunLogger } from "./observability/run-logger.js";
 import {
   approveTask, completeTask, findApprovedArtifactDigest, initializeWorkspace, loadWorkspace, markCheckDone,
@@ -24,7 +26,7 @@ import type { WorkflowStepDefinition, WorkspaceTask } from "./workspace/types.js
 import { findUnansweredPreflightFields } from "./workspace/preflight.js";
 
 const APP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-interface ParsedArgs { positionals: string[]; provider?: string; model?: string; timeoutMs?: number; maxFiles?: number; maxDepth?: number; shardSize?: number; concurrency?: number; force?: boolean; }
+interface ParsedArgs { positionals: string[]; provider?: string; model?: string; timeoutMs?: number; maxFiles?: number; maxDepth?: number; shardSize?: number; concurrency?: number; target?: string; force?: boolean; }
 function parseArgs(args: string[]): ParsedArgs {
   const parsed: ParsedArgs = { positionals: [] };
   for (let index = 0; index < args.length; index += 1) {
@@ -34,7 +36,9 @@ function parseArgs(args: string[]): ParsedArgs {
       if (!value || value.startsWith("--")) throw new Error("缺少参数值：" + name);
       index += 1; return value;
     };
-    if (current === "--provider") parsed.provider = readValue(current);
+    if (current === "--target") parsed.target = readValue(current);
+    else if (current.startsWith("--target=")) parsed.target = current.slice("--target=".length);
+    else if (current === "--provider") parsed.provider = readValue(current);
     else if (current.startsWith("--provider=")) parsed.provider = current.slice("--provider=".length);
     else if (current === "--model") parsed.model = readValue(current);
     else if (current.startsWith("--model=")) parsed.model = current.slice("--model=".length);
@@ -78,6 +82,8 @@ function printHelp(): void {
     "  npm run dev -- assess <仓库路径>         生成现代化评估",
     "  npm run dev -- plan <仓库路径>           生成迁移计划",
     "  npm run dev -- transform cobol-java <仓库路径> <相对源码路径> 生成受限 Java 数据记录试点",
+    "  npm run dev -- transform cpp <仓库路径> <相对源码路径> [--target java|python] 转换 C++ 数据类",
+    "  --target 可覆盖 .legacy-modernization/transformation.json 中的 C++ 默认目标；默认 Java。",
     "  npm run dev -- status <仓库路径>         查看任务状态",
     "",
     "分片参数：--max-files、--max-depth、--shard-size、--concurrency、--force",
@@ -508,8 +514,14 @@ async function runPlan(root: string, providerName?: string, model?: string, time
     throw error;
   } finally { await logger.flush(); }
 }
-async function runTransform(root: string, mode: string, sourceArgument: string): Promise<void> {
-  if (mode !== "cobol-java") throw new Error("当前只支持 transform cobol-java。");
+async function runTransform(
+  root: string, mode: string, sourceArgument: string, targetOverride?: string,
+): Promise<void> {
+  const isCobol = mode === "cobol-java";
+  const isCpp = mode === "cpp" || mode === "cpp-java" || mode === "cpp-python";
+  if (!isCobol && !isCpp) {
+    throw new Error("转换类型必须是 cobol-java 或 cpp；C++ 目标通过 --target java|python 选择。");
+  }
   const state = await loadWorkspace(root);
   const snapshot = await readJsonArtifact<DiscoverySnapshot>(root, "discovery.json");
   await assertDiscoveryFresh(root, snapshot);
@@ -522,11 +534,32 @@ async function runTransform(root: string, mode: string, sourceArgument: string):
   }
   const normalizedPath = sourcePath.split(sep).join("/");
   const scanned = snapshot.files.find((file) => file.path === normalizedPath);
-  if (!scanned || ![".cbl", ".cob", ".cobol"].includes(scanned.extension)) {
-    throw new Error("转换源文件必须是已清点的 COBOL 程序文件；Copybook 暂不支持单独转换。");
+  const cobolExtensions = [".cbl", ".cob", ".cobol"];
+  const cppExtensions = [".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"];
+  if (!scanned || !(isCobol ? cobolExtensions : cppExtensions).includes(scanned.extension)) {
+    throw new Error(isCobol
+      ? "转换源文件必须是已清点的 COBOL 程序文件；Copybook 暂不支持单独转换。"
+      : "转换源文件必须是已清点的 C++ 源码文件（.cc/.cpp/.cxx/.hpp/.hh/.hxx）。");
   }
   const source = await readFile(absoluteSource, "utf8");
-  const generated = generateCobolJavaRecord(source, normalizedPath);
+
+  let targetLanguage = "java";
+  let generated: ReturnType<typeof generateCobolJavaRecord> | ReturnType<typeof generateCppDataModel>;
+  if (isCobol) {
+    if (targetOverride) throw new Error("当前 COBOL 数据记录试点固定生成 Java，不接受 --target。");
+    generated = generateCobolJavaRecord(source, normalizedPath);
+  } else {
+    const configText = await readArtifact(root, "transformation.json");
+    const config = configText
+      ? parseJsonWithSchema(configText, TransformationConfigSchema, "transformation.json")
+      : TransformationConfigSchema.parse({ schemaVersion: 1 });
+    const modeTarget = mode === "cpp-java" ? "java" : mode === "cpp-python" ? "python" : undefined;
+    const selectedTarget = targetOverride ?? modeTarget ?? config.defaults.cpp;
+    targetLanguage = TransformationTargetSchema.parse(selectedTarget);
+    const targetOptions = targetLanguage === "java" ? config.cpp.java : config.cpp.python;
+    generated = generateCppDataModel(source, normalizedPath, targetLanguage, targetOptions);
+  }
+
   for (const file of generated.changes.files) {
     const existing = await readWorkspaceFile(root, file.path);
     if (existing !== undefined && existing !== file.content) {
@@ -534,24 +567,29 @@ async function runTransform(root: string, mode: string, sourceArgument: string):
     }
   }
 
-  const taskId = "transform-cobol-java-" + createHash("sha256").update(normalizedPath).digest("hex").slice(0, 10);
+  const conversionId = isCobol ? "cobol-java" : "cpp-" + targetLanguage;
+  const taskId = "transform-" + conversionId + "-" +
+    createHash("sha256").update(normalizedPath).digest("hex").slice(0, 10);
   if (!state.tasks.tasks.some((task) => task.id === taskId)) {
     const at = new Date().toISOString();
+    const targetTitle = targetLanguage === "java" ? "Java" : "Python";
     const task: WorkspaceTask = {
       id: taskId,
-      title: "COBOL 数据记录到 Java 转换：" + normalizedPath,
-      skill: "transformation-cobol-java",
+      title: (isCobol ? "COBOL 数据记录到 Java 转换：" : "C++ 数据类到 " + targetTitle + " 转换：") + normalizedPath,
+      skill: "transformation-" + conversionId,
       mode: "deterministic",
       dependsOn: ["migration-plan-review"],
       enabled: true,
       status: "pending",
       checks: [
-        { id: "source-ir-written", description: "源语言 IR 已写入工作区", required: true, status: "pending", evidence: [] },
-        { id: "target-files-written", description: "Java 生成文件已写入隔离目标目录", required: true, status: "pending", evidence: [] },
+        { id: "source-ir-written", description: "语言无关或源语言 IR 已写入工作区", required: true, status: "pending", evidence: [] },
+        { id: "target-files-written", description: "目标语言生成文件已写入隔离目录", required: true, status: "pending", evidence: [] },
         { id: "validation-report-written", description: "转换验证报告已写入工作区", required: true, status: "pending", evidence: [] },
       ],
       updatedAt: at,
-      notes: ["当前仅生成数据记录模型；未执行 Java 编译和行为等价验证。"],
+      notes: [isCobol
+        ? "当前仅生成 COBOL 平面数据记录模型；业务过程和行为等价验证尚未实现。"
+        : "当前仅转换受限 C++ class/struct 数据成员；方法、控制流、ABI 和业务行为等价验证尚未实现。"],
     };
     state.tasks.tasks.push(task);
   }
@@ -576,7 +614,9 @@ async function runTransform(root: string, mode: string, sourceArgument: string):
     ]);
     await completeTask(state, taskId, {
       status: "partial",
-      note: "转换产物已生成；Java 编译、测试和业务行为等价验证尚未执行。",
+      note: isCobol
+        ? "数据记录产物已生成；Java 编译、测试和业务行为等价验证尚未执行。"
+        : "C++ 数据类产物已生成；目标语言编译/语法检查及业务行为等价验证尚未执行。",
     });
   } catch (error) {
     await resetInProgressTasks(state, "代码生成或产物写入失败；请检查工作区并重新执行。");
@@ -612,8 +652,8 @@ async function main(): Promise<void> {
     const mode = parsed.positionals[0];
     const root = resolve(parsed.positionals[1] ?? process.cwd());
     const sourcePath = parsed.positionals[2];
-    if (!mode || !sourcePath) throw new Error("用法：npm run dev -- transform cobol-java <仓库路径> <相对源码路径>");
-    await runTransform(root, mode, sourcePath);
+    if (!mode || !sourcePath) throw new Error("用法：npm run dev -- transform cobol-java|cpp <仓库路径> <相对源码路径> [--target java|python]");
+    await runTransform(root, mode, sourcePath, parsed.target);
     return;
   }
   const root = resolve(parsed.positionals[0] ?? process.cwd());

@@ -158,6 +158,54 @@ export const ValidationReportSchema = z.object({
 });
 export type ValidationReport = z.infer<typeof ValidationReportSchema>;
 
+export const TransformationTargetSchema = z.enum(["java", "python"]);
+export type TransformationTarget = z.infer<typeof TransformationTargetSchema>;
+
+const TargetTypeMappingsSchema = z.record(
+  z.string().trim().min(1),
+  z.string().trim().regex(/^[A-Za-z_][A-Za-z0-9_.,<> \[\]|]*$/, "目标类型映射只能包含类型标识符和泛型符号"),
+);
+export const TransformationConfigSchema = z.object({
+  schemaVersion: z.literal(1),
+  defaults: z.object({ cpp: TransformationTargetSchema }).default({ cpp: "java" }),
+  cpp: z.object({
+    java: z.object({
+      packageName: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/).optional(),
+      typeMappings: TargetTypeMappingsSchema.default({}),
+    }).default({}),
+    python: z.object({
+      moduleName: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).optional(),
+      typeMappings: TargetTypeMappingsSchema.default({}),
+    }).default({}),
+  }).default({}),
+});
+export type TransformationConfig = z.infer<typeof TransformationConfigSchema>;
+
+// 跨语言 IR 只描述声明、成员、类型映射和来源位置，不携带某一种源语言的语法字段。
+export const ProgramFieldIRSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  sourceType: z.string().min(1),
+  targetType: z.string().min(1),
+  visibility: z.enum(["public", "protected", "private"]).optional(),
+  source: SourceLocationSchema,
+});
+export const ProgramDeclarationIRSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  kind: z.enum(["class", "struct", "record", "interface", "enum"]),
+  source: SourceLocationSchema,
+  fields: z.array(ProgramFieldIRSchema),
+});
+export const ProgramIRSchema = z.object({
+  schemaVersion: z.literal(1),
+  programName: z.string().min(1),
+  sourceLanguage: z.string().min(1),
+  sourceFiles: z.array(z.string().min(1)),
+  declarations: z.array(ProgramDeclarationIRSchema),
+});
+export type ProgramIR = z.infer<typeof ProgramIRSchema>;
+
 export function parseJsonWithSchema<T>(content: string, schema: z.ZodType<T>, label: string): T {
   let value: unknown;
   try { value = JSON.parse(content) as unknown; }

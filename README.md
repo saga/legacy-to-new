@@ -75,3 +75,15 @@ npm run verify
 ## 架构决策
 
 关键约束和取舍记录在 [架构决策记录](docs/adr/README.md)。维护流程见 [现代化工作流](docs/modernization-workflow.md)，大仓库策略见 [大仓库操作手册](docs/large-codebase-playbook.md)。
+
+
+## C++ 转换
+
+可在审批迁移计划后，将单个受限 C++ class / struct 数据声明转换为 Java 或 Python：
+
+~~~bash
+npm run dev -- transform cpp <仓库路径> <相对源码路径> --target java
+npm run dev -- transform cpp <仓库路径> <相对源码路径> --target python
+~~~
+
+默认目标和 Java 包名、Python 模块名及项目自定义类型映射可配置在 .legacy-modernization/transformation.json。支持范围与限制见 [多语言现代化与代码转换架构](docs/architecture-and-transformation.md)。

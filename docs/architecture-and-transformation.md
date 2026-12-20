@@ -30,3 +30,45 @@ TransformationSpec 描述源语言、目标语言和转换策略；LegacyProgram
 第一条转换试点为 COBOL 平面 01 级记录到 Java 17+ record。只接受明确支持的 PIC / usage 子集，遇到嵌套组、OCCURS、REDEFINES 等未建模语义即拒绝转换。结果只写入目标仓库 .legacy-modernization/output/java/，不修改原始源码，也不自动执行构建、测试或部署。
 
 这不是完整 COBOL→Java 转换器。业务过程、CICS 事务、IMS、JCL 批处理、COPY 展开、DB2 / VSAM 运行语义和行为等价验证仍需后续实现。
+
+
+## C++ 数据类转换试点
+
+当前提供 C++ class / struct 普通数据成员到 Java 或 Python 数据类的确定性转换。它不是完整 C++ 编译器或语义迁移器：只支持单文件、单个数据声明，且不支持方法、构造器、继承、模板、命名空间、宏、指针、引用、数组、位域和成员初始化。遇到不支持语义会停止，不会生成看似成功的残缺代码。
+
+转换目标可通过 CLI 覆盖，也可由工作区配置。配置文件路径为 .legacy-modernization/transformation.json：
+
+~~~json
+{
+  "schemaVersion": 1,
+  "defaults": {
+    "cpp": "python"
+  },
+  "cpp": {
+    "java": {
+      "packageName": "com.example.model",
+      "typeMappings": {
+        "Money": "java.math.BigDecimal"
+      }
+    },
+    "python": {
+      "moduleName": "models",
+      "typeMappings": {
+        "Money": "decimal.Decimal"
+      }
+    }
+  }
+}
+~~~
+
+配置默认目标，也可在单次执行时指定：
+
+~~~bash
+npm run dev -- transform cpp /path/to/repository src/model.hpp
+npm run dev -- transform cpp /path/to/repository src/model.hpp --target java
+npm run dev -- transform cpp /path/to/repository src/model.hpp --target python
+~~~
+
+支持的内置字段类型包括布尔、整数、浮点、std::string、std::vector<T> 和 std::optional<T>。项目自定义类型必须通过目标专属 typeMappings 映射；自定义映射不会自动补充第三方 import。生成结果位于 .legacy-modernization/output/java/ 或 .legacy-modernization/output/python/，原始源码不会被覆盖。
+
+C++ 转换使用独立的受限声明解析器，不依赖仓库当前 Tree-sitter WASM 语法包。语言登记并不意味着 C++ 已进入 AST 解析覆盖；在没有可用 C++ WASM 语法前，C++ 文件会被准确标记为未解析源码。验证报告会区分已完成的结构解析、未执行的编译检查和未证明的行为等价。
