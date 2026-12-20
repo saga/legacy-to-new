@@ -259,6 +259,93 @@ export async function initializeWorkspace(rootPath: string, workflow: AgentSkill
   return state;
 }
 
+/**
+ * 显式升级已有工作区到当前工作流版本。
+ * 新增阶段采用 append-only 迁移；已有审批状态会按新依赖关系失效，不会沿用旧评估。
+ */
+export async function migrateWorkspace(
+  rootPath: string,
+  workflow: AgentSkill,
+): Promise<WorkspaceState> {
+  const root = resolve(rootPath);
+  const contextRaw = await readArtifact(root, ARTIFACTS.context);
+  const tasksRaw = await readArtifact(root, ARTIFACTS.tasks);
+  if (!contextRaw || !tasksRaw) {
+    throw new Error("工作区不存在。请先执行 npm run dev -- init 或 shard " + root + "。");
+  }
+  const context = parseJsonWithSchema(contextRaw, WorkspaceContextSchema, "context.json");
+  const tasks = parseJsonWithSchema(tasksRaw, TasksDocumentSchema, "tasks.json");
+  if (context.schemaVersion !== 2 || tasks.schemaVersion !== 2 || context.target.root !== root) {
+    throw new Error("工作区结构版本不受支持或目标路径不匹配，拒绝自动迁移。");
+  }
+  if (context.workflow.skill !== workflow.name) {
+    throw new Error("工作区工作流与当前 Skill 不匹配：" + context.workflow.skill + " != " + workflow.name);
+  }
+  if (context.workflow.version > workflow.version) {
+    throw new Error("工作区工作流版本高于当前程序，不能向后迁移。");
+  }
+  if (context.workflow.version === workflow.version) {
+    return { context, tasks };
+  }
+
+  const at = now();
+  const taskById = new Map(tasks.tasks.map((task) => [task.id, task]));
+  for (const step of workflow.steps) {
+    const existing = taskById.get(step.id);
+    if (!existing) {
+      const added = createTask(step, at);
+      tasks.tasks.push(added);
+      taskById.set(added.id, added);
+      continue;
+    }
+
+    const wasEnabled = existing.enabled;
+    existing.title = step.title;
+    existing.skill = step.skill;
+    existing.mode = step.mode;
+    existing.dependsOn = step.dependsOn ?? [];
+    existing.enabled = step.enabled !== false;
+    if (!wasEnabled && existing.enabled && existing.status === "blocked") {
+      existing.status = "pending";
+      existing.notes.push("工作流升级启用该阶段；尚无本版本的执行证据。");
+    }
+    for (const definition of step.checks) {
+      const check = existing.checks.find((item) => item.id === definition.id);
+      if (check) {
+        check.description = definition.description;
+        check.required = definition.required !== false;
+      } else {
+        existing.checks.push({
+          id: definition.id,
+          description: definition.description,
+          required: definition.required !== false,
+          status: "pending",
+          evidence: [],
+        });
+      }
+    }
+    existing.updatedAt = at;
+  }
+
+  context.workflow.version = workflow.version;
+  context.updatedAt = at;
+  tasks.updatedAt = at;
+  context.status = "active";
+  context.currentStage = "workspace-init";
+  await persist({ context, tasks });
+
+  // 新工作流在评估之前增加业务反向工程门禁；旧评估和计划未使用这些输入，必须失效。
+  if (taskById.has("assessment")) {
+    await invalidateTasksFrom(
+      { context, tasks },
+      "assessment",
+      "工作流升级增加强制业务反向工程门禁；旧评估、计划和下游审批不能沿用。",
+      ["ASSESSMENT.md", "MODERNIZATION_BRIEF.md"],
+    );
+  }
+  return { context, tasks };
+}
+
 export async function loadWorkspace(rootPath: string): Promise<WorkspaceState> {
   const root = resolve(rootPath);
   const contextRaw = await readArtifact(root, ARTIFACTS.context);
