@@ -9,6 +9,7 @@ import { createAgentResolver, loadAgentRouting } from "./agents/routing.js";
 import { analyzeRepositoryAst, summarizeUnparsedSourceFiles, type AstSnapshot } from "./discovery/ast.js";
 import { buildEntityGraph, type EntityGraph } from "./discovery/entity-graph.js";
 import { buildCodeEvidenceGraph, findCodeEvidencePaths, getCodeEvidenceImpact, queryCodeEvidenceGraph, type CodeEvidenceGraph } from "./discovery/evidence-graph.js";
+import { writeSemanticAnalysisQueue } from "./discovery/semantic-queue.js";
 import { runShardedAnalysis } from "./discovery/shards.js";
 import { buildSemanticGraph, type SemanticGraph } from "./semantic/graph.js";
 import { assertDiscoveryFresh, scanRepository, type DiscoverySnapshot } from "./discovery/scanner.js";
@@ -262,6 +263,8 @@ async function runDeterministicStep(
       await writeWorkspaceArtifact(state, artifactName, JSON.stringify(graph, null, 2) + "\n");
       const codeEvidenceGraph = buildCodeEvidenceGraph(graph);
       await writeWorkspaceArtifact(state, "code-evidence-graph.json", JSON.stringify(codeEvidenceGraph, null, 2) + "\n");
+      const semanticQueue = await writeSemanticAnalysisQueue(root, codeEvidenceGraph);
+      console.log("语义预分析候选：" + semanticQueue.coverage.emittedCount + "/" + semanticQueue.coverage.candidateCount + "（未调用模型）");
       console.log("统一代码证据图：" + codeEvidenceGraph.coverage.mergedNodes + " 个节点 / " + codeEvidenceGraph.coverage.mergedEdges + " 条关系");
       console.log("实体关系图：" + graph.stats.entities + " 个实体 / " + graph.stats.relations + " 条关系");
       break;
@@ -443,6 +446,8 @@ async function runSemantic(root: string): Promise<void> {
         "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
     await writeWorkspaceArtifact(state, "semantic-graph.json", output);
     await writeWorkspaceArtifact(state, "code-evidence-graph.json", JSON.stringify(codeEvidenceGraph, null, 2) + "\n");
+    const semanticQueue = await writeSemanticAnalysisQueue(root, codeEvidenceGraph);
+    await logger.emit("semantic.queue.generated", { ...semanticQueue.coverage, artifact: ".legacy-modernization/semantic-analysis-queue.json" });
     await logger.emit("artifact.written", {
       artifact, nodes: graph.stats.nodes, edges: graph.stats.edges,
       cobolFindings: graph.cobolFindings.length,

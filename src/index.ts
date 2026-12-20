@@ -28,3 +28,6 @@ export type { CodeEvidenceGraph, CodeEvidenceNode, CodeEvidenceEdge, EvidencePro
 
 export { findCodeEvidencePaths, getCodeEvidenceImpact } from "./discovery/evidence-graph.js";
 export type { EvidencePathQuery, EvidenceGraphPath } from "./discovery/evidence-graph.js";
+
+export { buildSemanticAnalysisQueue, writeSemanticAnalysisQueue } from "./discovery/semantic-queue.js";
+export type { SemanticAnalysisQueue, SemanticEvidencePacket, SemanticCandidateKind } from "./discovery/semantic-queue.js";

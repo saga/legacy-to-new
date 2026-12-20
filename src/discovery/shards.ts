@@ -4,6 +4,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { isAstSourceFile, analyzeRepositoryAst, summarizeUnparsedSourceFiles, type AstCoverage, type AstSnapshot } from "./ast.js";
 import { buildEntityGraph, mergeEntityGraphs, type EntityGraph } from "./entity-graph.js";
 import { buildCodeEvidenceGraph } from "./evidence-graph.js";
+import { writeSemanticAnalysisQueue } from "./semantic-queue.js";
 import type { DiscoverySnapshot, ScannedFile } from "./scanner.js";
 import { readWorkspaceFile, removeWorkspaceDirectory, writeWorkspaceFile } from "../storage/artifacts.js";
 import type { RunLogger } from "../observability/run-logger.js";
@@ -444,10 +445,11 @@ export async function runShardedAnalysis(
   await writeWorkspaceFile(root, "entities.json", JSON.stringify(entities, null, 2) + "\n");
   const codeEvidenceGraph = buildCodeEvidenceGraph(entities);
   await writeWorkspaceFile(root, "code-evidence-graph.json", JSON.stringify(codeEvidenceGraph, null, 2) + "\n");
+  const semanticQueue = await writeSemanticAnalysisQueue(root, codeEvidenceGraph);
   await logger?.emit("shard.run.completed", {
     manifestHash, cacheHits, rebuiltShards, shardCount: shards.length,
     crossShardDependencyCount: dependencies.length,
-    coverage: portfolio.coverage, graph: entities.stats,
+    coverage: portfolio.coverage, graph: entities.stats, semanticQueue: semanticQueue.coverage,
   });
   return { manifest, portfolio, ast: mergedAst, entities, cacheHits, rebuiltShards };
 }
