@@ -333,3 +333,50 @@ test("Business Function 增量缓存只重新抽取发生变化的函数单元",
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+test("函数范围内的 EntityGraph 证据变化会使对应单元失效", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-business-functions-graph-"));
+  try {
+    const snapshot = await prepareWorkspace(root);
+    const functionCalls: string[] = [];
+    const provider = makeProvider(makeJsonOutput(), { functionCalls });
+    const config: AppConfig = { provider: "tencent", model: "test-model", timeoutMs: 10_000 };
+    const makeGraph = (description: string): EntityGraph => ({
+      ...makeEntities(),
+      entities: [
+        {
+          id: "file-interest", type: "file", name: "src/interest.cbl", aliases: [],
+          description: "COBOL source file.",
+          source: { path: "src/interest.cbl", parser: "file-inventory" },
+          provenance: { method: "manifest", confidence: "high" },
+        },
+        {
+          id: "symbol-interest", type: "symbol", name: "CALCULATE-INTEREST", aliases: [],
+          description,
+          source: { path: "src/interest.cbl", startLine: 1, endLine: 3, parser: "tree-sitter" },
+          provenance: { method: "ast", confidence: "high" },
+        },
+      ],
+      relations: [{
+        id: "contains-interest", source: "file-interest", target: "symbol-interest",
+        type: "contains", evidence: { path: "src/interest.cbl", line: 1 }, confidence: "high",
+      }],
+      stats: { entities: 2, relations: 1, files: 1, symbols: 1, unresolvedImports: 0 },
+    });
+
+    const first = await createBusinessReverseEngineeringArtifacts(
+      root, snapshot, makeAst(), makeGraph("paragraph CALCULATE-INTEREST"), provider, config,
+    );
+    assert.equal(first.functionManifest.stats.generated, 2);
+
+    const second = await createBusinessReverseEngineeringArtifacts(
+      root, snapshot, makeAst(), makeGraph("paragraph CALCULATE-INTEREST; compiler evidence updated"), provider, config,
+    );
+    assert.equal(functionCalls.length, 3, "只有与变化图证据关联的 COBOL 函数需要重新抽取");
+    assert.equal(second.functionManifest.stats.generated, 1);
+    assert.equal(second.functionManifest.stats.reused, 1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
