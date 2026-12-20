@@ -137,7 +137,7 @@ test("方法调用和参数遮蔽会正确生成实例引用", async () => {
     "};",
   ].join("\n"), "counter.hpp", "python");
   const output = result.changes.files[0]!.content;
-  assert.match(output, /return self\\.getValue\\(\\)/);
-  assert.match(output, /def echo\\(self, value: int\\)/);
+  assert.match(output, /return self\.getValue\(\)/);
+  assert.match(output, /def echo\(self, value: int\)/);
   assert.match(output, /return value/);
 });
