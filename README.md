@@ -128,5 +128,15 @@ business、assessment、plan、transform 会尝试通过 `@saga/advisor-service`
 
 ## 大仓库分析加固
 
+容量基准命令：
+
+```bash
+npm run benchmark:large-repo -- --loc=100000
+npm run benchmark:large-repo -- --loc=500000
+npm run benchmark:large-repo -- --loc=1000000
+```
+
+该基准测量合成 TypeScript 仓库的 scanner / AST / shard / EntityGraph 和缓存性能，不代表真实主机语义或模型端到端成本。详见 [大型遗留系统操作手册](docs/large-codebase-playbook.md)。
+
 - [大仓库加固记录](docs/large-codebase-hardening.md)
 - [ADR-0016：大仓库有界规划和审查批次](docs/adr/0016-large-codebase-bounded-planning-and-review.md)
