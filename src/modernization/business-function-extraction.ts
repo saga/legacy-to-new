@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { z } from "zod";
-import { generateStructuredOutput } from "../agents/structured.js";
+import { generateStructuredOutputWithRetry } from "../agents/structured.js";
 import type { AgentProvider } from "../agents/types.js";
 import type { AppConfig } from "../config.js";
 import type { AstFileResult, AstSnapshot, AstSymbol } from "../discovery/ast.js";
@@ -699,7 +699,7 @@ async function extractUnit(
     model: config.model,
     timeoutMs: config.timeoutMs,
   };
-  const generated = await generateStructuredOutput(
+  const generated = await generateStructuredOutputWithRetry(
     provider, request, extractionSchema, "legacy-business-function-extraction",
   );
   const normalized = normalizeExtraction(unit, sanitizeExtraction(generated.data));
@@ -800,7 +800,7 @@ async function extractUnitBatch(
   };
   let generated: { data: z.infer<typeof batchExtractionSchema> };
   try {
-    generated = await generateStructuredOutput(
+    generated = await generateStructuredOutputWithRetry(
       provider, request, batchExtractionSchema, "legacy-business-function-batch-extraction",
     );
   } catch (error) {
