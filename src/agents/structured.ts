@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { AgentProvider, TextGenerationRequest, TextGenerationResult } from "./types.js";
 import { TextGenerationResultSchema } from "../contracts/index.js";
+import { isRetryableAgentError } from "./retry-policy.js";
 
 function jsonPayload(text: string): string {
   const trimmed = text.trim();
@@ -51,6 +52,9 @@ export async function generateStructuredOutput<T>(
   try {
     return { data: parseModelJson(result.text, schema), result, repairAttempts: 0 };
   } catch (firstError) {
+    // A transport/rate-limit failure is not malformed model output. Do not send
+    // a repair request on top of a transient provider failure.
+    if (isRetryableAgentError(firstError)) throw firstError;
     const repairRequest: TextGenerationRequest = {
       ...structuredRequest,
       prompt: [
@@ -62,4 +66,43 @@ export async function generateStructuredOutput<T>(
     result = TextGenerationResultSchema.parse(await provider.generateText(repairRequest));
     return { data: parseModelJson(result.text, schema), result, repairAttempts: 1 };
   }
+}
+
+
+export interface StructuredRetryOptions {
+  attempts?: number;
+  initialDelayMs?: number;
+  maxDelayMs?: number;
+}
+
+/**
+ * Retry only explicitly transient network / provider failures. Contract errors are
+ * handled by the single repair attempt in generateStructuredOutput; auth, timeout,
+ * cancellation and malformed JSON remain non-retryable.
+ */
+export async function generateStructuredOutputWithRetry<T>(
+  provider: AgentProvider,
+  request: TextGenerationRequest,
+  schema: z.ZodType<T>,
+  name: string,
+  options: StructuredRetryOptions = {},
+): Promise<{ data: T; result: TextGenerationResult; repairAttempts: number }> {
+  const attempts = options.attempts ?? 3;
+  const initialDelayMs = options.initialDelayMs ?? 500;
+  const maxDelayMs = options.maxDelayMs ?? 8_000;
+  if (!Number.isInteger(attempts) || attempts < 1 || attempts > 6 ||
+      !Number.isInteger(initialDelayMs) || initialDelayMs < 0 ||
+      !Number.isInteger(maxDelayMs) || maxDelayMs < initialDelayMs) {
+    throw new Error("Invalid structured-output retry options.");
+  }
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await generateStructuredOutput(provider, request, schema, name);
+    } catch (error) {
+      if (attempt >= attempts || !isRetryableAgentError(error)) throw error;
+      const delay = Math.min(maxDelayMs, initialDelayMs * (2 ** (attempt - 1)));
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+  throw new Error("Structured output retry loop exited unexpectedly.");
 }
