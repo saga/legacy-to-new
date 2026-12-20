@@ -49,3 +49,12 @@ CI 单元测试覆盖 worker 失败收敛、长单元切分及来源行范围、
 - Advisor 批次数、每视角完成率和失败率。
 
 在这些数据形成前，容量承诺仍应限定为大仓库分片清点和增量静态分析，而不是百万行端到端业务语义完整性。
+
+
+## 后续可靠性补强
+
+- 结构化模型调用现在只对明确的瞬时网络/服务端错误执行有限指数退避；429/5xx 不会被误识别为 JSON 格式错误而触发 repair prompt。认证、超时、取消和 schema 错误仍不做传输重试。
+- Advisor HTTP 429、425、500、502、503 和明确的瞬时网络错误执行最多三次有限重试；遵守合法的 Retry-After，单次延迟有上限。
+- Advisor 支持按 profile 指定 worker model：ADVISOR_WORKER_MODEL_DOMAIN、ADVISOR_WORKER_MODEL_ARCHITECT、ADVISOR_WORKER_MODEL_SECURITY、ADVISOR_WORKER_MODEL_CRITICAL_REVIEWER、ADVISOR_WORKER_MODEL_ENGINEERING。未设置时回退到 ADVISOR_WORKER_MODEL。
+- Advisor 报告同时记录请求模型和服务响应中的实际模型。若服务端不返回 model，实际模型字段为空；不能把请求值冒充实际执行值。
+- 回归测试覆盖 429 重试、profile 模型选择、批次硬上限 fail-closed，以及结构化输出请求的 429 / 401 重试差异。
