@@ -59,8 +59,8 @@
 
 - [~] D-01 已建立确定性语义候选队列，收集未解析关系、语法调用、推断关系和 unknown 节点；模块归属、业务规则分类、重复规则语义、文档/代码冲突仍待扩展。
 - [~] D-02 已为候选构建有界 evidence packet，包含局部节点/关系、来源行号、脱敏源码片段和未知项；单包 12k 字符、队列 1.5M 字符上限，token 仅按字符/4 估算，当前尚未接入模型调用，也未纳入完整静态规则报告。
-- [~] D-03 已将 `semantic.pre-analysis` 路由到独立 `economy` profile，可通过 `COPILOT_MODEL_ECONOMY` / `TENCENT_MODEL_ECONOMY` 或 `agent-routing.json` 指定 Haiku/Luna 等低成本模型；结构化调用和结果缓存尚未接入。
-- [~] D-04 pre-analysis 输出已校验 nodeId/edgeId/source path+line 必须来自对应 packet；非法引用降级为 failed，不写入缓存。跨 packet 结果、全局源码 revision 绑定和业务 Claim 引用校验仍待完善。
+- [x] D-03 已将 `semantic.pre-analysis` 路由到独立 `economy` profile，可通过 `COPILOT_MODEL_ECONOMY` / `TENCENT_MODEL_ECONOMY` 或 `agent-routing.json` 指定 Haiku/Luna 等低成本模型；使用严格 Zod schema 批量分类候选。
+- [~] D-04 pre-analysis 输出已校验 nodeId/edgeId/source path+line 必须来自对应 packet；非法引用降级为 failed，不写入缓存。Business Artifact Manifest 已绑定 pre-analysis artifact digest；跨 packet 结果和业务 Claim 引用校验仍待完善。
 - [ ] D-05 置信度与升级路由：高置信度低风险候选可进入待审队列；低置信度、跨模块冲突、高风险或证据不足升级 strong model / Advisor。
 - [~] D-06 已按 packet 内容 hash + prompt version + provider/model 建立持久缓存；重复执行跳过命中 packet。缓存清理策略、跨版本迁移和并发 lease 仍待补齐。
 - [~] D-07 单批模型失败、schema/引用校验失败时记录 failed/unknown，不阻断 business 流程；当前批次内其它 packet 仍独立记录。

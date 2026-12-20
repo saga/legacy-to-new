@@ -158,13 +158,14 @@ export async function runSemanticPreAnalysis(
     ].join("\n\n");
     inputCharacters += prompt.length;
     const started = Date.now();
+    calls += 1;
     try {
       const generated = await generateStructuredOutput(provider, {
         prompt, systemPrompt: "严格遵循证据约束，不确定时输出 unknown。",
         cwd: root, model: selection.model, timeoutMs: selection.timeoutMs,
       }, responseSchema, "semantic-pre-analysis-batch");
       durationMs += Date.now() - started;
-      calls += 1;
+      calls += generated.repairAttempts;
       repairAttempts += generated.repairAttempts;
       const usage: AgentUsage | undefined = generated.result.usage;
       if (usage) {

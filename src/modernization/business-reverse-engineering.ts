@@ -75,6 +75,7 @@ const artifactManifestSchema = z.object({
     ast: z.string().regex(/^[a-f0-9]{64}$/),
     entities: z.string().regex(/^[a-f0-9]{64}$/),
     semanticGraph: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
+    semanticPreAnalysis: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
     legacyHazards: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
   }),
   sourceFileDigests: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
@@ -380,6 +381,7 @@ async function assertBusinessEvidenceUnchanged(
     ast: string;
     entities: string;
     semanticGraph: string | null;
+    semanticPreAnalysis: string | null;
     legacyHazards: string | null;
   },
   expectedSourceDigests: Record<string, string>,
@@ -387,11 +389,12 @@ async function assertBusinessEvidenceUnchanged(
   preflight: string | undefined,
 ): Promise<void> {
   await assertDiscoveryFresh(rootPath, snapshot);
-  const [discovery, ast, entities, semantic, hazards, currentIntent, currentPreflight] = await Promise.all([
+  const [discovery, ast, entities, semantic, semanticPreAnalysis, hazards, currentIntent, currentPreflight] = await Promise.all([
     readArtifact(rootPath, "discovery.json"),
     readArtifact(rootPath, "ast.json"),
     readArtifact(rootPath, "entities.json"),
     readArtifact(rootPath, "semantic-graph.json"),
+    readArtifact(rootPath, "semantic-pre-analysis.json"),
     readArtifact(rootPath, "LEGACY_HAZARDS.json"),
     readArtifact(rootPath, "INTENT.md"),
     readArtifact(rootPath, "PREFLIGHT.md"),
@@ -401,6 +404,7 @@ async function assertBusinessEvidenceUnchanged(
     ast: ast ? sha256(ast) : "",
     entities: entities ? sha256(entities) : "",
     semanticGraph: semantic ? sha256(semantic) : null,
+    semanticPreAnalysis: semanticPreAnalysis ? sha256(semanticPreAnalysis) : null,
     legacyHazards: hazards ? sha256(hazards) : null,
   };
   if (JSON.stringify(actual) !== JSON.stringify(expected) || currentIntent !== intent ||
@@ -535,6 +539,7 @@ export async function createBusinessReverseEngineeringArtifacts(
     ast: sha256(astRaw),
     entities: sha256(entitiesRaw),
     semanticGraph: semanticRaw ? sha256(semanticRaw) : null,
+    semanticPreAnalysis: semanticPreAnalysisRaw ? sha256(semanticPreAnalysisRaw) : null,
     legacyHazards: legacyHazardsRaw ? sha256(legacyHazardsRaw) : null,
   };
   const sourceFileDigests = await digestDiscoveredFiles(rootPath, snapshot);
@@ -880,11 +885,12 @@ export async function verifyBusinessArtifacts(rootPath: string): Promise<{
       (error instanceof Error ? error.message : String(error)));
   }
   const manifest = artifactManifestSchema.parse(parsedManifest);
-  const [rawDiscovery, rawAst, rawEntities, rawSemantic, preflight, rawLegacyHazards, rawBusinessFunctions, rawBusinessFunctionReview] = await Promise.all([
+  const [rawDiscovery, rawAst, rawEntities, rawSemantic, rawSemanticPreAnalysis, preflight, rawLegacyHazards, rawBusinessFunctions, rawBusinessFunctionReview] = await Promise.all([
     readArtifact(rootPath, "discovery.json"),
     readArtifact(rootPath, "ast.json"),
     readArtifact(rootPath, "entities.json"),
     readArtifact(rootPath, "semantic-graph.json"),
+    readArtifact(rootPath, "semantic-pre-analysis.json"),
     readArtifact(rootPath, "PREFLIGHT.md"),
     readArtifact(rootPath, "LEGACY_HAZARDS.json"),
     readArtifact(rootPath, "BUSINESS_FUNCTIONS.json"),
@@ -898,6 +904,7 @@ export async function verifyBusinessArtifacts(rootPath: string): Promise<{
     ast: sha256(rawAst),
     entities: sha256(rawEntities),
     semanticGraph: rawSemantic ? sha256(rawSemantic) : null,
+    semanticPreAnalysis: rawSemanticPreAnalysis ? sha256(rawSemanticPreAnalysis) : null,
     legacyHazards: rawLegacyHazards ? sha256(rawLegacyHazards) : null,
   };
   if (JSON.stringify(currentInputFingerprints) !== JSON.stringify(manifest.inputFingerprints)) {
