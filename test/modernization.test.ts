@@ -24,7 +24,9 @@ class RecordingProvider implements AgentProvider {
     this.requests.push(request);
     if (this.failuresLeft > 0) {
       this.failuresLeft -= 1;
-      throw new Error("临时网络错误");
+      const error = new Error("连接被重置") as Error & { code: string };
+      error.code = "ECONNRESET";
+      throw error;
     }
     const name = /"name"\s*:\s*"([^"]+)"/.exec(request.systemPrompt)?.[1] ?? "";
     let text: string;
@@ -96,7 +98,7 @@ test("assessment and planning consume AST/graph evidence and Skill instructions 
     assert.equal(provider.requests[0]!.model, "unit-test-model");
     assert.equal(provider.requests[0]!.cwd, root);
     const rawArtifact = await readWorkspaceFile(root, "evidence/agents/assessment/assessment.architecture.md");
-    assert.ok(rawArtifact?.includes("Reviewable specialist memo"));
+    assert.equal(rawArtifact, undefined);
 
     const plan = await createMigrationPlan(root, snapshot, ast, graph, assessment,
       "Workflow skill instructions", "Planning skill instructions", provider, config);
@@ -224,7 +226,7 @@ test("specialist request retries once on transient failure and logs audit fields
     const specialists = subagents?.specialists as Array<Record<string, unknown>>;
     assert.equal(specialists.length, 4);
     for (const item of specialists) {
-      assert.equal(typeof item.artifact, "string");
+      assert.equal(item.artifact, undefined);
       assert.equal(typeof item.summarySha256, "string");
       assert.ok((item.rawChars as number) > 0);
     }
