@@ -59,7 +59,7 @@
 
 - [~] D-01 已建立确定性语义候选队列，收集未解析关系、语法调用、推断关系和 unknown 节点；模块归属、业务规则分类、重复规则语义、文档/代码冲突仍待扩展。
 - [~] D-02 已为候选构建有界 evidence packet，包含局部节点/关系、来源行号、脱敏源码片段和未知项；单包 12k 字符、队列 1.5M 字符上限，token 仅按字符/4 估算，当前尚未接入模型调用，也未纳入完整静态规则报告。
-- [ ] D-03 增加 Haiku/economy semantic pre-analysis provider profile：只执行分类、命名、候选分组、摘要和待确认问题；输出严格结构化 schema。
+- [~] D-03 已将 `semantic.pre-analysis` 路由到独立 `economy` profile，可通过 `COPILOT_MODEL_ECONOMY` / `TENCENT_MODEL_ECONOMY` 或 `agent-routing.json` 指定 Haiku/Luna 等低成本模型；结构化调用和结果缓存尚未接入。
 - [ ] D-04 对模型结果做证据引用校验：引用必须指向已存在节点/边/源码行；不允许模型新增伪造源码事实。
 - [ ] D-05 置信度与升级路由：高置信度低风险候选可进入待审队列；低置信度、跨模块冲突、高风险或证据不足升级 strong model / Advisor。
 - [ ] D-06 建立去重与缓存：缓存 key 绑定 evidence packet hash、prompt/schema version、provider/model；输入未变不重复调用。

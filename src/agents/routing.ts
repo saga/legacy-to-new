@@ -21,6 +21,7 @@ export const DEFAULT_AGENT_ROUTING: AgentRoutingConfig = {
   },
   agents: {
     "business.reverse-engineering": "strong",
+    "semantic.pre-analysis": "economy",
     "assessment.architecture": "balanced",
     "assessment.dependencies": "balanced",
     "assessment.business-rules": "balanced",
