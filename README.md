@@ -101,6 +101,12 @@ npm run dev -- transform cpp <仓库路径> <相对源码路径> --target python
 
 默认目标和 Java 包名、Python 模块名及项目自定义类型映射可配置在 .legacy-modernization/transformation.json。支持范围与限制见 [多语言现代化与代码转换架构](docs/architecture-and-transformation.md)。
 
+## 遗留系统风险审计
+
+`business` 会在模型进行业务反向工程之前执行静态遗留风险审计，生成 `LEGACY_HAZARDS.json` 和 `LEGACY_HAZARDS.md`，并把候选项纳入风险 / 不确定性登记。当前检查覆盖宏条件分支、部分未引用 C/C++ 内部函数、文档失效链接和符号引用、TODO/FIXME、重复源码、语义图高连接度节点、共享数据表和静态分析覆盖缺口。
+
+这些都是审核候选，不是自动删除建议。宏分支必须结合实际编译配置判断；函数指针、反射、插件注册、外部调度器和跨仓库依赖可能使“没有静态调用点”的代码仍然有效。注释/文档的自然语言语义一致性也不能靠正则证明。详见 [遗留系统风险清单](docs/legacy-system-hazards.md) 和 [ADR-0014](docs/adr/0014-legacy-hazard-archaeology.md)。
+
 ## 业务逻辑规格
 
 项目内嵌了独立的增强 Markdown 业务逻辑解析器和 Zod IR（`src/business-logic/`），用于把 COBOL、C++ 等源码反向工程的业务语义保存为可审查、可追踪的 `BUSINESS_LOGIC.md`。它区分 Claim、Evidence 和人工 Review；LLM 输出不能自行标记为 confirmed，代码生成前必须通过结构门禁。实现仅使用项目现有的 Zod，不依赖 `common-agent-lib` 或 `@saga/markdown-business-logic`。详见 [业务逻辑规格设计](docs/business-logic-specification.md)。可执行行为基线导入和哈希差异比较见 [行为基线与差异测试](docs/behavior-baseline-and-differential-testing.md)；该功能不代替项目级旧/新系统执行适配器。
