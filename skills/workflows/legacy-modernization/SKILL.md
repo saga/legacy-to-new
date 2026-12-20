@@ -3,7 +3,7 @@ name: legacy-modernization
 description: 以证据优先方式管理遗留系统现代化；所有路径必须先完成人工预检、业务需求反向工程及审核，再进行最终评估和路径选择。
 metadata:
   kind: workflow
-  version: 5
+  version: 6
   steps:
     - id: workspace-init
       title: 初始化项目工作区与决策记录
@@ -75,6 +75,8 @@ metadata:
           description: 已生成 RISK_REGISTER.json，登记覆盖、保真、运行时证据和高风险缺口
         - id: uncertainty-register-written
           description: 已生成 UNCERTAINTY_REGISTER.json，登记 unknown / inferred / conflict 和开放问题
+        - id: preservation-exceptions-register-written
+          description: 已生成 PRESERVATION_EXCEPTIONS.json，所有行为偏离必须有独立证据和授权记录
         - id: advisor-review-recorded
           description: 已保存独立 Advisor 多视角审查记录；高风险发现或审查不可用必须经过人工处置
     - id: business-reverse-engineering-review

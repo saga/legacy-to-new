@@ -18,7 +18,7 @@ test("workflow Skill defines deterministic and LLM steps with explicit gates", a
   assert.deepEqual(workflow.steps.find((step) => step.id === "assessment")?.dependsOn, ["business-reverse-engineering-review"]);
   assert.equal(workflow.steps.find((step) => step.id === "controlled-execution")?.enabled, false);
   assert.equal(workflow.steps.find((step) => step.id === "independent-verification")?.enabled, false);
-  assert.equal(workflow.version, 5);
+  assert.equal(workflow.version, 6);
 });
 
 test("capability Skills are discoverable and typed", async () => {

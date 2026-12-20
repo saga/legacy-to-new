@@ -26,6 +26,31 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
+async function removeAbandonedReaper(
+  path: string,
+  host: string,
+  abandonedLockMs: number,
+): Promise<void> {
+  const info = await lstat(path).catch((error: unknown) => {
+    if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") return undefined;
+    throw error;
+  });
+  if (!info) return;
+  if (info.isSymbolicLink() || !info.isFile()) {
+    throw new Error("工作区 reaper 锁必须是普通文件：" + path);
+  }
+  let owner: Partial<LockOwner> | undefined;
+  try {
+    const parsed = JSON.parse(await readFile(path, "utf8")) as Partial<LockOwner>;
+    if (typeof parsed.token === "string" && typeof parsed.pid === "number" &&
+        typeof parsed.host === "string") owner = parsed;
+  } catch { /* a reaper can die after exclusive create but before writing its owner record */ }
+  const abandoned = owner
+    ? owner.host === host && !isProcessAlive(owner.pid)
+    : Date.now() - info.mtimeMs > abandonedLockMs;
+  if (abandoned) await unlink(path).catch(() => undefined);
+}
+
 async function ensureDirectory(path: string): Promise<void> {
   try {
     await mkdir(path, { mode: 0o700 });
@@ -121,8 +146,12 @@ async function withNamedWorkspaceLock<T>(
 
       if (reclaimable) {
         let reaper: FileHandle | undefined;
+        let reaperOwner: LockOwner | undefined;
         try {
           reaper = await open(reclaimPath, "wx", 0o600);
+          reaperOwner = { token: randomUUID(), pid: process.pid, host, acquiredAt: new Date().toISOString() };
+          await reaper.writeFile(JSON.stringify(reaperOwner), "utf8");
+          await reaper.sync();
           const latestInfo = await lstat(lockPath).catch(() => undefined);
           if (latestInfo && latestInfo.dev === info?.dev && latestInfo.ino === info?.ino) {
             let latestOwner: LockOwner | undefined;
@@ -138,12 +167,19 @@ async function withNamedWorkspaceLock<T>(
             if (sameOwner && stillAbandoned) await unlink(lockPath).catch(() => undefined);
           }
         } catch (reaperError) {
-          if (!reaperError || typeof reaperError !== "object" || !("code" in reaperError) || reaperError.code !== "EEXIST") {
+          if (reaperError && typeof reaperError === "object" && "code" in reaperError && reaperError.code === "EEXIST") {
+            await removeAbandonedReaper(reclaimPath, host, abandonedLockMs);
+          } else {
             throw reaperError;
           }
         } finally {
           await reaper?.close().catch(() => undefined);
-          await unlink(reclaimPath).catch(() => undefined);
+          if (reaperOwner) {
+            try {
+              const currentReaper = JSON.parse(await readFile(reclaimPath, "utf8")) as Partial<LockOwner>;
+              if (currentReaper.token === reaperOwner.token) await unlink(reclaimPath);
+            } catch { /* this reaper was already reclaimed or removed */ }
+          }
         }
         continue;
       }

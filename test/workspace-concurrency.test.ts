@@ -71,3 +71,29 @@ test("workspace run lock serializes separate Node processes", async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+test("dead reaper lease left by a terminated process can be recovered", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-stale-reaper-"));
+  try {
+    const { mkdir, writeFile, utimes } = await import("node:fs/promises");
+    const { hostname } = await import("node:os");
+    const lockDirectory = join(root, ".legacy-modernization", "locks");
+    await mkdir(lockDirectory, { recursive: true });
+    const deadPid = 2_000_000_000;
+    const deadOwner = JSON.stringify({
+      token: "abandoned-lock-token", pid: deadPid, host: hostname(),
+      acquiredAt: new Date(Date.now() - 120_000).toISOString(),
+    });
+    const oldTime = new Date(Date.now() - 120_000);
+    await writeFile(join(lockDirectory, "run.lock"), deadOwner);
+    await writeFile(join(lockDirectory, "run.reclaim"), deadOwner);
+    await utimes(join(lockDirectory, "run.lock"), oldTime, oldTime);
+    await utimes(join(lockDirectory, "run.reclaim"), oldTime, oldTime);
+    let acquired = false;
+    await withWorkspaceRunLock(root, async () => { acquired = true; }, { abandonedLockMs: 1_000 });
+    assert.equal(acquired, true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

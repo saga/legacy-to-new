@@ -28,6 +28,11 @@ import {
 } from "./modernization/advisor-review.js";
 import { withWorkspaceRunLock } from "./storage/workspace-lock.js";
 import {
+  approvePreservationException, assertPreservationExceptionsSettled, proposePreservationException,
+  rejectPreservationException, syncPreservationExceptionRegister,
+  type PreservationExceptionChangeKind, type PreservationExceptionPhase,
+} from "./modernization/preservation-exceptions.js";
+import {
   approveTask, completeTask, findApprovedArtifactDigest, initializeWorkspace, loadWorkspace, markCheckDone,
   startTask, writeWorkspaceArtifact, invalidateTasksFrom, resetInProgressTasks, migrateWorkspace, registerTask,
 } from "./workspace/store.js";
@@ -35,7 +40,16 @@ import type { WorkflowStepDefinition, WorkspaceTask } from "./workspace/types.js
 import { findUnansweredPreflightFields } from "./workspace/preflight.js";
 
 const APP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-interface ParsedArgs { positionals: string[]; provider?: string; model?: string; timeoutMs?: number; maxFiles?: number; maxDepth?: number; shardSize?: number; concurrency?: number; target?: string; force?: boolean; actor?: string; comment?: string; compilationDatabase?: string; clang?: string; commandIndex?: number; }
+interface ParsedArgs {
+  positionals: string[];
+  provider?: string; model?: string; timeoutMs?: number; maxFiles?: number; maxDepth?: number;
+  shardSize?: number; concurrency?: number; target?: string; force?: boolean;
+  actor?: string; comment?: string; compilationDatabase?: string; clang?: string; commandIndex?: number;
+  exceptionPhase?: "phase-a" | "phase-b";
+  exceptionChangeKind?: "business-behavior" | "defect-fix" | "security-fix" | "compatibility-change" | "replatform";
+  currentBehavior?: string; proposedBehavior?: string; evidence?: string;
+  riskIds?: string; uncertaintyIds?: string;
+}
 function parseArgs(args: string[]): ParsedArgs {
   const parsed: ParsedArgs = { positionals: [] };
   for (let index = 0; index < args.length; index += 1) {
@@ -55,6 +69,36 @@ function parseArgs(args: string[]): ParsedArgs {
     else if (current.startsWith("--actor=")) parsed.actor = current.slice("--actor=".length);
     else if (current === "--comment") parsed.comment = readValue(current);
     else if (current.startsWith("--comment=")) parsed.comment = current.slice("--comment=".length);
+    else if (current === "--phase") {
+      const value = readValue(current);
+      if (value !== "phase-a" && value !== "phase-b") throw new Error("--phase 必须是 phase-a 或 phase-b");
+      parsed.exceptionPhase = value;
+    } else if (current.startsWith("--phase=")) {
+      const value = current.slice("--phase=".length);
+      if (value !== "phase-a" && value !== "phase-b") throw new Error("--phase 必须是 phase-a 或 phase-b");
+      parsed.exceptionPhase = value;
+    } else if (current === "--change-kind") {
+      const value = readValue(current);
+      if (!["business-behavior", "defect-fix", "security-fix", "compatibility-change", "replatform"].includes(value)) {
+        throw new Error("未知 --change-kind：" + value);
+      }
+      parsed.exceptionChangeKind = value as ParsedArgs["exceptionChangeKind"];
+    } else if (current.startsWith("--change-kind=")) {
+      const value = current.slice("--change-kind=".length);
+      if (!["business-behavior", "defect-fix", "security-fix", "compatibility-change", "replatform"].includes(value)) {
+        throw new Error("未知 --change-kind：" + value);
+      }
+      parsed.exceptionChangeKind = value as ParsedArgs["exceptionChangeKind"];
+    } else if (current === "--baseline") parsed.currentBehavior = readValue(current);
+    else if (current.startsWith("--baseline=")) parsed.currentBehavior = current.slice("--baseline=".length);
+    else if (current === "--proposed") parsed.proposedBehavior = readValue(current);
+    else if (current.startsWith("--proposed=")) parsed.proposedBehavior = current.slice("--proposed=".length);
+    else if (current === "--evidence") parsed.evidence = readValue(current);
+    else if (current.startsWith("--evidence=")) parsed.evidence = current.slice("--evidence=".length);
+    else if (current === "--risk-ids") parsed.riskIds = readValue(current);
+    else if (current.startsWith("--risk-ids=")) parsed.riskIds = current.slice("--risk-ids=".length);
+    else if (current === "--uncertainty-ids") parsed.uncertaintyIds = readValue(current);
+    else if (current.startsWith("--uncertainty-ids=")) parsed.uncertaintyIds = current.slice("--uncertainty-ids=".length);
     else if (current === "--compilation-database") parsed.compilationDatabase = readValue(current);
     else if (current.startsWith("--compilation-database=")) parsed.compilationDatabase = current.slice("--compilation-database=".length);
     else if (current === "--clang") parsed.clang = readValue(current);
@@ -111,6 +155,9 @@ function printHelp(): void {
     "  npm run dev -- approve advisor <阶段> <仓库路径> 记录 Advisor 风险处置（必须提供 --actor、--comment）",
     "  npm run dev -- approve <阶段> <仓库路径> 人工批准 preflight / business / assessment / plan（可选 --actor、--comment）",
     "  npm run dev -- decision risk|uncertainty <ID> <状态> <仓库路径> 更新风险 / 不确定性处置（必须提供 --actor、--comment）",
+    "  npm run dev -- exception propose <仓库> <Claim-ID> --phase phase-a|phase-b --change-kind <kind> --baseline <当前行为> --proposed <拟议行为> --evidence <文件1,文件2> --actor <审阅人> --comment <理由>",
+    "  npm run dev -- exception approve|reject <仓库> <Exception-ID> --actor <审批人> --comment <理由>",
+    "  npm run dev -- exception list <仓库> 查看机器可验证的保真例外登记",
     "  npm run dev -- assess <仓库路径>         生成现代化评估",
     "  npm run dev -- plan <仓库路径>           生成迁移计划",
     "  npm run dev -- transform cobol-java <仓库路径> <相对源码路径> 生成受限 Java 数据记录试点",
@@ -403,7 +450,7 @@ async function assertBusinessApprovalFresh(
   await assertApprovalFresh(state, "business-reverse-engineering-review", "BUSINESS_ARTIFACTS.json");
   const reviewTask = state.tasks.tasks.find((task) => task.id === "business-reverse-engineering-review");
   const evidence = reviewTask?.checks.flatMap((check) => check.evidence) ?? [];
-  for (const name of ["RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json"]) {
+  for (const name of ["RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json"]) {
     const expected = findApprovedArtifactDigest(evidence, name);
     const content = await readArtifact(root, name);
     if (!content || !expected || createHash("sha256").update(content).digest("hex") !== expected) {
@@ -427,15 +474,17 @@ async function rerunAdvisorReview(root: string, stage: AdvisorReviewStage): Prom
     business: [
       "BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
       "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_ARTIFACTS.json",
-      "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json",
+      "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json",
     ],
     assessment: [
       "ASSESSMENT.md", "BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md",
-      "BUSINESS_TRACEABILITY.json", "BUSINESS_GAPS.md", "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json",
+      "BUSINESS_TRACEABILITY.json", "BUSINESS_GAPS.md", "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json",
+      "PRESERVATION_EXCEPTIONS.json",
     ],
     plan: [
       "MODERNIZATION_BRIEF.md", "ASSESSMENT.md", "BUSINESS_LOGIC.md",
-      "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json",
+      "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json",
+      "PRESERVATION_EXCEPTIONS.json",
     ],
     transform: [],
   };
@@ -502,7 +551,7 @@ async function runBusinessReverseEngineering(
       "业务反向工程产物重新生成；必须重新审核并重新评估现代化路径。",
       ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
         "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_ARTIFACTS.json",
-        "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
+        "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
     await startTask(state, step.id);
     console.log("正在从固定版本的源码、静态图和可用语义证据恢复 AS-IS 业务行为...");
     const result = await createBusinessReverseEngineeringArtifacts(
@@ -520,15 +569,20 @@ async function runBusinessReverseEngineering(
         : "business-gaps-written";
       await markCheckDone(state, step.id, checkId, [".legacy-modernization/" + name, skill.path]);
     }
-    await writeWorkspaceArtifact(state, "BUSINESS_ARTIFACTS.json",
-      JSON.stringify(result.manifest, null, 2) + "\n");
+    const manifestText = JSON.stringify(result.manifest, null, 2) + "\n";
+    await writeWorkspaceArtifact(state, "BUSINESS_ARTIFACTS.json", manifestText);
+    await syncPreservationExceptionRegister(
+      root, result.manifest.sourceRevision, createHash("sha256").update(manifestText).digest("hex"),
+    );
+    await markCheckDone(state, step.id, "preservation-exceptions-register-written",
+      [".legacy-modernization/PRESERVATION_EXCEPTIONS.json"]);
     const audit = await refreshBehaviorAuditRegisters(root);
     await markCheckDone(state, step.id, "risk-register-written", [audit.riskPath]);
     await markCheckDone(state, step.id, "uncertainty-register-written", [audit.uncertaintyPath]);
     const advisorInputs = await loadAdvisorInputs(root, [
       "BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
       "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_ARTIFACTS.json",
-      "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json",
+      "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json",
     ]);
     const advisor = await runAdvisorMultiEyesReview(
       root, state.context.workspaceId, "business", stageConfig.model, advisorInputs,
@@ -623,7 +677,8 @@ async function runAssessment(root: string, providerName?: string, model?: string
     await writeWorkspaceArtifact(state, "ASSESSMENT.md", result);
     const advisorInputs = await loadAdvisorInputs(root, [
       "ASSESSMENT.md", "BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md",
-      "BUSINESS_TRACEABILITY.json", "BUSINESS_GAPS.md", "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json",
+      "BUSINESS_TRACEABILITY.json", "BUSINESS_GAPS.md", "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json",
+      "PRESERVATION_EXCEPTIONS.json",
     ]);
     const advisor = await runAdvisorMultiEyesReview(
       root, state.context.workspaceId, "assessment", stageConfig.model, advisorInputs,
@@ -673,6 +728,7 @@ async function recordApproval(
     if (!artifact) throw new Error("无法审批：.legacy-modernization/" + artifactName + " 不存在。");
     if (target === "business") {
       await assertHighRiskDisposition(root);
+      await assertPreservationExceptionsSettled(root);
       const verified = await verifyBusinessArtifacts(root);
       if (!verified.manifest.artifactDigests["BUSINESS_CONTEXT.md"] ||
           !verified.manifest.artifactDigests["BUSINESS_LOGIC.md"] ||
@@ -703,7 +759,7 @@ async function recordApproval(
       ? "；五项业务 artifacts 已分别核对 SHA-256：" +
         Object.entries((await verifyBusinessArtifacts(root)).artifactDigests).map(([name, hash]) => name + "=" + hash).join("，") +
         "；风险与不确定性登记摘要：" +
-        (await Promise.all(["RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json"].map(async (name) => {
+        (await Promise.all(["RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json"].map(async (name) => {
           const content = await readArtifact(root, name);
           if (!content) throw new Error("缺少 " + name + "，不能批准业务理解。");
           return " .legacy-modernization/" + name + " sha256:" + createHash("sha256").update(content).digest("hex");
@@ -778,7 +834,8 @@ async function runPlan(root: string, providerName?: string, model?: string, time
     await writeWorkspaceArtifact(state, "MODERNIZATION_BRIEF.md", result);
     const advisorInputs = await loadAdvisorInputs(root, [
       "MODERNIZATION_BRIEF.md", "ASSESSMENT.md", "BUSINESS_LOGIC.md",
-      "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json",
+      "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json",
+      "PRESERVATION_EXCEPTIONS.json",
     ]);
     const advisor = await runAdvisorMultiEyesReview(
       root, state.context.workspaceId, "plan", stageConfig.model, advisorInputs,
@@ -1039,7 +1096,7 @@ async function executeCommand(command: string, parsed: ParsedArgs): Promise<void
   if (command === "help" || command === "--help" || command === "-h" || parsed.positionals.includes("--help")) {
     printHelp(); return;
   }
-  if (!["init", "migrate", "discover", "shard", "semantic", "cpp-semantic", "business", "assess", "approve", "plan", "transform", "status", "decision", "review"].includes(command)) throw new Error("未知命令：" + command);
+  if (!["init", "migrate", "discover", "shard", "semantic", "cpp-semantic", "business", "assess", "approve", "plan", "transform", "status", "decision", "review", "exception"].includes(command)) throw new Error("未知命令：" + command);
   if (Number(process.versions.node.split(".")[0]) < 26) {
     console.warn("警告：当前 Node.js " + process.version + " 低于最低要求 >=26.0.0，建议升级后再运行。");
   }
@@ -1059,6 +1116,56 @@ async function executeCommand(command: string, parsed: ParsedArgs): Promise<void
     }
     const root = resolve(parsed.positionals[1] ?? process.cwd());
     await recordApproval(root, target, { actor: parsed.actor, comment: parsed.comment }); return;
+  }
+  if (command === "exception") {
+    const [action, rootArgument, idOrClaim] = parsed.positionals;
+    const root = resolve(rootArgument ?? process.cwd());
+    if (action === "list") {
+      const content = await readArtifact(root, "PRESERVATION_EXCEPTIONS.json");
+      console.log(content ?? "当前尚无保真例外登记；请先执行 business。");
+      return;
+    }
+    if (!idOrClaim) throw new Error("exception 命令缺少 Claim-ID 或 Exception-ID。");
+    if (action === "propose") {
+      if (!parsed.exceptionPhase || !parsed.exceptionChangeKind ||
+          !parsed.currentBehavior || !parsed.proposedBehavior || !parsed.evidence) {
+        throw new Error("propose 必须提供 --phase、--change-kind、--baseline、--proposed、--evidence、--actor 和 --comment。");
+      }
+      const entry = await proposePreservationException(root, {
+        claimId: idOrClaim,
+        phase: parsed.exceptionPhase as PreservationExceptionPhase,
+        changeKind: parsed.exceptionChangeKind as PreservationExceptionChangeKind,
+        currentBehavior: parsed.currentBehavior,
+        proposedBehavior: parsed.proposedBehavior,
+        rationale: parsed.comment ?? "",
+        evidencePaths: parsed.evidence.split(",").map((item) => item.trim()).filter(Boolean),
+        riskIds: (parsed.riskIds ?? "").split(",").map((item) => item.trim()).filter(Boolean),
+        uncertaintyIds: (parsed.uncertaintyIds ?? "").split(",").map((item) => item.trim()).filter(Boolean),
+        actor: parsed.actor ?? "",
+      });
+      console.log("已登记保真例外：" + entry.id + "；状态 proposed。请先 review advisor business，再记录 Advisor 处置，最后执行 exception approve。");
+      return;
+    }
+    if (action === "approve" || action === "reject") {
+      await assertAdvisorReviewDisposition(root, "business");
+      const registerRaw = await readArtifact(root, "PRESERVATION_EXCEPTIONS.json");
+      if (!registerRaw) throw new Error("保真例外登记不存在；请先执行 business。");
+      const register = JSON.parse(registerRaw) as { entries?: Array<{ id?: string; phase?: string }> };
+      const exception = register.entries?.find((entry) => entry.id === idOrClaim);
+      if (!exception) throw new Error("不存在保真例外：" + idOrClaim);
+      if (exception.phase === "phase-b") await assertAdvisorReviewDisposition(root, "plan");
+      if (action === "approve") {
+        await approvePreservationException(root, idOrClaim, parsed.actor ?? "", parsed.comment ?? "");
+      } else {
+        await rejectPreservationException(root, idOrClaim, parsed.actor ?? "", parsed.comment ?? "");
+      }
+      console.log("保真例外 " + idOrClaim + " 已" + (action === "approve" ? "批准" : "拒绝") +
+        "。登记变化使 Advisor 输入摘要和业务审批失效；请重新执行 review advisor business" +
+        (exception.phase === "phase-b" ? "、review advisor plan" : "") +
+        "，然后重新执行必要的人工处置和 approve business。");
+      return;
+    }
+    throw new Error("exception action 必须是 propose、approve、reject 或 list。");
   }
   if (command === "review") {
     if (parsed.positionals[0] !== "advisor") throw new Error("用法：npm run dev -- review advisor business|assessment|plan <仓库路径>");
@@ -1152,7 +1259,7 @@ async function main(): Promise<void> {
     return;
   }
   const allowed = ["init", "migrate", "discover", "shard", "semantic", "cpp-semantic",
-    "business", "assess", "approve", "plan", "transform", "decision", "review"];
+    "business", "assess", "approve", "plan", "transform", "decision", "review", "exception"];
   if (!allowed.includes(command)) {
     await executeCommand(command, parsed);
     return;
@@ -1163,6 +1270,7 @@ async function main(): Promise<void> {
     : command === "cpp-semantic" ? parsed.positionals[0]
     : command === "decision" ? parsed.positionals[3]
     : command === "review" ? parsed.positionals[2]
+    : command === "exception" ? parsed.positionals[1]
     : parsed.positionals[0];
   const root = resolve(rootArgument ?? process.cwd());
   await withWorkspaceRunLock(root, () => executeCommand(command, parsed), { waitMs: 30_000 });

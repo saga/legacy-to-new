@@ -74,7 +74,7 @@ test("human approval is a separate required task and disabled execution stays bl
     for (const checkId of [
       "business-context-written", "business-logic-written", "business-traceability-written",
       "business-scenarios-written", "business-gaps-written", "risk-register-written",
-      "uncertainty-register-written", "advisor-review-recorded",
+      "uncertainty-register-written", "preservation-exceptions-register-written", "advisor-review-recorded",
     ]) {
       await markCheckDone(state, "business-reverse-engineering", checkId, [".legacy-modernization/" + checkId]);
     }
@@ -126,7 +126,7 @@ test("重新分析会撤销所有下游审批并删除旧产物", async () => {
     for (const checkId of [
       "business-context-written", "business-logic-written", "business-traceability-written",
       "business-scenarios-written", "business-gaps-written", "risk-register-written",
-      "uncertainty-register-written", "advisor-review-recorded",
+      "uncertainty-register-written", "preservation-exceptions-register-written", "advisor-review-recorded",
     ]) {
       await markCheckDone(state, "business-reverse-engineering", checkId, [checkId]);
     }
@@ -228,7 +228,7 @@ test("v2 工作区必须显式迁移，旧评估和计划审批失效", async ()
     await writeArtifact(root, "MODERNIZATION_BRIEF.md", "# 老计划\n");
 
     const migrated = await migrateWorkspace(root, workflow);
-    assert.equal(migrated.context.workflow.version, 5);
+    assert.equal(migrated.context.workflow.version, 6);
     assert.equal(migrated.tasks.tasks.find((task) => task.id === "business-reverse-engineering")?.enabled, true);
     assert.equal(migrated.tasks.tasks.find((task) => task.id === "business-reverse-engineering-review")?.status, "pending");
     for (const id of ["assessment", "assessment-review", "migration-planning", "migration-plan-review"]) {
