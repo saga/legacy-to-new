@@ -1415,7 +1415,7 @@ async function main(): Promise<void> {
     : command === "decision" ? (parsed.positionals[0] === "risk-batch" || parsed.positionals[0] === "uncertainty-batch" ? parsed.positionals[2] : parsed.positionals[3])
     : command === "review" ? parsed.positionals[2]
     : command === "exception" ? parsed.positionals[1]
-    : command === "baseline" ? parsed.positionals[1]
+    : command === "baseline" || command === "graph" ? parsed.positionals[1]
     : parsed.positionals[0];
   const root = resolve(rootArgument ?? process.cwd());
   await withWorkspaceRunLock(root, () => executeCommand(command, parsed), { waitMs: 30_000 });
