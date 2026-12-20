@@ -16,8 +16,9 @@ import { loadCapabilitySkill, loadWorkflowSkill } from "./skills/loader.js";
 import { readArtifact, readWorkspaceFile, writeWorkspaceFile } from "./storage/artifacts.js";
 import { generateCobolJavaRecord } from "./transformation/cobol-java.js";
 import { generateCppProject, type CppTargetOptions } from "./transformation/cpp.js";
+import { analyzeCppWithClang, type CppClangAnalysisReport } from "./parsers/cpp/clang-frontend.js";
 import { validateGeneratedCode } from "./transformation/validate.js";
-import { parseJsonWithSchema, TransformationConfigSchema, TransformationTargetSchema } from "./contracts/index.js";
+import { parseJsonWithSchema, TransformationConfigSchema, TransformationTargetSchema, ValidationReportSchema } from "./contracts/index.js";
 import { describeError, RunLogger } from "./observability/run-logger.js";
 import {
   approveTask, completeTask, findApprovedArtifactDigest, initializeWorkspace, loadWorkspace, markCheckDone,
@@ -27,7 +28,7 @@ import type { WorkflowStepDefinition, WorkspaceTask } from "./workspace/types.js
 import { findUnansweredPreflightFields } from "./workspace/preflight.js";
 
 const APP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-interface ParsedArgs { positionals: string[]; provider?: string; model?: string; timeoutMs?: number; maxFiles?: number; maxDepth?: number; shardSize?: number; concurrency?: number; target?: string; force?: boolean; actor?: string; comment?: string; }
+interface ParsedArgs { positionals: string[]; provider?: string; model?: string; timeoutMs?: number; maxFiles?: number; maxDepth?: number; shardSize?: number; concurrency?: number; target?: string; force?: boolean; actor?: string; comment?: string; compilationDatabase?: string; clang?: string; commandIndex?: number; }
 function parseArgs(args: string[]): ParsedArgs {
   const parsed: ParsedArgs = { positionals: [] };
   for (let index = 0; index < args.length; index += 1) {
@@ -47,6 +48,19 @@ function parseArgs(args: string[]): ParsedArgs {
     else if (current.startsWith("--actor=")) parsed.actor = current.slice("--actor=".length);
     else if (current === "--comment") parsed.comment = readValue(current);
     else if (current.startsWith("--comment=")) parsed.comment = current.slice("--comment=".length);
+    else if (current === "--compilation-database") parsed.compilationDatabase = readValue(current);
+    else if (current.startsWith("--compilation-database=")) parsed.compilationDatabase = current.slice("--compilation-database=".length);
+    else if (current === "--clang") parsed.clang = readValue(current);
+    else if (current.startsWith("--clang=")) parsed.clang = current.slice("--clang=".length);
+    else if (current === "--command-index") {
+      const value = Number(readValue(current));
+      if (!Number.isInteger(value) || value < 0) throw new Error("--command-index 必须是非负整数");
+      parsed.commandIndex = value;
+    } else if (current.startsWith("--command-index=")) {
+      const value = Number(current.slice("--command-index=".length));
+      if (!Number.isInteger(value) || value < 0) throw new Error("--command-index 必须是非负整数");
+      parsed.commandIndex = value;
+    }
     else if (current === "--timeout-ms") {
       const value = Number(readValue(current));
       if (!Number.isInteger(value)) throw new Error("--timeout-ms 必须是整数");
@@ -83,12 +97,14 @@ function printHelp(): void {
     "用法：",
     "  npm run dev -- shard <仓库路径>          初始化并完成清点、分片 AST 和关系图",
     "  npm run dev -- semantic <仓库路径>       可选：叠加编译器、LSP、运行时和主机系统证据",
+    "  npm run dev -- cpp-semantic <仓库路径> <翻译单元.cpp...> [--compilation-database 路径] [--clang clang++] [--command-index N] 运行 Clang 语义解析",
     "  npm run dev -- approve <阶段> <仓库路径> 人工批准 preflight / assessment / plan（可选 --actor、--comment）",
     "  npm run dev -- assess <仓库路径>         生成现代化评估",
     "  npm run dev -- plan <仓库路径>           生成迁移计划",
     "  npm run dev -- transform cobol-java <仓库路径> <相对源码路径> 生成受限 Java 数据记录试点",
     "  npm run dev -- transform cpp <仓库路径> <源文件路径...> [--target java|python] 转换 C++ 项目",
     "  C++ 本地 include 依赖必须显式列出；--target 可覆盖 transformation.json 中的默认目标。",
+    "  transform cpp 会在存在 compile_commands.json 时附加 Clang 语义分析；无编译数据库时仍是受限 Tree-sitter 试点。",
     "  npm run dev -- status <仓库路径>         查看任务状态",
     "",
     "分片参数：--max-files、--max-depth、--shard-size、--concurrency、--force",
@@ -540,6 +556,7 @@ async function runPlan(root: string, providerName?: string, model?: string, time
 }
 async function runTransform(
   root: string, mode: string, sourceArguments: string[], targetOverride?: string,
+  clangOptions: { compilationDatabase?: string; clang?: string; commandIndex?: number } = {},
 ): Promise<void> {
   const isCobol = mode === "cobol-java";
   const isCpp = mode === "cpp" || mode === "cpp-java" || mode === "cpp-python";
@@ -573,6 +590,35 @@ async function runTransform(
   }
   const normalizedPaths = sourceUnits.map((item) => item.path);
   const normalizedPath = normalizedPaths.join(", ");
+  let clangSemantics: CppClangAnalysisReport | undefined;
+  if (isCpp) {
+    let compilationDatabase = clangOptions.compilationDatabase;
+    if (!compilationDatabase) {
+      try {
+        await readFile(resolve(root, "compile_commands.json"), "utf8");
+        compilationDatabase = "compile_commands.json";
+      } catch (error) {
+        if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) throw error;
+      }
+    }
+    const translationUnits = sourceUnits
+      .filter((item) => [".cc", ".cpp", ".cxx"].includes(item.path.slice(item.path.lastIndexOf(".")).toLowerCase()))
+      .map((item) => item.path);
+    if (compilationDatabase && translationUnits.length) {
+      clangSemantics = await analyzeCppWithClang(root, translationUnits, {
+        compilationDatabasePath: compilationDatabase,
+        ...(clangOptions.clang ? { clangExecutable: clangOptions.clang } : {}),
+        ...(clangOptions.commandIndex !== undefined ? { commandIndex: clangOptions.commandIndex } : {}),
+      });
+      await writeWorkspaceFile(root, "evidence/ast/cpp-clang-semantic.json",
+        JSON.stringify(clangSemantics, null, 2) + "\n");
+      if (clangSemantics.status !== "passed") {
+        throw new Error("Clang 语义分析失败，已阻断 C++ 代码生成；请检查 .legacy-modernization/evidence/ast/cpp-clang-semantic.json。");
+      }
+    } else if (clangOptions.compilationDatabase) {
+      throw new Error("指定了编译数据库，但转换输入中没有可用于编译数据库匹配的 .cc/.cpp/.cxx 翻译单元。");
+    }
+  }
 
   let targetLanguage: "java" | "python" = "java";
   let generated: ReturnType<typeof generateCobolJavaRecord> | Awaited<ReturnType<typeof generateCppProject>>;
@@ -655,7 +701,17 @@ async function runTransform(
     }
     await markCheckDone(state, taskId, "target-files-written",
       generated.changes.files.map((file) => ".legacy-modernization/" + file.path));
-    const validation = await validateGeneratedCode(generated.changes, generated.validation);
+    const baseValidation = await validateGeneratedCode(generated.changes, generated.validation);
+    const validation = isCpp ? ValidationReportSchema.parse({
+      ...baseValidation,
+      checks: [...baseValidation.checks, {
+        name: "Clang 编译数据库语义分析",
+        status: clangSemantics ? "passed" : "not-run",
+        detail: clangSemantics
+          ? "已用 Clang 解析 " + clangSemantics.files.length + " 个真实翻译单元；检测到的高级语义仍需目标适配器支持和独立验证。"
+          : "未提供匹配的 compile_commands.json；本次仅使用受限 Tree-sitter 前端，不具备编译器级语义证据。",
+      }],
+    }) : baseValidation;
     await writeWorkspaceFile(root, artifactPrefix + "/code-change-set.json", JSON.stringify(generated.changes, null, 2) + "\n");
     await writeWorkspaceFile(root, artifactPrefix + "/validation-report.json", JSON.stringify(validation, null, 2) + "\n");
     await markCheckDone(state, taskId, "validation-report-written", [changeSetPath, validationPath]);
@@ -670,6 +726,41 @@ async function runTransform(
   } catch (error) {
     await resetInProgressTasks(state, "代码生成或产物写入失败；请检查工作区并重新执行。");
     throw error;
+  }
+}
+
+async function runCppSemantic(
+  root: string,
+  sourcePaths: string[],
+  options: { compilationDatabase?: string; clang?: string; commandIndex?: number },
+): Promise<void> {
+  if (!sourcePaths.length) {
+    throw new Error("用法：npm run dev -- cpp-semantic <仓库路径> <翻译单元.cpp...> [--compilation-database 路径]");
+  }
+  for (const path of sourcePaths) {
+    if (![".cc", ".cpp", ".cxx"].includes(path.slice(path.lastIndexOf(".")).toLowerCase())) {
+      throw new Error("Clang 语义分析输入必须是编译数据库中的 C++ 翻译单元：" + path);
+    }
+  }
+  const report = await analyzeCppWithClang(root, sourcePaths, {
+    compilationDatabasePath: options.compilationDatabase ?? "compile_commands.json",
+    ...(options.clang ? { clangExecutable: options.clang } : {}),
+    ...(options.commandIndex !== undefined ? { commandIndex: options.commandIndex } : {}),
+  });
+  const artifact = "evidence/ast/cpp-clang-semantic.json";
+  await writeWorkspaceFile(root, artifact, JSON.stringify(report, null, 2) + "\n");
+  console.log("Clang 语义分析：" + report.status);
+  console.log("翻译单元：" + report.files.length);
+  console.log("产物：" + resolve(root, ".legacy-modernization", artifact));
+  for (const file of report.files) {
+    const unsupported = file.unsupportedFeatures.length
+      ? "；高级语义：" + file.unsupportedFeatures.join("、")
+      : "";
+    console.log(file.sourcePath + "：" + file.status + unsupported);
+    if (file.diagnostics) console.log(file.diagnostics);
+  }
+  if (report.status !== "passed") {
+    throw new Error("Clang 解析失败；报告已保存，不能将该翻译单元标记为语义分析完成。");
   }
 }
 
@@ -691,7 +782,7 @@ async function main(): Promise<void> {
   if (command === "help" || command === "--help" || command === "-h" || parsed.positionals.includes("--help")) {
     printHelp(); return;
   }
-  if (!["init", "discover", "shard", "semantic", "assess", "approve", "plan", "transform", "status"].includes(command)) throw new Error("未知命令：" + command);
+  if (!["init", "discover", "shard", "semantic", "cpp-semantic", "assess", "approve", "plan", "transform", "status"].includes(command)) throw new Error("未知命令：" + command);
   if (Number(process.versions.node.split(".")[0]) < 26) {
     console.warn("警告：当前 Node.js " + process.version + " 低于最低要求 >=26.0.0，建议升级后再运行。");
   }
@@ -700,13 +791,22 @@ async function main(): Promise<void> {
     if (!target) throw new Error("用法：npm run dev -- approve preflight|assessment|plan <仓库路径>");
     await recordApproval(root, target, { actor: parsed.actor, comment: parsed.comment }); return;
   }
+  if (command === "cpp-semantic") {
+    const root = resolve(parsed.positionals[0] ?? process.cwd());
+    await runCppSemantic(root, parsed.positionals.slice(1), {
+      compilationDatabase: parsed.compilationDatabase, clang: parsed.clang, commandIndex: parsed.commandIndex,
+    });
+    return;
+  }
   if (command === "transform") {
     const mode = parsed.positionals[0];
     const root = resolve(parsed.positionals[1] ?? process.cwd());
     const sourcePath = parsed.positionals[2];
     const sourcePaths = parsed.positionals.slice(2);
     if (!mode || !sourcePaths.length) throw new Error("用法：npm run dev -- transform cobol-java|cpp <仓库路径> <源文件路径...> [--target java|python]");
-    await runTransform(root, mode, sourcePaths, parsed.target);
+    await runTransform(root, mode, sourcePaths, parsed.target, {
+      compilationDatabase: parsed.compilationDatabase, clang: parsed.clang, commandIndex: parsed.commandIndex,
+    });
     return;
   }
   const root = resolve(parsed.positionals[0] ?? process.cwd());
