@@ -223,6 +223,7 @@ export const ProgramExpressionIRSchema: z.ZodType<ProgramExpressionIR> = z.objec
 
 export interface ProgramCatchClauseIR {
   type?: string | undefined;
+  targetType?: string | undefined;
   name?: string | undefined;
   body: ProgramStatementIR[];
 }
@@ -243,6 +244,7 @@ export interface ProgramStatementIR {
 }
 const ProgramCatchClauseIRSchema: z.ZodType<ProgramCatchClauseIR> = z.object({
   type: z.string().optional(),
+  targetType: z.string().optional(),
   name: z.string().optional(),
   body: z.array(z.lazy((): z.ZodType<ProgramStatementIR> => ProgramStatementIRSchema)).default([]),
 });
