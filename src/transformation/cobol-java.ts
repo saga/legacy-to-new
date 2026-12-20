@@ -87,6 +87,7 @@ export function generateCobolJavaRecord(
     const remainingClauses = item.rest
       .replace(/\b(?:PIC|PICTURE)\s+(?:IS\s+)?[A-Z0-9()]+/i, "")
       .replace(/\b(?:USAGE\s+(?:IS\s+)?)?(?:DISPLAY|BINARY|COMP(?:-\d)?|COMP-\d|PACKED-DECIMAL|COMPUTATIONAL(?:-\d)?)\b/i, "")
+      .replace(/\.\s*$/, "")
       .trim();
     if (remainingClauses) throw new Error("试点不支持其他 COBOL 数据子句，拒绝丢失其语义：" + item.name + "：" + remainingClauses);
     const javaType = mapPicture(picture, usage);
