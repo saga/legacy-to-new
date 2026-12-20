@@ -321,6 +321,10 @@ async function planUnits(
   }
 
   const moduleFingerprintByPath = moduleFingerprints;
+  const fileEntityIds = new Map(entities.entities.filter((entity) => entity.type === "file")
+    .map((entity) => [entity.name, entity.id]));
+  const fileEntityPaths = new Map(entities.entities.filter((entity) => entity.type === "file")
+    .map((entity) => [entity.id, entity.name]));
   const output: PlannedUnit[] = [];
   for (const unit of raw) {
     const dependencyIds = new Set<string>();
@@ -333,8 +337,23 @@ async function planUnits(
     const dependencyFingerprints = [...dependencyIds].sort().map((id) => ({
       id, fingerprint: baseFingerprints.get(id),
     }));
+    const sourceFileId = fileEntityIds.get(unit.path);
+    const importedEntityPaths = sourceFileId
+      ? entities.relations.filter((relation) => relation.source === sourceFileId && relation.type === "imports")
+        .map((relation) => fileEntityPaths.get(relation.target)).filter((value): value is string => Boolean(value))
+      : [];
+    const semanticTargetPaths = semanticGraph
+      ? semanticGraph.edges.filter((edge) => edge.evidence.path === unit.path &&
+          (edge.evidence.line === undefined || unit.startLine === undefined || unit.endLine === undefined ||
+            (edge.evidence.line >= unit.startLine && edge.evidence.line <= unit.endLine)))
+        .map((edge) => semanticGraph.nodes.find((node) => node.id === edge.target)?.source?.path)
+        .filter((value): value is string => Boolean(value))
+      : [];
+    const relatedModuleFingerprints = [...new Set([...importedEntityPaths, ...semanticTargetPaths])].sort().map((path) =>
+      [path, moduleFingerprintByPath.get(path) ?? "unavailable"]);
     const inputFingerprint = sha256(JSON.stringify({
       base: baseFingerprints.get(unit.id),
+      relatedModuleFingerprints,
       importedModuleFingerprints: unit.importSpecifiers.map((specifier) => {
         const target = snapshot.files.find((file) =>
           file.path === specifier || file.path.endsWith("/" + specifier) ||
