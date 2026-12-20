@@ -20,7 +20,9 @@ npm run dev -- shard /path/to/repository
 
 优先按可部署单元、业务能力、交易 / 作业族、数据归属和集成边界切片。不要只按行数平均切分。分片应记录稳定 ID、源码版本、路径边界、文件哈希、解析器版本、输出哈希、负责人、依赖和覆盖率。
 
-工具根据清单 / 模块目录分组，再用 SHA-256 路径前缀拆分超大分组。源码输入哈希或解析器指纹变化时重新解析 AST；产物哈希校验失败时丢弃损坏缓存。全仓库文件清单变化只使受影响解析环境的 EntityGraph 重新计算，未变化 shard 的 AST 可复用。合并时重新构建全局实体图并统计跨片导入。
+工具根据清单 / 模块目录分组，再用 SHA-256 路径前缀拆分超大分组。源码输入哈希或解析器指纹变化时重新解析 AST；产物哈希校验失败时丢弃损坏缓存。全仓库文件清单变化只使受影响解析环境的 EntityGraph 重新计算，未变化 shard 的 AST 可复用。合并时重新构建全局实体图并统计跨片导入。完成 shard 后生成统一 `coverage-ledger.json`，逐文件记录 parsed/syntax_error/parser_error/not_analyzed/unparsed_source/not_ast_source 状态及图关系解析状态；semantic 命令执行后补充 SemanticGraph 覆盖数。
+
+可通过 `npm run dev -- coverage <repo>` 输出覆盖率摘要。该账本用于暴露未解析和未支持范围，不会把 not_ast_source 当成解析完成，也不会将语法或推断边计为 resolved。
 
 ## 4. 证据层次
 

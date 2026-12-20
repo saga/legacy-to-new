@@ -53,7 +53,7 @@
 - [ ] C-07 重复业务规则候选：从控制流、表达式、字段读写和常量组合产生候选；相似代码只能作为候选，需保留差异和来源。
 - [ ] C-08 架构耦合分析：模块依赖环、扇入/扇出、变更共现、共享状态、跨层调用和数据耦合；区分结构事实与风险判断。
 - [ ] C-09 运行时证据接入：导入脱敏 OpenTelemetry/trace、批处理调度、数据库审计、消息和文件事件；把观察窗口与覆盖范围作为证据属性。
-- [ ] C-10 建立分析 Coverage Ledger：按仓库/模块/文件/语言/符号/关系类型记录 discovered、parsed、resolved、unresolved、excluded、truncated 数量及原因；所有报告都引用同一覆盖账本。
+- [~] C-10 已新增统一 `coverage-ledger.json` 和 `coverage <repo>` CLI：记录 inventory、排除/截断原因、逐文件 AST 状态、语言/扩展名统计、EntityGraph 节点/关系和 resolution 计数、可选 SemanticGraph 统计及 gap list；semantic 命令会更新同一账本。模块级/符号级/运行时观察窗口、所有业务报告引用同一 manifest 仍待补齐。
 
 ## D. Haiku 语义预分析与模型路由
 
@@ -101,13 +101,13 @@ SEMANTIC_PREANALYSIS_ENABLED=false
 - [ ] F-04 增加真实 COBOL/Mainframe 语料：COPY/REPLACING、CALL 静态/动态、PERFORM THRU、JCL PROC/符号参数、DB2/CICS/VSAM/MQ、调度依赖。
 - [ ] F-05 增加关系图规模测试：百万级节点/千万级边的内存、查询延迟、增量重建和缓存回放。
 - [ ] F-06 增加长任务恢复测试：进程中断、provider 429、部分 shard 失败、checkpoint 恢复、重复执行幂等性。
-- [ ] F-07 对真实项目输出 coverage ledger 和 unknown list；没有完成覆盖核验前不得标记 complete。
+- [~] F-07 已对静态 inventory / AST / EntityGraph / SemanticGraph 提供 coverage ledger 和 graph unresolved/ambiguous 统计；真实项目 unknown list、模块/符号级覆盖、运行时观察窗口和端到端覆盖核验仍未完成。
 
 ## G. 治理与验收
 
 - [x] G-01 模型产物与确定性证据分离；LLM 输出不能自动把 Claim 标记为 confirmed。
 - [x] G-02 风险候选默认 preserve-until-verified，不自动删除或修改遗留代码。
-- [~] G-03 Advisor 多视角审查和跨批综合已有实现；后续应基于图分组和 coverage ledger 生成 review batches。
+- [~] G-03 Advisor 多视角审查和跨批综合已有实现；静态 Coverage Ledger 已提供，后续应基于图分组、业务模块和 coverage gaps 生成 review batches。
 - [~] G-04 AST/parser、EntityGraph builder 和 repository resolution fingerprint 已写入 shard manifest/checkpoint；CodeEvidenceGraph 保存 schemaVersion；pre-analysis cache key 绑定 prompt、provider/model 和 packet digest。仍需将 semantic rule set、CLI/build、完整源修订 SHA 与所有 artifact 统一纳入单一分析 manifest。
 - [ ] G-05 建立端到端验收：静态分析先运行；Haiku 只处理 unresolved/semantic queue；strong model 输入显著减少；证据引用可验证；所有 unknown 和 coverage gap 可审计。
 - [ ] G-06 文档、CLI help、架构图、ADR 和实际实现同步；任何能力变更都更新本 Action List 的状态和证据。

@@ -20,11 +20,16 @@ flowchart TB
     semantic["SemanticGraph（可选）<br/>COBOL/JCL 模式、SQL、编译器/LSP/运行时证据"]
     unified["CodeEvidenceGraph<br/>统一节点、关系、provenance、路径索引"]
     queue["Semantic Analysis Queue<br/>unresolved / ambiguous / inferred / syntactic"]
+    ledger["Coverage Ledger<br/>inventory / AST / graph / semantic gaps"]
     economy["Economy Pre-analysis（显式配置时）<br/>有界 evidence packet / 缓存 / 引用校验"]
     clang["Clang C++ Frontend（手动指定 TU）<br/>compile_commands.json"]
     scanner --> sharder --> parser --> entity --> unified --> queue
+    scanner --> ledger
+    parser --> ledger
+    entity --> ledger
     entity --> semantic
     semantic --> unified
+    semantic --> ledger
     queue -. "显式配置低成本模型" .-> economy
     clang -. "独立命令生成编译器证据" .-> semantic
   end
@@ -107,7 +112,7 @@ flowchart TB
 | CLI / 工作流 | `src/cli.ts`、`skills/workflows/legacy-modernization/SKILL.md` | 串联阶段、校验前置条件、持有工作区写锁 | 一次一个 CLI 写入命令；不负责跨主机调度 |
 | 发现与分片 | `src/discovery/scanner.ts`、`shards.ts` | 清点、分片、增量 AST checkpoint、汇总覆盖 | 依据目录/manifest 与路径哈希切片，不是业务交易切片 |
 | AST / EntityGraph | `src/discovery/ast.ts`、`entity-graph.ts` | 语法声明、相对导入、双引号 C/C++ include、同文件词法作用域调用绑定、直接导入名称候选 | inferred / ambiguous / unresolved 仍保留；不含宏、虚派发、函数指针和完整编译器解析 |
-| 统一证据图 / Economy Queue | `src/discovery/evidence-graph.ts`、`semantic-queue.ts`、`src/modernization/semantic-preanalysis.ts` | 统一 EntityGraph 与 SemanticGraph、关系 provenance、有界邻居/路径/影响查询、低成本语义候选包与缓存 | 仍在内存合并全图；Economy 仅显式配置时运行，结果不能直接确认业务事实 |
+| 统一证据图 / Coverage Ledger / Economy Queue | `src/discovery/evidence-graph.ts`、`coverage-ledger.ts`、`semantic-queue.ts`、`src/modernization/semantic-preanalysis.ts` | 统一查询、同一覆盖账本、语义候选包与缓存 | 账本按文件、语言和关系解析状态记录静态覆盖；还不是跨模块、运行时观察窗口或完整分析 manifest |
 | SemanticGraph | `src/semantic/graph.ts` | 补充主机、SQL、编译器/LSP/运行时等证据 | 当前是可选单次构建，未做全仓库分片持久化；多种外部证据仍需手动导入 |
 | Business Function | `src/modernization/business-function-extraction.ts`、`business-reverse-engineering.ts` | 预建关系索引、有界批量请求、逐单元来源校验与 checkpoint、增量业务综合 | 最多 10,000 个单元；最多 4 units/request；超长单元按行拆片但整体保持 partial；单行超限仍 skipped-large |
 | Specialist Agents | `src/modernization/service.ts` | Assessment 4 角色、Planning 3 角色，各自独立请求后综合 | 输入为有界、按角色采样证据；不是全仓库代码审阅 |
@@ -126,7 +131,7 @@ flowchart TB
 
 对几十万/百万行项目应使用 `npm run dev -- shard <repo>`，不要使用默认参数较低的 `discover` 路径：
 
-- `shard` 默认清点上限 100,000 个文件、目录深度 24、每片 500 个 AST 源文件、分片并发 4。
+- `shard` 默认清点上限 100,000 个文件、目录深度 24、每片 500 个 AST 源文件、分片并发 4；运行后产生 `coverage-ledger.json`，可用 `coverage` 子命令查询。
 - 最大清点文件数 1,000,000，分片并发最大 8，单文件上限 5 MiB。
 - 这些是**文件与任务参数上限**，不是百万 LOC 的性能承诺。真正的负载由文件数、符号/调用数量、依赖边数、Business Function 单元数和模型调用量共同决定。
 - `discover` 使用 scanner 默认 3,000 个文件、深度 12，且 AST 直接分析最多 2,000 个文件；不应作为大型项目的标准入口。
