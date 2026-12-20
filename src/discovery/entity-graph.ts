@@ -158,18 +158,6 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
       });
     }
   }
-  // Keep inventory-only files (SQL, JCL, configuration, and unsupported languages) in the merged graph.
-  for (const file of snapshot.files) {
-    const id = stableId("file", file.path);
-    if (!entities.has(id)) {
-      entities.set(id, {
-        id, type: "file", name: file.path, aliases: [],
-        description: file.language + " source / configuration file.",
-        source: { path: file.path, parser: "file-inventory" },
-        provenance: { method: "manifest", confidence: "high" },
-      });
-    }
-  }
   const entityList = [...entities.values()].sort((a, b) => a.id.localeCompare(b.id));
   const relationList = [...relations.values()].sort((a, b) => a.id.localeCompare(b.id));
   return { schemaVersion: 1, generatedAt: new Date().toISOString(), generator: "deterministic-ast-entity-graph",
@@ -189,6 +177,18 @@ export function mergeEntityGraphs(graphs: readonly EntityGraph[], snapshot: Disc
   for (const graph of graphs) {
     for (const entity of graph.entities) entities.set(entity.id, entity);
     for (const relation of graph.relations) relations.set(relation.id, relation);
+  }
+  // Keep inventory-only files (SQL, JCL, configuration, and unsupported languages) in the merged graph.
+  for (const file of snapshot.files) {
+    const id = stableId("file", file.path);
+    if (!entities.has(id)) {
+      entities.set(id, {
+        id, type: "file", name: file.path, aliases: [],
+        description: file.language + " source / configuration file.",
+        source: { path: file.path, parser: "file-inventory" },
+        provenance: { method: "manifest", confidence: "high" },
+      });
+    }
   }
   const entityList = [...entities.values()].sort((a, b) => a.id.localeCompare(b.id));
   const relationList = [...relations.values()].sort((a, b) => a.id.localeCompare(b.id));
