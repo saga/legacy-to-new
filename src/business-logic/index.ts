@@ -283,7 +283,7 @@ function parseEvidenceValue(
   let actualKind = kind;
   let reference = value.trim();
   if (kind === 'other') {
-    const typed = /^(source|document|data|other)\s*:\s*(.+)$/i.exec(reference);
+    const typed = /^(source|document|data|test|runtime|interface|job|other)\s*:\s*(.+)$/i.exec(reference);
     if (typed) {
       actualKind = typed[1]!.toLowerCase() as BusinessLogicEvidenceKind;
       reference = typed[2]!.trim();
