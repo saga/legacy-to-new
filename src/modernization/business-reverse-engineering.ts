@@ -518,7 +518,6 @@ export async function createBusinessReverseEngineeringArtifacts(
     rootPath, snapshot, ast, entities, semanticGraph, provider, config, sourceRevision, 3,
   );
   await assertBusinessEvidenceUnchanged(rootPath, snapshot, inputFingerprints, sourceFileDigests, intent, preflight);
-  await persistBusinessFunctionManifest(rootPath, functionExtraction.manifestText);
   const functionReviewText = renderBusinessFunctionReviewBrief(
     functionExtraction.manifest, sha256(functionExtraction.manifestText),
   );
@@ -729,6 +728,8 @@ export async function createBusinessReverseEngineeringArtifacts(
       "BUSINESS_FUNCTIONS_REVIEW.md": sha256(functionReviewText),
     },
   });
+  await assertBusinessEvidenceUnchanged(rootPath, snapshot, inputFingerprints, sourceFileDigests, intent, preflight);
+  await persistBusinessFunctionManifest(rootPath, functionExtraction.manifestText);
   return { artifacts, manifest, functionManifest: functionExtraction.manifest,
     functionManifestText: functionExtraction.manifestText, functionReviewText };
 }
