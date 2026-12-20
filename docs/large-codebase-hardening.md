@@ -65,3 +65,11 @@ CI 单元测试覆盖 worker 失败收敛、长单元切分及来源行范围、
 - maxSummaryChars 不再从序列化 JSON 中间截断。boundedStructuredSummary() 优先移除多余 evidence 和低优先级数组项，再缩短过长字段；输出仍是可解析 JSON。
 - 裁剪结果附带 _summaryBudget，按字段记录省略的数组项数量和字符串字符数；Agent request 日志同时保留原始输出与摘要输出的 digest。
 - 回归测试确认超预算输出不超过配置字符数、仍可 JSON.parse，并带有明确的省略元数据。
+
+## Advisor 跨批次综合与容量基准
+
+- 每个 Advisor profile 必须先完成全部源证据批次；只有覆盖完整且没有达到输入硬上限时，才进入跨批综合。
+- 源批次摘要每 20 批分组；分组超过 1 时先做组级综合，再做最终跨组综合。单个 digest group 则直接做最终综合。
+- 最终报告分别记录 source context batch 与 synthesis batch 的完成数量。源批次失败时不执行“完整综合”，保留 decisionRequired。
+- 最终综合只增加跨批模式、冲突和系统性风险；源批次 findings 保留，recommendation 使用保守规则，reject / insufficient_information / revise 不会被 accept 覆盖。
+- 增加 scripts/benchmark-large-repository.ts 与 npm run benchmark:large-repo，生成 100k / 500k / 1M LOC 合成 TypeScript 仓库，测量 scanner、AST shard、全局 EntityGraph、缓存回放和 RSS。该工具尚未替代真实主机语料、LLM / Advisor 成本及端到端容量测试。
