@@ -218,8 +218,13 @@ test("Advisor 全部源批次完成后执行跨批综合，并保留局部高风
     globalThis.fetch = async (_input, init) => {
       const body = JSON.parse(String(init?.body)) as {
         profile: string; traceId: string; question: string;
+        context: { evidence: Array<{ content: string }> };
       };
       calls.set(body.profile, (calls.get(body.profile) ?? 0) + 1);
+      if (body.context.evidence.some((item) => item.content.length > 18_000)) oversizedEvidenceItems += 1;
+      if (body.context.evidence.reduce((sum, item) => sum + item.content.length, 0) > 50_000) {
+        oversizedEvidenceBatches += 1;
+      }
       if (body.question.includes("跨批次挑战与综合")) synthesisCalls += 1;
       const isFirstEvidenceBatch = body.traceId.endsWith(":chunk-1");
       return new Response(JSON.stringify({
@@ -256,6 +261,8 @@ test("Advisor 全部源批次完成后执行跨批综合，并保留局部高风
       domain: 1, architect: 1, "critical-reviewer": 1,
     });
     assert.equal(synthesisCalls, 3);
+    assert.equal(oversizedEvidenceItems, 0);
+    assert.equal(oversizedEvidenceBatches, 0);
     assert.deepEqual(Object.fromEntries(calls), { domain: 3, architect: 3, "critical-reviewer": 3 });
     for (const review of record.reviews) {
       assert.equal(review.result?.response?.recommendation, "reject",
