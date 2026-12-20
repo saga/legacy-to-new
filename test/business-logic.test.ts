@@ -294,3 +294,31 @@ sourcerevision: revision-2
   assert.equal(lower.issues.length, 0);
   assert.equal(lower.definition?.evidence[0]?.sourceMapping?.startLine, 3);
 });
+
+test('业务逻辑 DSL 区分源码、测试和运行时证据', () => {
+  const markdown = [
+    '## @logic account-processing',
+    'name: 账户处理',
+    '',
+    '## @rule account-eligibility',
+    'title: 账户资格',
+    '',
+    '### @claim current-behavior',
+    'status: observed',
+    'source: src/account.cbl#CHECK-ACCOUNT',
+    'sourceLanguage: COBOL',
+    'sourceRange: 10-14',
+    'test: tests/account-eligibility.feature#scenario-1',
+    'runtime: evidence/runtime/batch-run-2026-12-01.json#event-42',
+    '',
+    '当前程序会在账户状态检查后决定是否进入后续处理。',
+  ].join('\n');
+  const result = parseAndValidateBusinessLogic(markdown);
+  assert.equal(result.issues.length, 0);
+  assert.ok(result.definition);
+  assert.deepEqual(
+    result.definition.evidence.map((item) => item.kind).sort(),
+    ['runtime', 'source', 'test'],
+  );
+});
+
