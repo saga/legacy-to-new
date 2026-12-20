@@ -87,3 +87,7 @@ npm run dev -- transform cpp <仓库路径> <相对源码路径> --target python
 ~~~
 
 默认目标和 Java 包名、Python 模块名及项目自定义类型映射可配置在 .legacy-modernization/transformation.json。支持范围与限制见 [多语言现代化与代码转换架构](docs/architecture-and-transformation.md)。
+
+## 业务逻辑规格
+
+项目内嵌了独立的增强 Markdown 业务逻辑解析器和 Zod IR（`src/business-logic/`），用于把 COBOL、C++ 等源码反向工程的业务语义保存为可审查、可追踪的 `BUSINESS_LOGIC.md`。它区分 Claim、Evidence 和人工 Review；LLM 输出不能自行标记为 confirmed，代码生成前必须通过结构门禁。实现仅使用项目现有的 Zod，不依赖 `common-agent-lib` 或 `@saga/markdown-business-logic`。详见 [业务逻辑规格设计](docs/business-logic-specification.md)。

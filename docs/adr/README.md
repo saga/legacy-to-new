@@ -13,3 +13,4 @@
 | [ADR-0007](0007-parser-coverage-and-partial-tasks.md) | 覆盖率门禁与部分完成状态 | 已采纳 |
 
 新增决策时，复制相邻编号并记录背景、决策、替代方案、后果和状态。不要覆盖已接受 ADR 的历史结论；后续变化应新增 ADR 并注明取代关系。
+| [ADR-0008](0008-markdown-business-logic-specification.md) | 内嵌 Markdown 业务逻辑规格、Claim/Evidence IR 与人工审核门禁 | 已接受 |

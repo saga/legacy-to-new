@@ -17,7 +17,7 @@ CLI 会在目标仓库下创建私有目录 .legacy-modernization/。UUID、绝�
 
 ## 后续阶段产物
 
-TOPOLOGY.json、TOPOLOGY.html、DATA_OBJECTS.md、BUSINESS_RULES.md、RULE_REVIEWS.json、DELTA_CATALOG.md、PLAYBOOK.md、VERIFICATION.md、VERIFICATION.json、SECURITY_FINDINGS.md、REPORT.html 和 EVIDENCE_MANIFEST.json 预留为后续产物。对应执行阶段尚未启用，不会在初始化时伪造这些文件。
+TOPOLOGY.json、TOPOLOGY.html、DATA_OBJECTS.md、BUSINESS_RULES.md、BUSINESS_LOGIC.md、RULE_REVIEWS.json、DELTA_CATALOG.md、PLAYBOOK.md、VERIFICATION.md、VERIFICATION.json、SECURITY_FINDINGS.md、REPORT.html 和 EVIDENCE_MANIFEST.json 预留为后续产物。对应执行阶段尚未启用，不会在初始化时伪造这些文件。
 
 ## 目录
 
@@ -31,6 +31,7 @@ TOPOLOGY.json、TOPOLOGY.html、DATA_OBJECTS.md、BUSINESS_RULES.md、RULE_REVIE
 ├── discovery.json
 ├── ast.json
 ├── entities.json
+├── BUSINESS_LOGIC.md          # 增强 Markdown 业务语义规格，业务规则阶段启用后填写
 ├── ASSESSMENT.md
 ├── MODERNIZATION_BRIEF.md
 ├── agent-routing.json
@@ -65,3 +66,7 @@ TOPOLOGY.json、TOPOLOGY.html、DATA_OBJECTS.md、BUSINESS_RULES.md、RULE_REVIE
 扫描记录目录和文件指纹。源码发生变化时，必须重新扫描；相关下游产物和审批会自动失效。审批记录绑定被审阅文件的 SHA-256，文件修改后不可沿用。
 
 所有运行产物应记录源码版本、工具版本、生成时间和证据引用。工作区保持本地、当前用户可访问并被 Git 忽略。不得保存凭据、原始生产数据或完整源码副本。
+
+## 业务逻辑规格
+
+`BUSINESS_LOGIC.md` 使用增强 Markdown 保存语言无关的业务语义。一个文件包含一个 `@logic` 根定义，下面可以有流程、规则、计算、状态、实体和场景 Block。每个 Block 下的 Claim 分别记录源码观察、文档结论和推断；Evidence 统一存放并由 ID 引用。LLM 不得生成 `confirmed`，必须由宿主在身份和权限检查后写入人工 Review。

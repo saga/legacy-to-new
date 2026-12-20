@@ -15,3 +15,4 @@ export { initializeWorkspace, loadWorkspace, startTask, markCheckDone, completeT
 export type { WorkspaceContext, WorkspaceTask, TasksDocument, TaskCheck } from "./workspace/types.js";
 export { createAssessment, createMigrationPlan } from "./modernization/service.js";
 export { readArtifact, writeArtifact } from "./storage/artifacts.js";
+export * from "./business-logic/index.js";

@@ -94,3 +94,9 @@ npm run dev -- transform cpp /path/to/repository include/model.hpp src/model.cpp
 ## 验证原则
 
 转换验证分开报告 AST 抽取、IR Contract 校验、本地依赖闭包、目标语言编译/语法检查以及业务行为等价。缺少本机 javac 或 Python 时标记 not-run；编译或语法错误会阻断转换。当前测试证明的是选定语法子集的结构映射和输出语法，不代表所有 C++ 工程或任意输入程序已完成可靠迁移。
+
+## 业务语义规格与程序转换 IR 分离
+
+程序转换 IR（`ProgramIR`）描述类型、表达式、控制流和程序依赖；业务逻辑 IR（`BusinessLogicDefinition`）描述系统实际执行的流程、规则、计算、状态、实体和场景。两者解决不同问题，不应把业务事实压缩成 AST 节点，也不应把 Agent 工作流当作业务规格。
+
+业务语义规格以 `BUSINESS_LOGIC.md` 为人类编辑格式，由 `src/business-logic/index.ts` 转成 Zod 校验的语言无关 IR。每条 Claim 独立保存状态和 Evidence ID；同一规则的源码观察、旧文档陈述和 Agent 推断可以并存并显式冲突。人工 Review 只能由宿主在完成身份与权限检查后写入。该解析器不执行规则或公式，不负责证据真实性判断，也不生成目标代码。完整边界见 [业务逻辑规格设计](business-logic-specification.md)。
