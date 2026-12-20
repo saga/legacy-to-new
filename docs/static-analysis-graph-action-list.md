@@ -87,11 +87,11 @@ SEMANTIC_PREANALYSIS_ENABLED=false
 ## E. Token 与模型成本治理
 
 - [~] E-01 semantic pre-analysis 已记录模型、任务、真实 usage（若 provider 返回）、字符/4 估算、repair 次数、缓存命中和 packet cache key；尚未统一覆盖全部模型调用与费用估算。
-- [~] E-02 Business Function 抽取已有按图子集和局部源码上下文；Business 全局 synthesis 会把 high-confidence supported 且有精确引用的调用点从 AST 摘要压缩为 economy 摘要，并记录 AST 摘要移除字符数/4 估算（EntityGraph 调用边仍保留，不能视为净 token 节省），原始 AST 不变。尚未对 function-level prompt 做同类压缩，也未比较 token/function。
+- [~] E-02 Business Function 抽取已有按图子集和局部源码上下文；Business 全局 synthesis 会把 high-confidence supported 且有精确引用的调用点从 AST 与 EntityGraph 摘要中压缩为 economy 摘要，并记录移除字符数/4 估算；原始 AST/EntityGraph artifact 保留，估算不等于净 token 节省。尚未对 function-level prompt 做同类压缩，也未比较 token/function。
 - [~] E-03 semantic pre-analysis 已按最多 8 个 packet/批和 28k 输入字符预算批处理；单包/总队列预算由 deterministic queue 限制。
 - [ ] E-04 强模型升级必须记录原因：cross-module、low-confidence、conflict、high-risk、unsupported-language 或 reviewer challenge。
 - [ ] E-05 通过相同固定语料进行 A/B：现有流程 vs 静态图+Haiku；比较 Claim precision/recall、未解析率、人工修正量、输入/输出 token、总成本和耗时。
-- [~] E-06 pre-analysis artifact 同时记录 provider usage；Business 只记录 AST 摘要移除字符数/4 粗估，不代表净 prompt 节省。当前尚未进行固定语料 A/B，不能宣称 token 节省比例。
+- [~] E-06 pre-analysis artifact 同时记录 provider usage；Business 记录 AST 与 EntityGraph 摘要移除字符数/4 粗估，不代表净 prompt 节省。当前尚未进行固定语料 A/B，不能宣称 token 节省比例。
 
 ## F. 大仓库与多语言能力验证
 
