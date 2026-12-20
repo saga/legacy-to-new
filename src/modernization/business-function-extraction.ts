@@ -471,7 +471,8 @@ export async function extractBusinessFunctions(
   concurrency = 3,
 ): Promise<BusinessFunctionExtractionResult> {
   const units = await planUnits(rootPath, snapshot, ast);
-  const previousRaw = await readArtifact(rootPath, "BUSINESS_FUNCTIONS.json");
+  const previousRaw = await readWorkspaceFile(rootPath, CACHE_DIRECTORY + "/manifest.json") ??
+    await readArtifact(rootPath, "BUSINESS_FUNCTIONS.json");
   const previous = previousUnits(previousRaw);
   const currentIds = new Set(units.map((unit) => unit.id));
   const currentPaths = new Set(snapshot.files.map((file) => file.path));
@@ -560,7 +561,8 @@ export async function extractBusinessFunctions(
       units: units.length, generated, reused, skippedLarge,
       removed: removedUnits.length, unresolvedPrevious: unresolvedPreviousUnits.length,
       businessItems: items.length,
-      status: skippedLarge || unresolvedPreviousUnits.length || snapshot.truncated || ast.truncated
+      status: skippedLarge || unresolvedPreviousUnits.length || snapshot.truncated || ast.truncated ||
+        ast.coverage?.status === "partial"
         ? "partial" : "complete",
     },
     units: manifestUnits,
@@ -574,5 +576,6 @@ export async function extractBusinessFunctions(
     ],
   };
   const manifestText = JSON.stringify(manifest, null, 2) + "\n";
+  await writeWorkspaceFile(rootPath, CACHE_DIRECTORY + "/manifest.json", manifestText);
   return { items, synthesisEvidence, manifest, manifestText };
 }
