@@ -45,9 +45,9 @@ async function removeAbandonedReaper(
     if (typeof parsed.token === "string" && typeof parsed.pid === "number" &&
         typeof parsed.host === "string") owner = parsed;
   } catch { /* a reaper can die after exclusive create but before writing its owner record */ }
-  const abandoned = owner
+  const abandoned = owner && typeof owner.pid === "number" && typeof owner.host === "string"
     ? owner.host === host && !isProcessAlive(owner.pid)
-    : Date.now() - info.mtimeMs > abandonedLockMs;
+    : !owner && Date.now() - info.mtimeMs > abandonedLockMs;
   if (abandoned) await unlink(path).catch(() => undefined);
 }
 

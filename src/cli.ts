@@ -82,13 +82,13 @@ function parseArgs(args: string[]): ParsedArgs {
       if (!["business-behavior", "defect-fix", "security-fix", "compatibility-change", "replatform"].includes(value)) {
         throw new Error("未知 --change-kind：" + value);
       }
-      parsed.exceptionChangeKind = value as ParsedArgs["exceptionChangeKind"];
+      parsed.exceptionChangeKind = value as NonNullable<ParsedArgs["exceptionChangeKind"]>;
     } else if (current.startsWith("--change-kind=")) {
       const value = current.slice("--change-kind=".length);
       if (!["business-behavior", "defect-fix", "security-fix", "compatibility-change", "replatform"].includes(value)) {
         throw new Error("未知 --change-kind：" + value);
       }
-      parsed.exceptionChangeKind = value as ParsedArgs["exceptionChangeKind"];
+      parsed.exceptionChangeKind = value as NonNullable<ParsedArgs["exceptionChangeKind"]>;
     } else if (current === "--baseline") parsed.currentBehavior = readValue(current);
     else if (current.startsWith("--baseline=")) parsed.currentBehavior = current.slice("--baseline=".length);
     else if (current === "--proposed") parsed.proposedBehavior = readValue(current);
