@@ -380,6 +380,114 @@ function boundedSummary(value: string, limit: number): { text: string; truncated
     : { text: trimmed.slice(0, limit) + "\n[Specialist output truncated at configured summary budget.]",
       truncated: true };
 }
+
+interface SummaryArrayRef {
+  path: string;
+  key: string;
+  value: unknown[];
+  priority: number;
+}
+
+interface SummaryStringRef {
+  path: string;
+  parent: Record<string, unknown>;
+  key: string;
+  value: string;
+}
+
+/**
+ * Keep structured Specialist memos valid JSON when applying a character budget.
+ * Evidence arrays are shortened first; findings/risks are retained as long as possible.
+ * Every omission is declared in _summaryBudget so the synthesis agent knows it is missing.
+ */
+export function boundedStructuredSummary(value: string, limit: number): { text: string; truncated: boolean } {
+  const original = JSON.parse(value) as unknown;
+  if (!original || typeof original !== "object" || Array.isArray(original)) {
+    return boundedSummary(value, limit);
+  }
+  const document = JSON.parse(value) as Record<string, unknown>;
+  const omittedItems: Record<string, number> = {};
+  const omittedStringChars: Record<string, number> = {};
+
+  const collect = (): { arrays: SummaryArrayRef[]; strings: SummaryStringRef[] } => {
+    const arrays: SummaryArrayRef[] = [];
+    const strings: SummaryStringRef[] = [];
+    const walk = (node: unknown, path: string, parent?: Record<string, unknown>, key?: string): void => {
+      if (typeof node === "string") {
+        if (parent && key !== undefined) strings.push({ path, parent, key, value: node });
+        return;
+      }
+      if (Array.isArray(node)) {
+        const finalKey = path.split(".").at(-1) ?? "";
+        const priority = finalKey === "evidence" ? 0
+          : finalKey === "followUpEvidence" ? 1
+          : finalKey === "unknowns" ? 2
+          : finalKey === "findings" || finalKey === "risks" ? 3 : 4;
+        arrays.push({ path, key: finalKey, value: node, priority });
+        node.forEach((item, index) => walk(item, path + "[" + index + "]"));
+        return;
+      }
+      if (node && typeof node === "object") {
+        for (const [childKey, child] of Object.entries(node as Record<string, unknown>)) {
+          walk(child, path ? path + "." + childKey : childKey, node as Record<string, unknown>, childKey);
+        }
+      }
+    };
+    walk(document, "");
+    return { arrays, strings };
+  };
+
+  const metadata = (): Record<string, unknown> => ({
+    truncated: true,
+    omittedItems: { ...omittedItems },
+    omittedStringChars: { ...omittedStringChars },
+  });
+  const serialize = (): string => JSON.stringify({ ...document, _summaryBudget: metadata() });
+  let output = JSON.stringify(document);
+  if (output.length <= limit) return { text: output, truncated: false };
+
+  // Drop low-value nested evidence before dropping whole findings or risks.
+  for (;;) {
+    output = serialize();
+    if (output.length <= limit) return { text: output, truncated: true };
+    const { arrays } = collect();
+    arrays.sort((a, b) => a.priority - b.priority || b.value.length - a.value.length);
+    const candidate = arrays.find((item) => item.value.length > 0);
+    if (!candidate) break;
+    candidate.value.pop();
+    omittedItems[candidate.path] = (omittedItems[candidate.path] ?? 0) + 1;
+  }
+
+  // If field values alone exceed the budget, shorten the longest strings at field boundaries.
+  for (;;) {
+    output = serialize();
+    if (output.length <= limit) return { text: output, truncated: true };
+    const { strings } = collect();
+    strings.sort((a, b) => b.value.length - a.value.length);
+    const candidate = strings.find((item) => item.value.length > 48);
+    if (!candidate) break;
+    const nextLength = Math.max(32, Math.floor(candidate.value.length * 0.65));
+    candidate.parent[candidate.key] = candidate.value.slice(0, nextLength) + "…[truncated]";
+    omittedStringChars[candidate.path] = (omittedStringChars[candidate.path] ?? 0) +
+      candidate.value.length - nextLength;
+  }
+
+  // Last-resort compact summary remains valid JSON and explicitly states that detail was omitted.
+  const summary = typeof document.summary === "string" ? document.summary : "Specialist memo exceeded the configured summary budget.";
+  const minimal: Record<string, unknown> = {
+    summary,
+    _summaryBudget: metadata(),
+  };
+  output = JSON.stringify(minimal);
+  const summaryLimit = Math.max(0, limit - output.length + summary.length - 16);
+  minimal.summary = summary.slice(0, summaryLimit) + (summary.length > summaryLimit ? "…[truncated]" : "");
+  output = JSON.stringify(minimal);
+  while (output.length > limit && typeof minimal.summary === "string" && minimal.summary.length > 0) {
+    minimal.summary = minimal.summary.slice(0, Math.max(0, minimal.summary.length - (output.length - limit) - 1));
+    output = JSON.stringify(minimal);
+  }
+  return { text: output, truncated: true };
+}
 function buildSystemPrompt(skillInstructions: string, purpose: string): string {
   return [
     "You are an isolated specialist in an evidence-first legacy modernization workflow.",
@@ -430,7 +538,9 @@ async function generateForPurpose(
       const outputText = structured ? JSON.stringify(structured.data, null, 2) : result.text.trim();
       const summary = context.maxSummaryChars === undefined
         ? { text: outputText, truncated: false }
-        : boundedSummary(outputText, context.maxSummaryChars);
+        : outputSchema
+          ? boundedStructuredSummary(outputText, context.maxSummaryChars)
+          : boundedSummary(outputText, context.maxSummaryChars);
       await logger?.emit("agent.request.completed", {
         stage: context.stage, purpose, spanId, parentSpanId: context.parentSpanId,
         provider: result.provider, model: result.model ?? execution.selection.model,
