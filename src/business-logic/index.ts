@@ -13,7 +13,7 @@ export type BusinessLogicStatus = z.infer<typeof BusinessLogicStatusSchema>;
 export const BusinessLogicExtractionStatusSchema = z.enum(['observed', 'documented', 'inferred', 'conflict', 'unknown']);
 export type BusinessLogicExtractionStatus = z.infer<typeof BusinessLogicExtractionStatusSchema>;
 
-export const BusinessLogicEvidenceKindSchema = z.enum(['source', 'document', 'data', 'other']);
+export const BusinessLogicEvidenceKindSchema = z.enum(['source', 'document', 'data', 'test', 'runtime', 'interface', 'job', 'other']);
 export type BusinessLogicEvidenceKind = z.infer<typeof BusinessLogicEvidenceKindSchema>;
 
 /** 原始源文件位置；语言名称只作为元数据，不引入语言专属 AST 类型。 */
@@ -545,7 +545,8 @@ export function parseBusinessLogicMarkdown(markdown: string): ParsedBusinessLogi
     blockId?: string,
     claimId?: string,
   ) => {
-    if (key === 'source' || key === 'document' || key === 'data' || key === 'evidence') {
+    if (key === 'source' || key === 'document' || key === 'data' ||
+        key === 'test' || key === 'runtime' || key === 'interface' || key === 'job' || key === 'evidence') {
       addEvidence(section, key === 'evidence' ? 'other' : key, value, ownerId, line, blockId, claimId);
     } else if (key.startsWith('source')) {
       try {
@@ -566,9 +567,12 @@ export function parseBusinessLogicMarkdown(markdown: string): ParsedBusinessLogi
     }
   };
 
-  const rootAttributes = new Set(['name', 'title', 'domain', 'source', 'document', 'data', 'evidence']);
+  const rootAttributes = new Set([
+    'name', 'title', 'domain', 'source', 'document', 'data', 'test', 'runtime', 'interface', 'job', 'evidence',
+  ]);
   const evidenceAttributes = [
-    'source', 'document', 'data', 'evidence', 'sourcerange', 'sourcestartline', 'sourceendline',
+    'source', 'document', 'data', 'test', 'runtime', 'interface', 'job', 'evidence',
+    'sourcerange', 'sourcestartline', 'sourceendline',
     'sourcestartcolumn', 'sourceendcolumn', 'sourcelanguage', 'sourcesymbol', 'sourcerevision',
   ];
   const blockAttributes = new Set(['title', 'objective', 'domain', 'status', ...evidenceAttributes]);
