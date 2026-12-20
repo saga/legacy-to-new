@@ -12,7 +12,9 @@ import type { RunLogger } from "../observability/run-logger.js";
 // 指纹必须由实际加载的 WASM 语法内容派生；硬编码版本号会导致语法升级后继续复用旧 AST 缓存。
 const COBOL_WASM_FILE = resolve(import.meta.dirname, "../../src/parsers/cobol/tree-sitter-cobol.wasm");
 const CPP_WASM_FILE = resolve(import.meta.dirname, "../../src/parsers/cpp/tree-sitter-cpp.wasm");
-const PARSER_FINGERPRINT_BASE = "tree-sitter-wasm@2.0.5+web-tree-sitter@0.27.3:shard-pipeline-v3-entity-graph-merge";
+// AST extractor version and graph builder version are separate: graph-only changes must not reparse source.
+const PARSER_FINGERPRINT_BASE = "tree-sitter-wasm@2.0.5+web-tree-sitter@0.27.3:ast-extractor-v4-quoted-include-kinds";
+const ENTITY_GRAPH_FINGERPRINT_BASE = "entity-graph-v3:lexical-scope-call-binding:quoted-cpp-includes:copybook-inferred-resolution";
 
 async function computeParserFingerprint(): Promise<string> {
   const hash = createHash("sha256");
@@ -22,6 +24,9 @@ async function computeParserFingerprint(): Promise<string> {
     hash.update("\0" + (bytes ? sha256(bytes) : "missing"));
   }
   return hash.digest("hex");
+}
+function computeEntityGraphFingerprint(): string {
+  return sha256(ENTITY_GRAPH_FINGERPRINT_BASE);
 }
 
 export interface AnalysisShard {
@@ -38,6 +43,7 @@ export interface ShardManifest {
   sourceRoot: string;
   inventoryTruncated: boolean;
   parserFingerprint: string;
+  graphFingerprint: string;
   manifestHash: string;
   shardCount: number;
   sourceFileCount: number;
@@ -51,6 +57,7 @@ export interface ShardCheckpoint {
   shardId: string;
   inputHash: string;
   parserFingerprint: string;
+  graphFingerprint: string;
   resolutionFingerprint: string;
   astSha256: string;
   graphSha256: string;
@@ -166,7 +173,8 @@ async function hashShardInput(rootPath: string, files: readonly ScannedFile[]): 
 }
 
 async function loadCachedShard(
-  root: string, shard: AnalysisShard, force: boolean, parserFingerprint: string, resolutionFingerprint: string,
+  root: string, shard: AnalysisShard, force: boolean, parserFingerprint: string,
+  graphFingerprint: string, resolutionFingerprint: string,
 ): Promise<{ ast: AstSnapshot; graph: EntityGraph; checkpoint: ShardCheckpoint } | undefined> {
   if (force) return undefined;
   const base = "shards/" + shard.id + "/";
@@ -284,6 +292,7 @@ export async function runShardedAnalysis(
   }
   const root = resolve(rootPath);
   const parserFingerprint = await computeParserFingerprint();
+  const graphFingerprint = computeEntityGraphFingerprint();
   const resolutionFingerprint = sha256(snapshot.files.map((file) => file.path).sort().join("\0"));
   const planned = planAnalysisShards(snapshot, maxFilesPerShard);
   const previousManifestText = await readWorkspaceFile(root, "shards/manifest.json");
@@ -318,12 +327,13 @@ export async function runShardedAnalysis(
       shardId: shard.id, moduleRoot: shard.moduleRoot, fileCount: shard.files.length,
       inputHash: shard.inputHash, sourceBytes: shard.sourceBytes,
     });
-    const cached = await loadCachedShard(root, shard, Boolean(options.force), parserFingerprint, resolutionFingerprint);
+    const cached = await loadCachedShard(root, shard, Boolean(options.force), parserFingerprint, graphFingerprint, resolutionFingerprint);
     if (cached) {
       shardAst.set(shard.id, cached.ast);
       cacheHits += 1;
       let graph = cached.graph;
-      const graphRefreshed = cached.checkpoint.resolutionFingerprint !== resolutionFingerprint;
+      const graphRefreshed = cached.checkpoint.resolutionFingerprint !== resolutionFingerprint ||
+        cached.checkpoint.graphFingerprint !== graphFingerprint;
       if (graphRefreshed) {
         // Inventory changes can alter cross-file resolution without changing this shard's source.
         // Reuse its AST and refresh only the deterministic entity graph.
@@ -341,6 +351,7 @@ export async function runShardedAnalysis(
         const graphText = JSON.stringify(graph, null, 2) + "\n";
         const checkpoint: ShardCheckpoint = {
           ...cached.checkpoint,
+          graphFingerprint,
           resolutionFingerprint,
           graphSha256: sha256(graphText),
           processedAt: new Date().toISOString(),
@@ -378,7 +389,7 @@ export async function runShardedAnalysis(
     const graphText = JSON.stringify(graph, null, 2) + "\n";
     const checkpoint: ShardCheckpoint = {
       schemaVersion: 1, shardId: shard.id, inputHash: shard.inputHash,
-      parserFingerprint, resolutionFingerprint,
+      parserFingerprint, graphFingerprint, resolutionFingerprint,
       astSha256: sha256(astText), graphSha256: sha256(graphText),
       processedAt: new Date().toISOString(),
       stats: {
@@ -415,7 +426,7 @@ export async function runShardedAnalysis(
     schemaVersion: 1 as const,
     sourceRoot: root,
     inventoryTruncated: snapshot.truncated,
-    parserFingerprint,
+    parserFingerprint, graphFingerprint,
     sourceFileCount: shards.reduce((sum, item) => sum + item.files.length, 0),
     shards: shards.map((item) => ({
       id: item.id, moduleRoot: item.moduleRoot, hashPrefix: item.hashPrefix,

@@ -193,3 +193,26 @@ test("新增跨分片目标时复用未变化 AST 并刷新此前未解析的 im
   }
 });
 
+
+test("实体图构建规则升级只刷新缓存图，不重新解析未变化 AST", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-shard-graph-version-"));
+  try {
+    await mkdir(join(root, "src"), { recursive: true });
+    await writeFile(join(root, "src", "main.ts"), "export function run() { return 1; }\n");
+    const snapshot = await scanRepository(root, 1_000, 24);
+    const first = await runShardedAnalysis(root, snapshot, { maxFilesPerShard: 1, concurrency: 1 });
+    const shard = first.manifest.shards[0]!;
+    const checkpointPath = join(root, ".legacy-modernization", "shards", shard.id, "checkpoint.json");
+    const checkpoint = JSON.parse(await readFile(checkpointPath, "utf8")) as Record<string, unknown>;
+    checkpoint.graphFingerprint = "old-entity-graph-builder-version";
+    await writeFile(checkpointPath, JSON.stringify(checkpoint, null, 2) + "\n");
+
+    const refreshed = await runShardedAnalysis(root, snapshot, { maxFilesPerShard: 1, concurrency: 1 });
+    assert.equal(refreshed.cacheHits, 1);
+    assert.equal(refreshed.rebuiltShards, 0);
+    assert.equal((refreshed.portfolio.execution as { graphRefreshes: number }).graphRefreshes, 1);
+    assert.equal(refreshed.manifest.graphFingerprint.length, 64);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
