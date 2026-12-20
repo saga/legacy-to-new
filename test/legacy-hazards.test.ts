@@ -33,6 +33,8 @@ test("legacy hazard audit detects macro/config branches, stale docs, maintenance
     ].join("\n");
     await writeFile(join(root, "src", "main.cpp"), source);
     await writeFile(join(root, "src", "replica.cpp"), source);
+    const orphanSource = "static void orphanedInternalFunction() {}\\n";
+    await writeFile(join(root, "src", "orphan.cpp"), orphanSource);
     const tick = String.fromCharCode(96);
     await writeFile(join(root, "README.md"), [
       "# System notes",
@@ -50,25 +52,25 @@ test("legacy hazard audit detects macro/config branches, stale docs, maintenance
     await initializeArtifactLayout(root);
     const snapshot = await scanRepository(root, 1_000, 24);
     const lines = source.split("\n");
-    const functionLine = lines.findIndex((line) => line.includes("orphanedInternalFunction")) + 1;
+    const functionLine = 1;
     const ast: AstSnapshot = {
       schemaVersion: 1,
       generatedAt: "2026-12-20T00:00:00.000Z",
       generator: "tree-sitter-wasm",
-      candidateFiles: 2,
-      analyzedFiles: 2,
-      parsedFiles: 2,
+      candidateFiles: 3,
+      analyzedFiles: 3,
+      parsedFiles: 3,
       truncated: false,
       parserCounts: { "tree-sitter": 2 },
       unsupportedExtensions: [],
       coverage: {
-        status: "complete", discoveredSourceFiles: 2, supportedSourceFiles: 2,
-        analyzedFiles: 2, parsedFiles: 2, unsupportedFiles: 0, unsupportedByExtension: {},
+        status: "complete", discoveredSourceFiles: 3, supportedSourceFiles: 3,
+        analyzedFiles: 3, parsedFiles: 3, unsupportedFiles: 0, unsupportedByExtension: {},
         syntaxErrorFiles: 0, parserErrorFiles: 0, truncatedFiles: 0,
       },
-      files: ["src/main.cpp", "src/replica.cpp"].map((path) => ({
+      files: ["src/main.cpp", "src/replica.cpp", "src/orphan.cpp"].map((path) => ({
         path, parser: "tree-sitter", language: "cpp", status: "parsed",
-        symbols: path.endsWith("main.cpp") ? [{
+        symbols: path.endsWith("orphan.cpp") ? [{
           name: "orphanedInternalFunction", kind: "function",
           qualifiedName: "orphanedInternalFunction", startLine: functionLine, endLine: functionLine,
         }] : [],
