@@ -183,7 +183,8 @@ test("Business Function 删除、未解析和超长候选进入风险登记，�
     assert.equal(candidates.length, 3);
     assert.ok(candidates.every((item) => item.severity === "high"));
     await assert.rejects(assertHighRiskDisposition(root), /风险没有责任人处置/);
-    for (const candidate of candidates) {
+    const allHighRisks = first.entries.filter((item) => item.severity === "high" || item.severity === "critical");
+    for (const candidate of allHighRisks) {
       await recordAuditDecision(root, "risk", candidate.id, "accepted", "architect",
         "Candidate checked; preserve compatibility and retain this audit record.");
     }
