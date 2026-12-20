@@ -154,6 +154,42 @@ function compactEntities(graph: EntityGraph): Record<string, unknown> {
   };
 }
 
+function compactLegacyHazards(raw: string | undefined): Record<string, unknown> {
+  if (!raw) return { supplied: false, note: "未执行遗留风险审计；静态风险未知，不代表不存在。" };
+  const report = JSON.parse(raw) as {
+    sourceRevision?: string;
+    analysisFingerprint?: string;
+    coverage?: Record<string, unknown>;
+    summary?: Record<string, unknown>;
+    findings?: Array<Record<string, unknown>>;
+    limitations?: string[];
+  };
+  const severityRank: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
+  const findings = [...(report.findings ?? [])]
+    .sort((left, right) =>
+      (severityRank[String(left.severity)] ?? 9) - (severityRank[String(right.severity)] ?? 9))
+    .slice(0, 120)
+    .map((item) => ({
+      id: item.id, category: item.category, rule: item.rule, severity: item.severity,
+      confidence: item.confidence, status: item.status, title: item.title,
+      description: item.description,
+      evidence: Array.isArray(item.evidence) ? item.evidence.slice(0, 3) : [],
+      recommendedVerification: item.recommendedVerification,
+      disposition: item.disposition,
+    }));
+  return {
+    supplied: true,
+    sourceRevision: report.sourceRevision,
+    analysisFingerprint: report.analysisFingerprint,
+    coverage: report.coverage,
+    summary: report.summary,
+    findings,
+    omittedFindings: Math.max(0, (report.findings?.length ?? 0) - findings.length),
+    limitations: (report.limitations ?? []).slice(0, 12),
+    policy: "这些是静态审核候选，不是 dead-code 证明或删除建议。不能忽略构建变体、函数指针、反射、插件注册、外部调度器和跨仓库入口。",
+  };
+}
+
 function compactSemantic(graph: SemanticGraph | undefined): Record<string, unknown> {
   if (!graph) return { supplied: false, note: "没有 semantic-graph.json；相关运行时和编译器证据仍是未知。" };
   return {
@@ -404,9 +440,7 @@ export async function createBusinessReverseEngineeringArtifacts(
     ast: compactAst(ast),
     entityGraph: compactEntities(entities),
     semanticGraph: compactSemantic(semanticGraph),
-    legacyHazardAudit: legacyHazardsRaw
-      ? JSON.parse(legacyHazardsRaw)
-      : { supplied: false, note: "未执行 legacy hazard audit；静态风险未知，不代表不存在。" },
+    legacyHazardAudit: compactLegacyHazards(legacyHazardsRaw),
     shardPortfolio: portfolio ? JSON.parse(portfolio) : { supplied: false },
     sourceFileDigests,
     sourceExcerpts: excerpts,
