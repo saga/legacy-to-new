@@ -14,6 +14,7 @@ import { assertDiscoveryFresh, scanRepository, type DiscoverySnapshot } from "./
 import { createAssessment, createMigrationPlan } from "./modernization/service.js";
 import { createBusinessReverseEngineeringArtifacts, verifyBusinessArtifacts } from "./modernization/business-reverse-engineering.js";
 import { analyzeLegacyHazards, verifyLegacyHazards } from "./modernization/legacy-hazards.js";
+import { renderBusinessFunctionReviewBrief } from "./modernization/business-function-extraction.js";
 import { importBehaviorRun, compareBehaviorRun } from "./modernization/behavior-baseline.js";
 import { loadCapabilitySkill, loadWorkflowSkill } from "./skills/loader.js";
 import { readArtifact, readWorkspaceFile, writeWorkspaceFile } from "./storage/artifacts.js";
@@ -282,7 +283,7 @@ async function runDiscovery(root: string): Promise<void> {
   const state = await initializeWorkspace(root, workflow);
   await invalidateTasksFrom(state, "preflight-review",
     "源码清点、AST 或关系图重新生成，必须重新填写并批准预检。",
-    ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_ARTIFACTS.json", "semantic-graph.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
+    ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json", "semantic-graph.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
   const logger = new RunLogger(root, { command: "discover", workflowVersion: workflow.version });
   try {
     await logger.emit("run.started", { command: "discover", workflowVersion: workflow.version });
@@ -321,7 +322,7 @@ async function runShardedDiscovery(root: string, parsed: ParsedArgs): Promise<vo
   const state = await initializeWorkspace(root, workflow);
   await invalidateTasksFrom(state, "preflight-review",
     "源码清点、AST 或关系图重新生成，必须重新填写并批准预检。",
-    ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_ARTIFACTS.json", "semantic-graph.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
+    ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json", "semantic-graph.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
   const logger = new RunLogger(root, { command: "shard", workflowVersion: workflow.version });
   try {
     await logger.emit("run.started", {
@@ -478,7 +479,7 @@ async function rerunAdvisorReview(root: string, stage: AdvisorReviewStage): Prom
   const names: Record<AdvisorReviewStage, string[]> = {
     business: [
       "BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
-      "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_ARTIFACTS.json", "LEGACY_HAZARDS.json",
+      "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json", "LEGACY_HAZARDS.json",
       "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json",
     ],
     assessment: [
@@ -571,6 +572,11 @@ async function runBusinessReverseEngineering(
       root, snapshot, ast, entities, execution.provider, stageConfig, semanticGraph,
     );
     await writeWorkspaceArtifact(state, "BUSINESS_FUNCTIONS.json", result.functionManifestText);
+    const functionReviewBrief = renderBusinessFunctionReviewBrief(
+      result.functionManifest,
+      createHash("sha256").update(result.functionManifestText).digest("hex"),
+    );
+    await writeWorkspaceArtifact(state, "BUSINESS_FUNCTIONS_REVIEW.md", functionReviewBrief);
     for (const name of [
       "BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
       "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md",
@@ -582,7 +588,8 @@ async function runBusinessReverseEngineering(
         : name === "BUSINESS_SCENARIOS.md" ? "business-scenarios-written"
         : "business-gaps-written";
       const evidence = [".legacy-modernization/" + name, skill.path];
-      if (name === "BUSINESS_TRACEABILITY.json") evidence.push(".legacy-modernization/BUSINESS_FUNCTIONS.json");
+      if (name === "BUSINESS_TRACEABILITY.json") evidence.push(
+        ".legacy-modernization/BUSINESS_FUNCTIONS.json", ".legacy-modernization/BUSINESS_FUNCTIONS_REVIEW.md");
       await markCheckDone(state, step.id, checkId, evidence);
     }
     const manifestText = JSON.stringify(result.manifest, null, 2) + "\n";
