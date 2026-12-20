@@ -207,20 +207,23 @@ export async function buildSemanticAnalysisQueue(
       const excerpt = await readExcerpt(rootReal, path, line, excerptCache, limits.maxSourceFilesRead);
       if (excerpt) sourceExcerpts.push(excerpt);
     }
+    let packetProvenance = provenance;
     let characterCount = JSON.stringify({
-      question: draft.question, nodes, edges, provenance, sourceExcerpts,
+      question: draft.question, nodes, edges, provenance: packetProvenance, sourceExcerpts,
     }).length;
     if (characterCount > limits.maxPacketCharacters) {
       edges = edges.filter((edge) => draft.edgeIds.includes(edge.id));
       nodes = nodes.filter((node) => draft.nodeIds.includes(node.id));
+      packetProvenance = draft.provenance.slice(0, 8);
       sourceExcerpts = sourceExcerpts.slice(0, 1).map((item) => ({ ...item, content: item.content.slice(0, 1_200) }));
       characterCount = JSON.stringify({
-        question: draft.question, nodes, edges, provenance: draft.provenance.slice(0, 8), sourceExcerpts,
+        question: draft.question, nodes, edges, provenance: packetProvenance, sourceExcerpts,
       }).length;
       if (characterCount > limits.maxPacketCharacters) {
         sourceExcerpts = [];
+        packetProvenance = draft.provenance.slice(0, 4);
         characterCount = JSON.stringify({
-          question: draft.question, nodes, edges, provenance: draft.provenance.slice(0, 4),
+          question: draft.question, nodes, edges, provenance: packetProvenance,
         }).length;
       }
     }
@@ -228,7 +231,7 @@ export async function buildSemanticAnalysisQueue(
     packets.push({
       id: draft.id, kind: draft.kind, question: draft.question,
       nodeIds: nodes.map((node) => node.id), edgeIds: edges.map((edge) => edge.id),
-      nodes, edges, provenance: characterCount > limits.maxPacketCharacters ? draft.provenance.slice(0, 4) : provenance,
+      nodes, edges, provenance: packetProvenance,
       sourceExcerpts,
       characterCount, estimatedInputTokens: Math.ceil(characterCount / 4),
     });
