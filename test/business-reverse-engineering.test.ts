@@ -9,7 +9,7 @@ import type { AstSnapshot } from "../src/discovery/ast.js";
 import type { EntityGraph } from "../src/discovery/entity-graph.js";
 import type { DiscoverySnapshot } from "../src/discovery/scanner.js";
 import { createBusinessReverseEngineeringArtifacts, verifyBusinessArtifacts } from "../src/modernization/business-reverse-engineering.js";
-import { initializeArtifactLayout, readArtifact, writeArtifact } from "../src/storage/artifacts.js";
+import { initializeArtifactLayout, writeArtifact } from "../src/storage/artifacts.js";
 
 const businessLogic = [
   "## @logic account-interest",
