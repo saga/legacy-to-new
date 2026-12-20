@@ -170,8 +170,8 @@ function extractHighConfidenceCallLocations(raw: string | undefined, ast: AstSna
       const finding = packet.finding;
       if (packet.requiresStrongReview || finding?.assessment !== "supported" || finding.confidence !== "high") continue;
       for (const ref of finding.sourceRefs ?? []) {
-        const file = ast.files.find((item) => item.path === ref.path);
-        if (file?.calls.some((call) => call.line === ref.line)) locations.add(ref.path + ":" + ref.line);
+        const file = ast.files.slice(0, 350).find((item) => item.path === ref.path);
+        if (file?.calls.slice(0, 40).some((call) => call.line === ref.line)) locations.add(ref.path + ":" + ref.line);
       }
     }
   } catch { /* malformed or manually edited hints are never used for compression */ }
