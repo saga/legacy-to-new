@@ -23,7 +23,7 @@ import { parseJsonWithSchema, TransformationConfigSchema, TransformationTargetSc
 import { describeError, RunLogger } from "./observability/run-logger.js";
 import {
   approveTask, completeTask, findApprovedArtifactDigest, initializeWorkspace, loadWorkspace, markCheckDone,
-  startTask, writeWorkspaceArtifact, invalidateTasksFrom, resetInProgressTasks,
+  startTask, writeWorkspaceArtifact, invalidateTasksFrom, resetInProgressTasks, migrateWorkspace,
 } from "./workspace/store.js";
 import type { WorkflowStepDefinition, WorkspaceTask } from "./workspace/types.js";
 import { findUnansweredPreflightFields } from "./workspace/preflight.js";
@@ -97,6 +97,7 @@ function printHelp(): void {
     "遗留系统现代化工具", "",
     "用法：",
     "  npm run dev -- shard <仓库路径>          初始化并完成清点、分片 AST 和关系图",
+    "  npm run dev -- migrate <仓库路径>        显式升级现有工作区到当前工作流版本",
     "  npm run dev -- semantic <仓库路径>       可选：叠加编译器、LSP、运行时和主机系统证据",
     "  npm run dev -- cpp-semantic <仓库路径> <翻译单元.cpp...> [--compilation-database 路径] [--clang clang++] [--command-index N] 运行 Clang 语义解析",
     "  npm run dev -- business <仓库路径>       反向工程并生成五项 AS-IS 业务 artifacts",
@@ -904,7 +905,7 @@ async function main(): Promise<void> {
   if (command === "help" || command === "--help" || command === "-h" || parsed.positionals.includes("--help")) {
     printHelp(); return;
   }
-  if (!["init", "discover", "shard", "semantic", "cpp-semantic", "business", "assess", "approve", "plan", "transform", "status"].includes(command)) throw new Error("未知命令：" + command);
+  if (!["init", "migrate", "discover", "shard", "semantic", "cpp-semantic", "business", "assess", "approve", "plan", "transform", "status"].includes(command)) throw new Error("未知命令：" + command);
   if (Number(process.versions.node.split(".")[0]) < 26) {
     console.warn("警告：当前 Node.js " + process.version + " 低于最低要求 >=26.0.0，建议升级后再运行。");
   }
@@ -936,6 +937,14 @@ async function main(): Promise<void> {
     return;
   }
   const root = resolve(parsed.positionals[0] ?? process.cwd());
+  if (command === "migrate") {
+    const workflow = await loadWorkflowSkill(APP_ROOT);
+    const state = await migrateWorkspace(root, workflow);
+    console.log("工作区已升级到工作流 " + workflow.version + "。");
+    console.log("旧评估和迁移计划审批已失效；请重新执行 business、approve business、assess。");
+    console.log("业务 artifacts：.legacy-modernization/BUSINESS_CONTEXT.md 等五项文件。");
+    return;
+  }
   if (command === "init") {
     const workflow = await loadWorkflowSkill(APP_ROOT);
     const logger = new RunLogger(root, { command: "init", workflowVersion: workflow.version });
