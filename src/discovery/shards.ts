@@ -14,7 +14,7 @@ import type { RunLogger } from "../observability/run-logger.js";
 const COBOL_WASM_FILE = resolve(import.meta.dirname, "../../src/parsers/cobol/tree-sitter-cobol.wasm");
 const CPP_WASM_FILE = resolve(import.meta.dirname, "../../src/parsers/cpp/tree-sitter-cpp.wasm");
 // AST extractor version and graph builder version are separate: graph-only changes must not reparse source.
-const PARSER_FINGERPRINT_BASE = "tree-sitter-wasm@2.0.5+web-tree-sitter@0.27.3:ast-extractor-v4-quoted-include-kinds";
+const PARSER_FINGERPRINT_BASE = "tree-sitter-wasm@2.0.5+web-tree-sitter@0.27.3:ast-extractor-v5-cpp-template-module-extensions";
 const ENTITY_GRAPH_FINGERPRINT_BASE = "entity-graph-v4:overload-safe-symbol-identities:lexical-scope-call-binding:quoted-cpp-includes:copybook-inferred-resolution";
 
 async function computeParserFingerprint(): Promise<string> {

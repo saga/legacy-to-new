@@ -88,3 +88,28 @@ test("敏感字段遮蔽支持 camelCase、snake_case 和连接字符串", () =>
   assert.doesNotMatch(redacted, /token-a|token-b|secret-c|password=pwd/);
   assert.ok((redacted.match(/已遮蔽/g) ?? []).length >= 4);
 });
+
+test("scanner inventories common C++ source, header, template, module and uppercase suffixes", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-to-new-cpp-extensions-"));
+  try {
+    const names = [
+      "main.cxx", "record.hh", "record.hxx", "algorithm.ipp", "algorithm.tpp",
+      "detail.inl", "module.cppm", "module.ixx", "legacy.C", "legacy.H",
+    ];
+    for (const name of names) await writeFile(join(root, name), "struct Example {};\n");
+    const snapshot = await scanRepository(root);
+    assert.equal(snapshot.totalFiles, names.length);
+    const byPath = new Map(snapshot.files.map((file) => [file.path, file]));
+    for (const name of names) assert.ok(byPath.has(name), name + " must be present in discovery inventory");
+    assert.equal(byPath.get("legacy.C")?.extension, ".cpp");
+    assert.equal(byPath.get("legacy.C")?.language, "C++");
+    assert.equal(byPath.get("legacy.H")?.extension, ".hpp");
+    assert.equal(byPath.get("legacy.H")?.language, "C++");
+    for (const name of ["main.cxx", "record.hh", "record.hxx", "algorithm.ipp",
+      "algorithm.tpp", "detail.inl", "module.cppm", "module.ixx"]) {
+      assert.match(byPath.get(name)?.language ?? "", /^C\+\+/);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

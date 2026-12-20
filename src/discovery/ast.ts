@@ -66,7 +66,7 @@ const UNPARSED_SOURCE_EXTENSIONS = new Set([
   ".cbl", ".cob", ".cobol", ".cpy", ".jcl", ".proc", ".prc",
   ".bms", ".csd", ".ddl", ".dcl", ".psb", ".dbd", ".ctl",
   ".asm", ".mac", ".ca7", ".controlm", ".awk",
-  ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx",
+  ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".ipp", ".tpp", ".inl", ".cppm", ".ixx",
 ]);
 
 const COBOL_WASM_PATH = resolve(import.meta.dirname, "../../src/parsers/cobol/tree-sitter-cobol.wasm");

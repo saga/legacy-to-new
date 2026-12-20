@@ -27,7 +27,8 @@ const TEXT_EXTENSIONS = new Set([
   ".md", ".mdx", ".txt", ".rst", ".yaml", ".yml", ".toml", ".xml",
   ".html", ".htm", ".css", ".scss", ".sass", ".less", ".svg",
   ".java", ".kt", ".kts", ".groovy", ".scala", ".py", ".pyi",
-  ".go", ".rs", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs",
+  ".go", ".rs", ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx",
+  ".ipp", ".tpp", ".inl", ".cppm", ".ixx", ".cs",
   ".fs", ".vb", ".php", ".rb", ".r", ".m", ".mm", ".swift",
   ".dart", ".vue", ".svelte", ".sql", ".sh", ".bash", ".ps1",
   ".cbl", ".cob", ".cpy", ".cobol", ".jcl", ".proc", ".prc",
@@ -43,8 +44,10 @@ const LANGUAGE_BY_EXTENSION: Record<string, string> = {
   ".jsx": "JavaScript", ".mjs": "JavaScript", ".cjs": "JavaScript",
   ".java": "Java", ".kt": "Kotlin", ".kts": "Kotlin", ".groovy": "Groovy",
   ".scala": "Scala", ".py": "Python", ".pyi": "Python", ".go": "Go",
-  ".rs": "Rust", ".c": "C", ".h": "C/C++", ".cc": "C++",
-  ".cpp": "C++", ".hpp": "C++", ".cs": "C#", ".fs": "F#",
+  ".rs": "Rust", ".c": "C", ".h": "C/C++", ".cc": "C++", ".cpp": "C++",
+  ".cxx": "C++", ".hpp": "C++", ".hh": "C++", ".hxx": "C++",
+  ".ipp": "C++ Header", ".tpp": "C++ Header", ".inl": "C++ Header",
+  ".cppm": "C++ Module", ".ixx": "C++ Module", ".cs": "C#", ".fs": "F#",
   ".vb": "Visual Basic", ".php": "PHP", ".rb": "Ruby", ".swift": "Swift",
   ".cbl": "COBOL", ".cob": "COBOL", ".cpy": "COBOL Copybook", ".cobol": "COBOL",
   ".jcl": "JCL", ".proc": "JCL Procedure", ".prc": "JCL Procedure",
@@ -124,8 +127,16 @@ function isTextCandidate(fileName: string): boolean {
   return TEXT_EXTENSIONS.has(extname(fileName).toLowerCase());
 }
 
+function normalizedExtension(fileName: string): string {
+  const raw = extname(fileName);
+  // Uppercase .C/.H are conventional C++ source/header suffixes on Unix-like repositories.
+  if (raw === ".C") return ".cpp";
+  if (raw === ".H") return ".hpp";
+  return raw.toLowerCase();
+}
+
 function languageFor(fileName: string): string {
-  const extension = extname(fileName).toLowerCase();
+  const extension = normalizedExtension(fileName);
   if (LANGUAGE_BY_EXTENSION[extension]) return LANGUAGE_BY_EXTENSION[extension]!;
   if (["dockerfile", "makefile", "jenkinsfile", "procfile"].includes(fileName.toLowerCase())) return "Build / Config";
   return "Other";
@@ -267,7 +278,7 @@ export async function scanRepository(
       }
       files.push({
         path: relativePath,
-        extension: extname(entry.name).toLowerCase(),
+        extension: normalizedExtension(entry.name),
         language: languageFor(entry.name),
         sizeBytes: fileInfo.size,
         modifiedAtMs: fileInfo.mtimeMs,
