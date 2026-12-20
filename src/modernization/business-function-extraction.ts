@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { generateStructuredOutput } from "../agents/structured.js";
 import type { AgentProvider } from "../agents/types.js";
@@ -141,10 +142,6 @@ function formatLines(lines: string[], startLine = 1): string {
     String(startLine + index).padStart(5, " ") + " | " + redactSensitiveValues(line)).join("\n");
 }
 
-function isContained(outer: { startLine: number; endLine: number }, inner: { startLine: number; endLine: number }): boolean {
-  return outer.startLine <= inner.startLine && outer.endLine >= inner.endLine;
-}
-
 function callableSymbols(file: AstFileResult | undefined): AstSymbol[] {
   if (!file || file.status !== "parsed") return [];
   const unique = new Map<string, AstSymbol>();
@@ -169,6 +166,26 @@ function makeStableUnitId(key: string): string {
   return "BF-" + sha256(key).slice(0, 18);
 }
 
+async function readDiscoveredFile(rootPath: string, relativePath: string): Promise<Uint8Array> {
+  const root = await realpath(resolve(rootPath));
+  const absolute = resolve(root, relativePath);
+  const rel = relative(root, absolute);
+  if (isAbsolute(rel) || rel === ".." || rel.startsWith(".." + sep)) {
+    throw new Error("Business Function 来源路径越过仓库根目录：" + relativePath);
+  }
+  const info = await lstat(absolute);
+  if (info.isSymbolicLink() || !info.isFile()) {
+    throw new Error("Business Function 来源必须是普通文件：" + relativePath);
+  }
+  const canonical = await realpath(absolute);
+  const canonicalRelative = relative(root, canonical);
+  if (isAbsolute(canonicalRelative) || canonicalRelative === ".." ||
+      canonicalRelative.startsWith(".." + sep)) {
+    throw new Error("Business Function 来源真实路径越过仓库根目录：" + relativePath);
+  }
+  return readFile(absolute);
+}
+
 async function planUnits(
   rootPath: string,
   snapshot: DiscoverySnapshot,
@@ -177,10 +194,9 @@ async function planUnits(
   const astByPath = getAstFileMap(ast);
   const raw: Array<Omit<PlannedUnit, "baseFingerprint" | "inputFingerprint" | "dependencyIds">> = [];
   const moduleFingerprints = new Map<string, string>();
-  const moduleUnitIds = new Map<string, string>();
 
   for (const file of [...snapshot.files].sort((a, b) => a.path.localeCompare(b.path))) {
-    const bytes = await readFile(rootPath + "/" + file.path);
+    const bytes = await readDiscoveredFile(rootPath, file.path);
     if (bytes.includes(0)) continue;
     const source = bytes.toString("utf8");
     const lines = source.split(/\r?\n/);
@@ -210,7 +226,6 @@ async function planUnits(
       })),
     }));
     moduleFingerprints.set(file.path, moduleContextFingerprint);
-    moduleUnitIds.set(file.path, moduleId);
 
     if (moduleSource.some((line) => line.trim().length > 0)) {
       raw.push({
