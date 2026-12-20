@@ -19,3 +19,4 @@ export * from "./business-logic/index.js";
 
 export { importBehaviorRun, compareBehaviorRun } from "./modernization/behavior-baseline.js";
 export type { BehaviorRun, BehaviorComparison } from "./modernization/behavior-baseline.js";
+\nexport { analyzeLegacyHazards, verifyLegacyHazards } from "./modernization/legacy-hazards.js";\nexport type { LegacyHazardReport, LegacyHazardFinding } from "./modernization/legacy-hazards.js";\n
