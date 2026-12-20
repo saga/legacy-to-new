@@ -27,7 +27,7 @@ export interface LegacyHazardReport {
     astAnalyzedFiles: number; astUnsupportedFiles: number; compileDatabaseEntries: number;
     compileProfilesBySource: Record<string, number>; cppFilesWithConditionals: number;
     conditionalBlocks: number; configurationDependentBlocks: number; literalDisabledBlocks: number;
-    contradictoryBlocks: number; documentationFiles: number; documentationLinksChecked: number;
+    inactiveBuildProfileBlocks: number; contradictoryBlocks: number; documentationFiles: number; documentationLinksChecked: number;
     unparsedSourceFiles: string[];
   };
   summary: { findings: number; byCategory: Record<string, number>; bySeverity: Record<string, number> };
