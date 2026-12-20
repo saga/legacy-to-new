@@ -90,6 +90,7 @@ test("legacy hazard audit detects macro/config branches, stale docs, maintenance
     assert.ok(report.findings.some((item) => item.rule === "contradictory-macro-branch"));
     assert.ok(report.findings.some((item) => item.rule === "configuration-dependent-branch"));
     assert.ok(report.findings.some((item) => item.rule === "unreferenced-internal-symbol"));
+    assert.ok(report.findings.some((item) => item.rule === "unreferenced-module-candidate"));
     assert.ok(report.findings.some((item) => item.rule === "broken-document-link"));
     assert.ok(report.findings.some((item) => item.rule === "stale-code-reference"));
     assert.ok(report.findings.some((item) => item.rule === "maintenance-marker"));
