@@ -597,14 +597,37 @@ async function runPool<T>(
   if (failed) throw failure;
 }
 
+const unitManifestEntrySchema = z.object({
+  id: z.string().regex(/^BF-[a-f0-9]{18}$/),
+  key: z.string().min(1),
+  path: z.string().min(1),
+  language: z.string().min(1),
+  kind: z.enum(["function", "module"]),
+  symbol: z.string().optional(),
+  symbolKind: z.string().optional(),
+  startLine: z.number().int().positive().optional(),
+  endLine: z.number().int().positive().optional(),
+  inputFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  resultDigest: z.string().regex(/^[a-f0-9]{64}$/),
+  status: z.enum(["generated", "reused", "skipped-large"]),
+  summary: z.string(),
+  businessItemIds: z.array(z.string()),
+}).strict();
+
 function previousUnits(raw: string | undefined): UnitManifestEntry[] {
   if (!raw) return [];
+  let value: unknown;
   try {
-    const value = JSON.parse(raw) as { schemaVersion?: number; units?: UnitManifestEntry[] };
-    return value.schemaVersion === 1 && Array.isArray(value.units) ? value.units : [];
-  } catch {
-    return [];
+    value = JSON.parse(raw) as unknown;
+  } catch (error) {
+    throw new Error("上一轮 BUSINESS_FUNCTIONS manifest 损坏；为避免静默丢失删除/重命名证据，停止增量合并：" +
+      (error instanceof Error ? error.message : String(error)));
   }
+  if (!value || typeof value !== "object" || (value as { schemaVersion?: unknown }).schemaVersion !== 1 ||
+      !Array.isArray((value as { units?: unknown }).units)) {
+    throw new Error("上一轮 BUSINESS_FUNCTIONS manifest 版本或结构不受支持；请先恢复有效 checkpoint，再执行增量合并。");
+  }
+  return z.array(unitManifestEntrySchema).parse((value as { units: unknown[] }).units);
 }
 
 /**
