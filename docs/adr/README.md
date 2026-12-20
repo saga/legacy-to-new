@@ -20,3 +20,4 @@
 
 | [ADR-0012](0012-concurrency-audit-and-advisor-review.md) | 单工作区 single-writer、长任务 lease、风险与不确定性登记、Advisor multiple-eyes review | 已接受 |
 | [ADR-0013](0013-versioned-behavior-baselines.md) | 版本化、不可覆盖的行为基线与哈希差异比较 | 已接受 |
+| [ADR-0014](0014-legacy-hazard-archaeology.md) | 遗留风险考古：死代码、条件编译、文档漂移和证据化审核 | 已接受 |
