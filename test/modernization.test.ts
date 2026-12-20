@@ -13,10 +13,43 @@ import { createAssessment, createMigrationPlan } from "../src/modernization/serv
 class RecordingProvider implements AgentProvider {
   readonly id = "copilot" as const;
   requests: TextGenerationRequest[] = [];
-  constructor(private readonly text = "## Reviewable proposal\n\nEvidence: package.json") {}
+  constructor(private readonly synthesisSummary = "Reviewable proposal") {}
+
   async generateText(request: TextGenerationRequest): Promise<TextGenerationResult> {
     this.requests.push(request);
-    return { text: this.text, provider: this.id, model: request.model, durationMs: 1 };
+    const name = /"name"\s*:\s*"([^"]+)"/.exec(request.systemPrompt)?.[1] ?? "";
+    let text: string;
+    if (name === "assessment-synthesis") {
+      text = JSON.stringify({
+        title: "Assessment",
+        completeness: "preliminary",
+        executiveSummary: this.synthesisSummary,
+        findings: [],
+        risks: [],
+        modernizationOptions: [],
+        unknowns: [],
+        nextSteps: [],
+      });
+    } else if (name === "planning-synthesis") {
+      text = JSON.stringify({
+        title: "Reviewable proposal",
+        targetStack: null,
+        workPackages: [],
+        validationGates: [],
+        risks: [],
+        assumptions: [],
+        overallRollback: "Restore the approved baseline.",
+      });
+    } else {
+      text = JSON.stringify({
+        summary: "Reviewable specialist memo",
+        findings: [],
+        risks: [],
+        unknowns: [],
+        followUpEvidence: [],
+      });
+    }
+    return { text, provider: this.id, model: request.model, durationMs: 1 };
   }
 }
 const config: AppConfig = { provider: "copilot", model: "unit-test-model", timeoutMs: 10_000 };
@@ -140,8 +173,7 @@ test("synthesis output is not truncated by the specialist summary budget", async
       "Workflow skill instructions", "Assessment skill instructions", provider, config,
       { maxSummaryChars: 1_000 });
     assert.equal(provider.requests.length, 5);
-    assert.match(provider.requests[4]!.prompt, /Specialist output truncated at configured summary budget/);
-    assert.equal(assessment, longText.trim() + "\n");
+    assert.ok(assessment.includes(longText.trim()), "结构化综合输出不应受专家摘要预算截断");
     assert.doesNotMatch(assessment, /Specialist output truncated/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
