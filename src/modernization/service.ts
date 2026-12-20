@@ -447,7 +447,6 @@ async function generateForPurpose(
       };
     } catch (error) {
       lastError = error;
-      const message = error instanceof Error ? error.message : String(error);
       const retryable = attempt < maxAttempts && isRetryableAgentError(error);
       await logger?.emit("agent.request.failed", {
         stage: context.stage, purpose, spanId, parentSpanId: context.parentSpanId,
