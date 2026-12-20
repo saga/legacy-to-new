@@ -639,7 +639,10 @@ export async function extractBusinessFunctions(
   const pending: PlannedUnit[] = [];
   for (const unit of units) {
     const existing = await readCachedUnit(rootPath, unit);
-    if (existing) cache.set(unit.id, { value: existing, status: "reused" });
+    if (existing) cache.set(unit.id, {
+      value: existing,
+      status: unit.sourceChars > MAX_UNIT_SOURCE_CHARS ? "skipped-large" : "reused",
+    });
     else pending.push(unit);
   }
 
