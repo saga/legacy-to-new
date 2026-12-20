@@ -234,7 +234,8 @@ test("生成五项 AS-IS 业务 artifacts，校验 Enhanced Markdown 和来源�
     assert.equal(Object.keys(result.artifacts).length, 5);
     assert.match(result.artifacts["BUSINESS_CONTEXT.md"], /账户计息系统/);
     assert.match(result.artifacts["BUSINESS_LOGIC.md"], /@logic account-interest/);
-    assert.match(result.artifacts["BUSINESS_TRACEABILITY.json"], /CAP-ACCOUNT-INTEREST/);
+    assert.match(result.artifacts["BUSINESS_TRACEABILITY.json"], /BF-[a-f0-9]{18}:account-interest-condition/);
+    assert.match(result.artifacts["BUSINESS_TRACEABILITY.json"], /businessFunctionExtraction/);
     assert.match(result.artifacts["BUSINESS_SCENARIOS.md"], /有效账户计息/);
     assert.match(result.artifacts["BUSINESS_GAPS.md"], /生产运行轨迹/);
     assert.equal(result.manifest.sourceRevision, "legacy-commit-123");
@@ -379,6 +380,26 @@ test("函数范围内的 EntityGraph 证据变化会使对应单元失效", asyn
     assert.equal(functionCalls.length, 3, "只有与变化图证据关联的 COBOL 函数需要重新抽取");
     assert.equal(second.functionManifest.stats.generated, 1);
     assert.equal(second.functionManifest.stats.reused, 1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
+test("Business Function review brief 与完整索引哈希绑定，修改后不能审批", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-business-functions-review-"));
+  try {
+    const snapshot = await prepareWorkspace(root);
+    const result = await createBusinessReverseEngineeringArtifacts(
+      root, snapshot, makeAst(), makeEntities(), makeProvider(makeJsonOutput()),
+      { provider: "tencent", model: "test-model", timeoutMs: 10_000 },
+    );
+    for (const [name, value] of Object.entries(result.artifacts)) await writeArtifact(root, name, value);
+    await writeArtifact(root, "BUSINESS_FUNCTIONS.json", result.functionManifestText);
+    await writeArtifact(root, "BUSINESS_FUNCTIONS_REVIEW.md", result.functionReviewText);
+    await writeArtifact(root, "BUSINESS_ARTIFACTS.json", JSON.stringify(result.manifest, null, 2) + "\n");
+    await writeArtifact(root, "BUSINESS_FUNCTIONS_REVIEW.md", result.functionReviewText + "\n手工篡改");
+    await assert.rejects(verifyBusinessArtifacts(root), /BUSINESS_FUNCTIONS_REVIEW.md 缺失、已被修改或与完整函数索引不匹配/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
