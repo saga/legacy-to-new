@@ -68,6 +68,8 @@ npm run benchmark:large-repo -- --loc=1000000
 
 可调整 `--files`、`--shard-size` 和 `--concurrency`。默认会运行一次冷缓存分析和一次缓存回放，输出 JSON 指标后删除临时仓库；传入 `--keep` 会保留生成的合成源码和工作区，便于进一步分析。
 
+GitHub Actions 还提供手动 workflow：进入 Actions → Large Repository Capacity Benchmark → Run workflow，选择 100k / 500k / 1M LOC 和分片参数。运行完成后从 Artifacts 下载 JSON 报告。该工作流固定使用 GitHub-hosted Ubuntu runner，并在报告中记录 commit、OS、架构和 Node 版本；不同时间的结果仍应注意 runner 硬件规格可能变化。
+
 输出包括扫描/分析耗时、文件数、源码字节数、分片数、AST symbols/imports/calls、EntityGraph nodes/relations、缓存命中以及 RSS / heap。基准结果必须与 Node.js 版本、机器 CPU / RAM、存储介质、参数和 commit SHA 一起保存，才可比较。
 
 **解释限制：** 合成 TypeScript 结果只代表该语法与图密度下的工具链开销；它不覆盖 C++ 编译数据库解析、COBOL COPY/JCL 作业语义、Business Function Provider 请求、Advisor 调用、人工证据补充或真实仓库脏数据。不要根据 synthetic benchmark 直接推算百万行遗留主机系统的完整处理成本。
