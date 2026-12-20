@@ -11,7 +11,7 @@ import { assertDiscoveryFresh, collectContextFiles, redactSensitiveValues, type 
 import type { EntityGraph } from "../discovery/entity-graph.js";
 import type { SemanticGraph } from "../semantic/graph.js";
 import { readArtifact, readWorkspaceFile } from "../storage/artifacts.js";
-import { extractBusinessFunctions, type BusinessFunctionManifest } from "./business-function-extraction.js";
+import { extractBusinessFunctions, renderBusinessFunctionReviewBrief, type BusinessFunctionManifest } from "./business-function-extraction.js";
 
 const sourceReferenceSchema = z.object({
   path: z.string().min(1),
@@ -105,6 +105,7 @@ export interface BusinessReverseEngineeringResult {
   manifest: BusinessArtifactManifest;
   functionManifest: BusinessFunctionManifest;
   functionManifestText: string;
+  functionReviewText: string;
 }
 
 function sha256(value: string): string {
@@ -474,6 +475,9 @@ export async function createBusinessReverseEngineeringArtifacts(
   const functionExtraction = await extractBusinessFunctions(
     rootPath, snapshot, ast, entities, semanticGraph, provider, config, sourceRevision, 3,
   );
+  const functionReviewText = renderBusinessFunctionReviewBrief(
+    functionExtraction.manifest, sha256(functionExtraction.manifestText),
+  );
   const inventory = snapshot.files.map((file) => ({
     path: file.path,
     language: file.language,
@@ -677,10 +681,11 @@ export async function createBusinessReverseEngineeringArtifacts(
     artifactDigests: {
       ...Object.fromEntries(artifactNames.map((name) => [name, sha256(artifacts[name])])),
       "BUSINESS_FUNCTIONS.json": sha256(functionExtraction.manifestText),
+      "BUSINESS_FUNCTIONS_REVIEW.md": sha256(functionReviewText),
     },
   });
   return { artifacts, manifest, functionManifest: functionExtraction.manifest,
-    functionManifestText: functionExtraction.manifestText };
+    functionManifestText: functionExtraction.manifestText, functionReviewText };
 }
 
 export async function verifyBusinessArtifacts(rootPath: string): Promise<{
@@ -698,7 +703,7 @@ export async function verifyBusinessArtifacts(rootPath: string): Promise<{
       (error instanceof Error ? error.message : String(error)));
   }
   const manifest = artifactManifestSchema.parse(parsedManifest);
-  const [rawDiscovery, rawAst, rawEntities, rawSemantic, preflight, rawLegacyHazards, rawBusinessFunctions] = await Promise.all([
+  const [rawDiscovery, rawAst, rawEntities, rawSemantic, preflight, rawLegacyHazards, rawBusinessFunctions, rawBusinessFunctionReview] = await Promise.all([
     readArtifact(rootPath, "discovery.json"),
     readArtifact(rootPath, "ast.json"),
     readArtifact(rootPath, "entities.json"),
@@ -706,6 +711,7 @@ export async function verifyBusinessArtifacts(rootPath: string): Promise<{
     readArtifact(rootPath, "PREFLIGHT.md"),
     readArtifact(rootPath, "LEGACY_HAZARDS.json"),
     readArtifact(rootPath, "BUSINESS_FUNCTIONS.json"),
+    readArtifact(rootPath, "BUSINESS_FUNCTIONS_REVIEW.md"),
   ]);
   if (!rawDiscovery || !rawAst || !rawEntities) {
     throw new Error("业务 artifacts 缺少原始 discovery / AST / EntityGraph 输入；请重新执行 shard 和 business。");
@@ -751,6 +757,12 @@ export async function verifyBusinessArtifacts(rootPath: string): Promise<{
   }
   z.array(businessItemSchema).parse(functionManifest.businessItems);
   actualDigests["BUSINESS_FUNCTIONS.json"] = sha256(rawBusinessFunctions);
+  if (!rawBusinessFunctionReview || !manifest.artifactDigests["BUSINESS_FUNCTIONS_REVIEW.md"] ||
+      sha256(rawBusinessFunctionReview) !== manifest.artifactDigests["BUSINESS_FUNCTIONS_REVIEW.md"] ||
+      rawBusinessFunctionReview !== renderBusinessFunctionReviewBrief(functionManifest, sha256(rawBusinessFunctions))) {
+    throw new Error("BUSINESS_FUNCTIONS_REVIEW.md 缺失、已被修改或与完整函数索引不匹配；必须重新执行 business 和 Advisor review。");
+  }
+  actualDigests["BUSINESS_FUNCTIONS_REVIEW.md"] = sha256(rawBusinessFunctionReview);
   for (const name of artifactNames) {
     const content = await readArtifact(rootPath, name);
     if (content === undefined) throw new Error("缺少业务反向工程产物：" + name);
