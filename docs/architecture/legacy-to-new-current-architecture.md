@@ -44,14 +44,17 @@ flowchart TB
     provider2["Tencent Agent SDK / WorkBuddy Local Proxy"]
     assessment["Assessment Specialists<br/>4 角色 + 1 综合"]
     planning["Planning Specialists<br/>3 角色 + 1 综合"]
-    advisor["Advisor Service<br/>domain / architect / critical-reviewer<br/>security / engineering 等 profile"]
+    advisor["Advisor Service（外部 HTTP）<br/>domain / architect / critical-reviewer<br/>security / engineering 等 profile"]
     router --> provider1
     router --> provider2
+    unitPool --> router
+    synthesis --> router
+    assessment --> router
+    planning --> router
     assessment --> provider1
     assessment --> provider2
     planning --> provider1
     planning --> provider2
-    advisor --> provider1
   end
 
   subgraph governance["证据、状态与治理层"]
@@ -71,6 +74,11 @@ flowchart TB
     human --> taskStore
   end
 
+  cli --> scanner
+  cli --> hazard
+  cli --> assessment
+  cli --> planning
+  cli --> advisor
   entity --> hazard
   semantic -.-> planner
   semantic -.-> assessment
@@ -81,6 +89,7 @@ flowchart TB
   planning --> human
   human --> transform["Transform（受限试点）<br/>COBOL→Java Record / C++→Java/Python"]
   transform --> advisor
+  advisor --> human
   transform --> artifacts
 ```
 
