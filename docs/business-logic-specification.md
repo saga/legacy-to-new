@@ -105,7 +105,7 @@ Claim 状态：
 
 状态属于 Claim，不属于整个 Block。LLM 抽取 Schema 不包含 `confirmed` 和 Review 字段，模型不能自行批准自己的结论。Markdown 也不能直接声明 `confirmed`。
 
-Evidence 统一保存在 Definition 中，由 Claim 的 `evidenceIds` 引用。Evidence 类型为 `source`、`document`、`data`、`other`。
+Evidence 统一保存在 Definition 中，由 Claim 的 `evidenceIds` 引用。Evidence 类型为 `source`、`document`、`data`、`test`、`runtime`、`interface`、`job`、`other`。`source` 表示源码静态证据；`test` 表示现有测试或特征测试；`runtime` 表示固定环境中的实际运行记录、脱敏生产样例或受控运行结果。只有 runtime Evidence 才能支持 runtime-observed 的表述；仅有 source Evidence 时应说明这是 source-derived 行为，不能声称该分支已经在生产中执行。
 
 源代码 Evidence 必须包含 Source Mapping，至少具有源文件 URI，以及 symbol 或起始行。可选字段包括来源语言、起止行列和源文件版本。Evidence 的 `declaredAtLine` 是 Markdown 声明位置；`sourceMapping` 是原始源文件位置，两者不能混淆。
 
