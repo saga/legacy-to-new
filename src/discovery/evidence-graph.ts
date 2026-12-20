@@ -46,6 +46,7 @@ export interface CodeEvidenceEdge {
   source: string;
   target: string;
   type: EvidenceRelationType;
+  candidateTargetIds?: string[];
   provenance: EvidenceProvenance[];
 }
 
@@ -186,12 +187,21 @@ export function buildCodeEvidenceGraph(entityGraph: EntityGraph, semanticGraph?:
     });
     return id;
   };
-  const addEdge = (source: string, target: string, type: EvidenceRelationType, provenance: EvidenceProvenance): void => {
+  const addEdge = (
+    source: string, target: string, type: EvidenceRelationType, provenance: EvidenceProvenance,
+    candidateTargetIds: string[] = [],
+  ): void => {
     const id = hashId("evidence_edge", source + ":" + type + ":" + target);
     const previous = edges.get(id);
     const list = previous?.provenance ?? [];
     if (!list.some((item) => JSON.stringify(item) === JSON.stringify(provenance))) list.push(provenance);
-    edges.set(id, { id, source, target, type, provenance: list });
+    edges.set(id, {
+      id, source, target, type,
+      ...(previous?.candidateTargetIds || candidateTargetIds.length
+        ? { candidateTargetIds: [...new Set([...(previous?.candidateTargetIds ?? []), ...candidateTargetIds])].sort() }
+        : {}),
+      provenance: list,
+    });
   };
 
   for (const entity of entityGraph.entities) {
@@ -204,7 +214,8 @@ export function buildCodeEvidenceGraph(entityGraph: EntityGraph, semanticGraph?:
   }
   for (const edge of entityGraph.relations) {
     const source = entityIds.get(edge.source), target = entityIds.get(edge.target);
-    if (source && target) addEdge(source, target, relationType(edge.type), entityEdgeProvenance(edge));
+    if (source && target) addEdge(source, target, relationType(edge.type), entityEdgeProvenance(edge),
+      (edge.evidence.candidateTargetIds ?? []).map((id) => entityIds.get(id)).filter((id): id is string => Boolean(id)));
   }
 
   if (semanticGraph) {

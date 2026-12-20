@@ -112,7 +112,7 @@ function collectCandidates(graph: CodeEvidenceGraph): CandidateDraft[] {
         : kind === "unresolved-relation"
           ? "判断这条关系是否能由现有源码或外部证据确认；不能确认时保留 unresolved。"
           : "核验这条推断关系是否有足够证据；区分直接证据、推断和未知。",
-      nodeIds: [edge.source, edge.target], edgeIds: [edge.id], provenance: evidence,
+      nodeIds: [edge.source, edge.target, ...(edge.candidateTargetIds ?? [])], edgeIds: [edge.id], provenance: evidence,
     });
   }
   for (const node of graph.nodes) {

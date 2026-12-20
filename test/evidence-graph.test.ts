@@ -122,3 +122,28 @@ test("unresolved dependency evidence is never labeled RESOLVED", () => {
   assert.equal(unresolvedEdge?.provenance[0]?.evidenceClass, "UNKNOWN");
   assert.equal(unresolvedEdge?.provenance[0]?.resolution, "unresolved");
 });
+
+
+test("ambiguous call evidence retains candidate symbols for low-cost semantic review", () => {
+  const ambiguous: EntityGraph = {
+    ...entities,
+    entities: [...entities.entities, {
+      id: "external-call", type: "external_reference", name: "calculate",
+      aliases: [], description: "Syntactic call target.",
+      provenance: { method: "ast", confidence: "medium" },
+    }],
+    relations: [...entities.relations, {
+      id: "ambiguous-call", source: "s1", target: "external-call", type: "calls",
+      evidence: {
+        path: "src/main.ts", line: 2, resolution: "ambiguous",
+        candidateTargetIds: ["s1", "s2"], detail: "Two possible symbols.",
+      },
+      confidence: "low",
+    }],
+    stats: { ...entities.stats, entities: entities.entities.length + 1, relations: entities.relations.length + 1 },
+  };
+  const graph = buildCodeEvidenceGraph(ambiguous);
+  const edge = graph.edges.find((item) => item.provenance.some((itemProvenance) => itemProvenance.resolution === "ambiguous"));
+  assert.ok(edge);
+  assert.deepEqual(edge.candidateTargetIds, [graph.nodes.find((node) => node.name === "main")?.id, graph.nodes.find((node) => node.name === "calculate")?.id].sort());
+});
