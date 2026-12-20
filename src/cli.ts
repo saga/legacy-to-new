@@ -698,7 +698,6 @@ async function runAssessment(root: string, providerName?: string, model?: string
     const advisorInputs = await loadAdvisorInputs(root, [
       "ASSESSMENT.md", "BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md",
       "BUSINESS_TRACEABILITY.json", "BUSINESS_GAPS.md", "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json",
-      "PRESERVATION_EXCEPTIONS.json",
     ]);
     const advisor = await runAdvisorMultiEyesReview(
       root, state.context.workspaceId, "assessment", stageConfig.model, advisorInputs,
@@ -1013,9 +1012,12 @@ async function runTransform(
     const specPath = ".legacy-modernization/" + artifactPrefix + "/spec.json";
     const changeSetPath = ".legacy-modernization/" + artifactPrefix + "/code-change-set.json";
     const validationPath = ".legacy-modernization/" + artifactPrefix + "/validation-report.json";
-    await writeWorkspaceFile(root, artifactPrefix + "/source-ir.json", JSON.stringify(generated.programIR, null, 2) + "\n");
+    // 同一文本同时用于落盘与 Advisor 输入，避免二次序列化导致输入指纹失配。
+    const sourceIrText = JSON.stringify(generated.programIR, null, 2) + "\n";
+    const specText = JSON.stringify(generated.spec, null, 2) + "\n";
+    await writeWorkspaceFile(root, artifactPrefix + "/source-ir.json", sourceIrText);
     await markCheckDone(state, taskId, "source-ir-written", [sourceIrPath]);
-    await writeWorkspaceFile(root, artifactPrefix + "/spec.json", JSON.stringify(generated.spec, null, 2) + "\n");
+    await writeWorkspaceFile(root, artifactPrefix + "/spec.json", specText);
     await markCheckDone(state, taskId, "transformation-spec-written", [specPath]);
     for (const file of generated.changes.files) {
       const existing = await readWorkspaceFile(root, file.path);
@@ -1034,16 +1036,18 @@ async function runTransform(
           : "未提供匹配的 compile_commands.json；本次仅使用受限 Tree-sitter 前端，不具备编译器级语义证据。",
       }],
     }) : baseValidation;
-    await writeWorkspaceFile(root, artifactPrefix + "/code-change-set.json", JSON.stringify(generated.changes, null, 2) + "\n");
-    await writeWorkspaceFile(root, artifactPrefix + "/validation-report.json", JSON.stringify(validation, null, 2) + "\n");
+    const changeSetText = JSON.stringify(generated.changes, null, 2) + "\n";
+    const validationText = JSON.stringify(validation, null, 2) + "\n";
+    await writeWorkspaceFile(root, artifactPrefix + "/code-change-set.json", changeSetText);
+    await writeWorkspaceFile(root, artifactPrefix + "/validation-report.json", validationText);
     await markCheckDone(state, taskId, "validation-report-written", [changeSetPath, validationPath]);
 
     const advisorInputs: AdvisorReviewInput[] = [
       ...sourceUnits.map((item) => ({ path: item.path, content: item.source })),
-      { path: sourceIrPath, content: JSON.stringify(generated.programIR, null, 2) },
-      { path: specPath, content: JSON.stringify(generated.spec, null, 2) },
-      { path: changeSetPath, content: JSON.stringify(generated.changes, null, 2) },
-      { path: validationPath, content: JSON.stringify(validation, null, 2) },
+      { path: sourceIrPath, content: sourceIrText },
+      { path: specPath, content: specText },
+      { path: changeSetPath, content: changeSetText },
+      { path: validationPath, content: validationText },
     ];
     const advisor = await runAdvisorMultiEyesReview(
       root, state.context.workspaceId, "transform",

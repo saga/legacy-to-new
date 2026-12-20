@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { initializeArtifactLayout, writeArtifact } from "../src/storage/artifacts.js";
+import { initializeArtifactLayout, writeArtifact, writeWorkspaceFile } from "../src/storage/artifacts.js";
 import {
   assertAdvisorReviewDisposition,
   runAdvisorMultiEyesReview,
@@ -42,6 +42,33 @@ test("Advisor disabled mode requires explicit human disposition and enforces inp
   }
 });
 
+
+test("Advisor 审查输入必须与落盘 JSON 逐字节一致（含尾换行）", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-advisor-json-"));
+  const previousMode = process.env.ADVISOR_REVIEW_MODE;
+  try {
+    process.env.ADVISOR_REVIEW_MODE = "off";
+    await initializeArtifactLayout(root);
+    const artifactName = "transformation/source-ir.json";
+    const text = JSON.stringify({ programName: "SEC-USER-DATA" }, null, 2) + "\n";
+    await writeWorkspaceFile(root, artifactName, text);
+    const inputPath = ".legacy-modernization/" + artifactName;
+    const report = await runAdvisorMultiEyesReview(root, "workspace-test", "transform", "worker", [
+      { path: inputPath, content: text },
+    ]);
+    assert.equal(report.status, "disabled");
+    await recordAdvisorReviewDisposition(root, "transform", "reviewer", "尾换行回归测试。");
+    await assertAdvisorReviewDisposition(root, "transform");
+
+    // 写盘时多/少一个换行都会改变 SHA-256，必须被判为输入失效。
+    await writeWorkspaceFile(root, artifactName, text.slice(0, -1));
+    await assert.rejects(assertAdvisorReviewDisposition(root, "transform"), /输入已变化/);
+  } finally {
+    if (previousMode === undefined) delete process.env.ADVISOR_REVIEW_MODE;
+    else process.env.ADVISOR_REVIEW_MODE = previousMode;
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("Advisor 分块保留全部输入并遵守 item 和 batch 字符预算", () => {
   const content = Array.from({ length: 80 }, (_item, index) =>

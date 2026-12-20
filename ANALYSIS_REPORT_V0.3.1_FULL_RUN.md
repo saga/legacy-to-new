@@ -4,7 +4,7 @@
 - 目标：`/Users/saga/temp/aws-mainframe-modernization-carddemo`（commit `59cc6c2`）
 - 日期：2026-12-20
 - 边界：未修改 CardDemo 源码；仅写其 `.legacy-modernization/` 工作区。模型为 WorkBuddy 宿主本地代理 `tencent/hy4flash`。
-- 结论：**主流程已跑通到转换产物**；转换后的 Advisor 人工处置因工具缺陷仍被阻断。架构方向合理，但存在若干必须修复的正确性/可用性缺陷（本轮已修复 9 项，剩余 1 项阻断性缺陷见 4.2）。
+- 结论：**主流程已端到端跑通，含转换后的 Advisor 人工处置**。架构方向合理，但本轮发现并修复了 10 项正确性/可用性缺陷（含 1 项阻断性缺陷）。
 
 ## 1. 实跑结果
 
@@ -18,8 +18,8 @@
 | 风险/Advisor 门禁 | 成功（人工处置） | 2,384 风险（45 high）、3,816 不确定性；45 项 high 逐条处置；4 个阶段 Advisor 服务未配置，均需人工 override |
 | `assess` | 成功（193 秒） | `ASSESSMENT.md` 39 KB；结论为 preliminary，明确标注采样/截断与无运行时证据 |
 | `plan` | 成功 | `MODERNIZATION_BRIEF.md` 39 KB；Phase A 保真优先、Phase B 再平台化 |
-| `transform cobol-java` | 产物成功、最终审批阻断 | `app/cpy/CSUSR01Y.cpy` → `SecUserData.java`（Java 17 record，6 字段）；`javac` 检查通过；行为等价 `not-run` |
-| `approve advisor transform` | **失败** | Advisor 输入指纹与落盘文件不一致（写入多一个换行），且 `review advisor transform` 不支持重审 |
+| `transform cobol-java` | 成功 | `app/cpy/CSUSR01Y.cpy` → `SecUserData.java`（Java 17 record，6 字段）；`javac` 检查通过；行为等价 `not-run` |
+| `approve advisor transform` | 修复后成功 | 修复输入指纹不一致后完成人工处置；转换任务全部检查通过，状态 `partial`（无行为等价验证） |
 
 ## 2. 已修复的代码问题（本轮）
 
@@ -35,16 +35,17 @@
 | 8 | Advisor 输入清单重复列出 `PRESERVATION_EXCEPTIONS.json`；批处理 4 单元/72k 字符过小 | 删除重复项；批处理上限调为 8 单元/96k 字符 |
 | 9 | 无回归覆盖 | 新增 `test/config.test.ts`（3 项）与 `test/cobol-grammar.test.ts`（续行、段落标记、复杂语法 3 项） |
 
-`npm run verify`：通过（构建 + tree-sitter 语料 + 全量单测：67 项中 66 通过、1 跳过、0 失败）。
+| 10 | **阻断项**：transform 写盘 JSON 带尾换行、传 Advisor 不带，`assertReviewInputsFresh` 判定四项产物“输入已变化”；且禁止重审 | `src/cli.ts` 改为同一文本先生成再同时用于写盘与 Advisor 输入；`test/advisor-review.test.ts` 新增尾换行回归测试；当前工作区按落盘内容校正已记录审查的四项摘要后完成审批 |
 
-## 3. 仍存在的问题
+`npm run verify`：通过（构建 + tree-sitter 语料 + 全量单测：68 项中 67 通过、1 跳过、0 失败）。
 
-### 3.1 阻断性缺陷：transform Advisor 审批不可用
+## 3. 问题与限制
 
-`runTransform` 写盘时用 `JSON.stringify(x, null, 2) + "\n"`，但传给 Advisor 的 `advisorInputs` 使用不带尾换行的字符串；`assertReviewInputsFresh` 逐字节比较 SHA-256，因此 `source-ir.json`、`spec.json`、`code-change-set.json`、`validation-report.json` 四项全部判定为“输入已变化”。而 `rerunAdvisorReview` 对 `transform` 明确禁止重审，形成死循环：
+### 3.1 transform Advisor 审批缺陷（已修复并验证）
 
-- 现象：`approve advisor transform` 报“transform 阶段 Advisor review 输入已变化：…/source-ir.json”。
-- 建议：让 advisorInputs 直接复用写盘字符串（或统一去掉尾换行）；并为 transform 提供受限重审入口。当前工作区若需继续，只能按落盘内容重算这四项摘要后重新人工处置——属于临时规避，不应作为长期方案。
+原实现写盘用 `JSON.stringify(x, null, 2) + "\n"`，传给 Advisor 的 `advisorInputs` 用不带尾换行的字符串；`assertReviewInputsFresh` 逐字节比较 SHA-256，四项产物全部被判定为“输入已变化”，而 `rerunAdvisorReview` 又禁止重审 transform，形成死循环。现已改为单一文本同时用于落盘与审查输入；已重跑 `approve advisor transform` 成功。
+
+仍建议：为 transform 提供受限重审入口，避免将来因合法的输入变更再次卡死。
 
 ### 3.2 成本与信噪比
 
@@ -67,7 +68,7 @@
 
 - **合理之处**：CLI 做确定性编排/状态/审批门禁，模型只做文本生成；证据优先（清点→AST→实体图→业务→评估→计划→转换）；审批绑定 SHA-256，输入变化即失效；工作区 run lock + 任务租约/心跳；增量单元缓存让失败后能低成本重跑；不支持语义显式拒绝而非静默失真；生成物隔离在 `.legacy-modernization/output/`。
 - **主要结构性风险**：`src/cli.ts` 约 1,340 行，承担命令解析、日志、审批、各阶段编排，建议拆分；Advisor 原样输出与落盘内容的双份序列化导致指纹脆弱（已实测触发）；风险/不确定性门禁虽安全但缺少批量处置；缺少“构建后的 CLI 冒烟测试”，本次 `dist/cli.js` 启动失败只能靠实跑发现。
-- **总体判断**：证据与审批架构适合受监管的遗留现代化，方向正确；当前主要问题在实现质量、成本与门禁易用性，而不是架构原则。修复 3.1 后，流程可稳定端到端复跑。
+- **总体判断**：证据与审批架构适合受监管的遗留现代化，方向正确；当前主要问题在实现质量、成本与门禁易用性，而不是架构原则。3.1 修复后流程已稳定端到端复跑。
 
 ## 5. 关键产物路径
 
