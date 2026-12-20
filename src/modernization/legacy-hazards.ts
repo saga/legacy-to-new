@@ -5,7 +5,7 @@ import type { AstSnapshot } from "../discovery/ast.js";
 import type { EntityGraph } from "../discovery/entity-graph.js";
 import type { DiscoverySnapshot, ScannedFile } from "../discovery/scanner.js";
 import type { SemanticGraph } from "../semantic/graph.js";
-import { assertDiscoveryFresh } from "../discovery/scanner.js";
+import { assertDiscoveryFresh, redactSensitiveValues } from "../discovery/scanner.js";
 import { readArtifact, writeArtifact } from "../storage/artifacts.js";
 
 type Severity = "critical" | "high" | "medium" | "low";
@@ -432,7 +432,7 @@ export async function analyzeLegacyHazards(
       }
       const marker = line.match(/\b(TODO|FIXME|XXX|HACK|DEPRECATED|REMOVE[- ]AFTER)\b/i);
       if (marker) {
-        const evidence = [{ path: source.file.path, startLine: i + 1, detail: line.trim().slice(0, 240) }];
+        const evidence = [{ path: source.file.path, startLine: i + 1, detail: redactSensitiveValues(line.trim().slice(0, 240)) }];
         add({
           id: idFor("maintenance-marker", evidence), category: "documentation-drift",
           rule: "maintenance-marker", severity: /FIXME|XXX/i.test(marker[1]!) ? "medium" : "low",
