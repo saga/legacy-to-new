@@ -57,3 +57,39 @@ test("business evidence generates reviewable risk and uncertainty registers", as
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("differential behavior findings enter risk registers and evidence changes revoke prior disposition", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-audit-differential-"));
+  try {
+    await initializeArtifactLayout(root);
+    await writeArtifact(root, "BUSINESS_TRACEABILITY.json", JSON.stringify({
+      sourceRevision: "legacy-r1", analysisFingerprint: "f".repeat(64),
+      inventory: { totalFiles: 1 }, businessItems: [], sourceFiles: [],
+    }));
+    await writeArtifact(root, "BUSINESS_ARTIFACTS.json", JSON.stringify({
+      sourceRevision: "legacy-r1", analysisFingerprint: "f".repeat(64),
+      coverage: { status: "complete", inventoryTruncated: false },
+    }));
+    const comparison = {
+      phase: "phase-a", baselineRunId: "old-run", candidateRunId: "new-run-1",
+      cases: [{ scenarioId: "interest", caseId: "case-1", status: "changed" }],
+    };
+    await writeArtifact(root, "BEHAVIOR_COMPARISON_PHASE_A.json", JSON.stringify(comparison));
+    await refreshBehaviorAuditRegisters(root);
+    let risks = JSON.parse((await readArtifact(root, "RISK_REGISTER.json"))!) as {
+      entries: Array<{id:string;category:string;status:string;severity:string}>;
+    };
+    const diff = risks.entries.find((item) => item.category === "behavior-differential");
+    assert.ok(diff);
+    assert.equal(diff.severity, "high");
+    await recordAuditDecision(root, "risk", diff.id, "accepted", "architect", "Preserve and investigate separately.");
+    comparison.candidateRunId = "new-run-2";
+    await writeArtifact(root, "BEHAVIOR_COMPARISON_PHASE_A.json", JSON.stringify(comparison));
+    await refreshBehaviorAuditRegisters(root);
+    risks = JSON.parse((await readArtifact(root, "RISK_REGISTER.json"))!) as typeof risks;
+    const refreshed = risks.entries.find((item) => item.id === diff.id)!;
+    assert.equal(refreshed.status, "open");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
