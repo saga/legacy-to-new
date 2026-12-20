@@ -304,7 +304,12 @@ async function parseCppFile(unit: CppSourceUnit): Promise<ParsedCppFile> {
           const declarator = member.childForFieldName("declarator");
           if (!typeNode || !declarator) throw new Error("C++ 字段 AST 缺少类型或声明符：" + member.text);
           const declarators = member.namedChildren.filter((child) =>
-            child !== typeNode && child.type !== "attribute_specifier" && child.type !== "attribute_declaration");
+            !(child.type === typeNode.type &&
+              child.startPosition.row === typeNode.startPosition.row &&
+              child.startPosition.column === typeNode.startPosition.column &&
+              child.endPosition.row === typeNode.endPosition.row &&
+              child.endPosition.column === typeNode.endPosition.column) &&
+            child.type !== "attribute_specifier" && child.type !== "attribute_declaration");
           if (declarators.length !== 1) {
             throw new Error("C++ 一个字段声明中出现多个声明符或额外布局语义，当前拒绝自动拆分：" + member.text);
           }

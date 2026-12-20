@@ -34,7 +34,7 @@ export const pythonTargetAdapter: TargetLanguageAdapter = {
           const value = statement.expression ? renderExpression(statement.expression, "python", memberNames, shadowedNames) : "";
           lines.push("        return" + (value ? " " + value : ""));
         } else if (statement.kind === "expression" && statement.expression) {
-          lines.push("        " + renderExpression(statement.expression, "python"));
+          lines.push("        " + renderExpression(statement.expression, "python", memberNames, new Set(method.parameters.map((parameter) => parameter.name))));
         } else {
           throw new Error("Python 目标适配器不支持该方法语句：" + statement.kind);
         }

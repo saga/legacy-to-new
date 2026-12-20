@@ -32,7 +32,7 @@ export const javaTargetAdapter: TargetLanguageAdapter = {
           const value = statement.expression ? renderExpression(statement.expression, "java", memberNames, shadowedNames) : "";
           lines.push("        return" + (value ? " " + value : "") + ";");
         } else if (statement.kind === "expression" && statement.expression) {
-          lines.push("        " + renderExpression(statement.expression, "java") + ";");
+          lines.push("        " + renderExpression(statement.expression, "java", memberNames, new Set(method.parameters.map((parameter) => parameter.name))) + ";");
         } else {
           throw new Error("Java 目标适配器不支持该方法语句：" + statement.kind);
         }
