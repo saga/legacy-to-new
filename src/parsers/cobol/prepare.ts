@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import ts from "typescript";
+import * as ts from "typescript";
 
 const grammarDirectory = resolve("src/parsers/cobol");
 const grammarSource = resolve(grammarDirectory, "grammar.ts");
