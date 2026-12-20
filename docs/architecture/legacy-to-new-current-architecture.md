@@ -1,0 +1,119 @@
+# legacy-to-new 当前架构图
+
+- 审查基准：```53ea104a965c84967f3ea24242f2278f96107674```（2026-12-20）
+- 范围：当前 `src/`、`skills/`、工作区存储、Agent 路由、审查/审批与 CLI 命令路径。
+- 说明：这是**现有实现图**，不是目标架构图。虚线表示可选或尚未接入的证据来源；图中没有把未启用的工作流步骤画成已运行能力。
+
+## 1. 系统上下文与组件架构
+
+```mermaid
+flowchart TB
+  operator["架构师 / 操作人员"] --> cli["CLI 入口<br/>src/cli.ts"]
+  cli --> runLock["工作区 Run Lock<br/>单机文件系统 / 单写入命令"]
+  runLock --> workflow["Workflow + Capability Skills<br/>阶段依赖、检查项、规则"]
+
+  subgraph evidence["确定性证据层"]
+    scanner["Repository Scanner<br/>文件清点 / 排除 / 哈希前置"]
+    sharder["Shard Planner<br/>目录/清单分组 + 路径哈希切片"]
+    parser["Tree-sitter AST<br/>语言适配器 / 调用点 / 导入"]
+    entity["EntityGraph<br/>文件 / 符号 / 导入关系"]
+    semantic["SemanticGraph（可选）<br/>COBOL/JCL 模式、SQL、编译器/LSP/运行时证据"]
+    clang["Clang C++ Frontend（手动指定 TU）<br/>compile_commands.json"]
+    scanner --> sharder --> parser --> entity
+    entity --> semantic
+    clang -. "单独命令生成语义证据" .-> semantic
+  end
+
+  subgraph business["业务反向工程层"]
+    hazard["Legacy Hazard Audit<br/>条件编译 / 未引用候选 / 文档漂移等"]
+    planner["Business Function Planner<br/>AST 函数 + module-context"]
+    unitPool["单元抽取池<br/>最多 3 个并发请求"]
+    unitCache[("Function Checkpoints<br/>shards/business-functions/")]
+    merge["确定性合并<br/>稳定 BF ID / 来源范围校验"]
+    synthesis["全局业务综合<br/>有界摘要，不重新生成 Function Claims"]
+    outputs["业务产物<br/>5 项文档 + BUSINESS_FUNCTIONS.json<br/>BUSINESS_FUNCTIONS_REVIEW.md"]
+    hazard --> planner
+    planner --> unitPool
+    unitPool <--> unitCache
+    unitPool --> merge --> synthesis --> outputs
+  end
+
+  subgraph agent["模型与多视角分析层"]
+    router["Agent Resolver<br/>purpose → profile → provider/model"]
+    provider1["Microsoft Copilot SDK"]
+    provider2["Tencent Agent SDK / WorkBuddy Local Proxy"]
+    assessment["Assessment Specialists<br/>4 角色 + 1 综合"]
+    planning["Planning Specialists<br/>3 角色 + 1 综合"]
+    advisor["Advisor Service<br/>domain / architect / critical-reviewer<br/>security / engineering 等 profile"]
+    router --> provider1
+    router --> provider2
+    assessment --> provider1
+    assessment --> provider2
+    planning --> provider1
+    planning --> provider2
+    advisor --> provider1
+  end
+
+  subgraph governance["证据、状态与治理层"]
+    artifacts[("Workspace Artifacts<br/>.legacy-modernization/")]
+    taskStore[("Workspace State / Tasks<br/>revision + leases")]
+    logs[("JSONL Run Logs<br/>输入输出哈希 / span ID")]
+    risks[("Risk / Uncertainty Registers")]
+    human["人工审核与审批<br/>preflight / business / assessment / plan"]
+    artifacts <--> taskStore
+    cli --> artifacts
+    cli --> taskStore
+    cli --> logs
+    outputs --> artifacts
+    outputs --> risks
+    risks --> human
+    advisor --> artifacts
+    human --> taskStore
+  end
+
+  entity --> hazard
+  semantic -.-> planner
+  semantic -.-> assessment
+  entity --> planner
+  outputs --> assessment
+  assessment --> planning
+  outputs --> human
+  planning --> human
+  human --> transform["Transform（受限试点）<br/>COBOL→Java Record / C++→Java/Python"]
+  transform --> advisor
+  transform --> artifacts
+```
+
+### 组件边界
+
+| 层 | 主要实现 | 当前职责 | 当前限制 |
+|---|---|---|---|
+| CLI / 工作流 | `src/cli.ts`、`skills/workflows/legacy-modernization/SKILL.md` | 串联阶段、校验前置条件、持有工作区写锁 | 一次一个 CLI 写入命令；不负责跨主机调度 |
+| 发现与分片 | `src/discovery/scanner.ts`、`shards.ts` | 清点、分片、增量 AST checkpoint、汇总覆盖 | 依据目录/manifest 与路径哈希切片，不是业务交易切片 |
+| AST / EntityGraph | `src/discovery/ast.ts`、`entity-graph.ts` | 语法声明、导入/调用点、文件/符号关系 | AST 是语法证据；不等于编译器解析后的完整调用图 |
+| SemanticGraph | `src/semantic/graph.ts` | 补充主机、SQL、编译器/LSP/运行时等证据 | 当前是可选单次构建，未做全仓库分片持久化 |
+| Business Function | `src/modernization/business-function-extraction.ts`、`business-reverse-engineering.ts` | 函数/模块上下文独立抽取、checkpoint 和业务综合 | 最多 10,000 个单元；每单元最多 48,000 字符；抽取并发固定为 3 |
+| Specialist Agents | `src/modernization/service.ts` | Assessment 4 角色、Planning 3 角色，各自独立请求后综合 | 输入为有界、按角色采样证据；不是全仓库代码审阅 |
+| Advisor | `src/modernization/advisor-review.ts` | 多视角挑战、记录分歧与人工处置门禁 | 默认 auto；服务未配置时会记录 unavailable，仍需人工处理 |
+| 工作区与治理 | `src/storage`、`src/workspace`、`src/modernization/audit-register.ts` | 原子产物、状态、lease、风险与审批哈希 | 锁是单机本地文件系统锁，不能当作分布式协调器 |
+
+## 2. 运行时信任边界
+
+- 目标仓库源码在发现和分析阶段只读；模型提供方通过受限 Provider 请求接收脱敏证据，不获得仓库工具执行权限。
+- Copilot Provider 使用 empty mode、无可用工具；Tencent Provider 显式关闭工具、禁用持久会话。
+- Agent 输出是分析候选，不是授权或人工审批。业务、评估和计划需要单独审核与 hash-bound approval。
+- Advisor 建议不能批准代码执行、生产变更或业务规则偏离。
+- 工作区 Run Lock 是单机文件系统协调；多主机共享工作区不受支持。
+
+## 3. 大型遗留系统的正确执行入口
+
+对几十万/百万行项目应使用 `npm run dev -- shard <repo>`，不要使用默认参数较低的 `discover` 路径：
+
+- `shard` 默认清点上限 100,000 个文件、目录深度 24、每片 500 个 AST 源文件、分片并发 4。
+- 最大清点文件数 1,000,000，分片并发最大 8，单文件上限 5 MiB。
+- 这些是**文件与任务参数上限**，不是百万 LOC 的性能承诺。真正的负载由文件数、符号/调用数量、依赖边数、Business Function 单元数和模型调用量共同决定。
+- `discover` 使用 scanner 默认 3,000 个文件、深度 12，且 AST 直接分析最多 2,000 个文件；不应作为大型项目的标准入口。
+
+## 4. 当前图中不代表已完成的能力
+
+Workflow 中的 `system-mapping`、`baseline-capture`、`transform-characterization`、`controlled-execution`、`independent-verification` 等步骤仍为 disabled。当前有受限转换器，但没有完整的现代化执行、生产基线、端到端等价验证流水线。
