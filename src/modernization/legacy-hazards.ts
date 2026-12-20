@@ -153,7 +153,7 @@ interface Frame {
   expression: string; start: number; bodyStart: number; condition?: boolean;
   macro?: string; polarity?: boolean; parentImpossible: boolean; branchTaken: boolean;
   inactive: boolean; configurationDependent: boolean;
-  rule: "literal-disabled-branch" | "contradictory-macro-branch" | undefined;
+  rule: "literal-disabled-branch" | "inactive-build-profile-branch" | "contradictory-macro-branch" | undefined;
 }
 function scanConditionals(source: Source, profiles: Profile[]): {
   findings: LegacyHazardFinding[]; blocks: number; configBlocks: number;
@@ -191,8 +191,10 @@ function scanConditionals(source: Source, profiles: Profile[]): {
         const contradiction = result.macro && result.polarity !== undefined &&
           stack.some((f) => f.macro === result.macro && f.polarity !== undefined && f.polarity !== result.polarity);
         const literal = directive === "if" && result.value === false;
-        const inactive = parentImpossible || Boolean(contradiction) || literal;
+        const inactiveInProfile = directive !== "if" && result.value === false;
+        const inactive = parentImpossible || Boolean(contradiction) || literal || inactiveInProfile;
         const rule = parentImpossible ? undefined : contradiction ? "contradictory-macro-branch" :
+          inactiveInProfile ? "inactive-build-profile-branch" :
           literal ? "literal-disabled-branch" : undefined;
         stack.push({ expression, start: lineNo, bodyStart: lineNo + 1,
           ...(result.value !== undefined ? { condition: result.value } : {}),
@@ -222,7 +224,7 @@ function scanConditionals(source: Source, profiles: Profile[]): {
         frame.bodyStart = lineNo + 1;
         frame.inactive = frame.parentImpossible || Boolean(contradiction) || next === false;
         frame.rule = frame.parentImpossible ? undefined : contradiction ? "contradictory-macro-branch" :
-          next === false ? "literal-disabled-branch" : undefined;
+          next === false ? "inactive-build-profile-branch" : undefined;
         if (next === true) frame.branchTaken = true;
         continue;
       }
@@ -233,15 +235,18 @@ function scanConditionals(source: Source, profiles: Profile[]): {
   const findings: LegacyHazardFinding[] = [...merged.values()].map((item) => {
     const evidence = [{ path: source.file.path, startLine: item.start, endLine: item.end,
       detail: "预处理条件：" + item.condition + "；在 " + item.profiles + "/" + configs.length + " 个已知构建配置中该分支不生效。" }];
-    const rule = item.rule as "literal-disabled-branch" | "contradictory-macro-branch";
+    const rule = item.rule as "literal-disabled-branch" | "inactive-build-profile-branch" | "contradictory-macro-branch";
     return {
       id: idFor(rule, evidence), category: "conditional-compilation", rule,
       severity: rule === "contradictory-macro-branch" ? "medium" : "low",
       confidence: "high", status: "candidate",
-      title: rule === "contradictory-macro-branch" ? "宏条件互斥的分支" : "字面值关闭的预处理分支",
+      title: rule === "contradictory-macro-branch" ? "宏条件互斥的分支"
+        : rule === "inactive-build-profile-branch" ? "当前收集的编译配置排除的分支" : "字面值关闭的预处理分支",
       description: rule === "contradictory-macro-branch"
         ? "嵌套宏条件在逻辑上互斥。先确认宏展开、包含顺序和构建变体；该区域可能是历史遗留代码，也可能是有意保留的防护代码。"
-        : "该分支在源文件当前写法中被字面值条件关闭；这不能证明同一逻辑没有在其他文件、生成步骤或源码版本中实现。",
+        : rule === "inactive-build-profile-branch"
+          ? "该分支在本次 compile_commands 所代表的构建配置中未被启用。它可能在其他平台、客户或产品配置中生效，不能据此认定为全局死代码。"
+          : "该分支在源文件当前写法中被字面值条件关闭；这不能证明同一逻辑没有在其他文件、生成步骤或源码版本中实现。",
       evidence,
       recommendedVerification: "使用所有受支持的 compile_commands / build profiles 重新预处理，并检查宏生成、链接、代码生成和运行时注册路径；未经确认不得删除。",
       disposition: "preserve-until-verified",
@@ -357,12 +362,13 @@ export async function analyzeLegacyHazards(
   const add = (item: LegacyHazardFinding): void => { if (findings.length < MAX_FINDINGS) findings.push(item); };
   const compile = compileProfiles(root, sources);
   let cppFilesWithConditionals = 0, conditionalBlocks = 0, configurationDependentBlocks = 0;
-  let literalDisabledBlocks = 0, contradictoryBlocks = 0;
+  let literalDisabledBlocks = 0, inactiveBuildProfileBlocks = 0, contradictoryBlocks = 0;
   for (const source of sources.filter((s) => CPP_EXT.has(s.file.extension))) {
     if (/^\s*#\s*(?:if|ifdef|ifndef)\b/m.test(source.text)) cppFilesWithConditionals += 1;
     const result = scanConditionals(source, compile.profiles);
     conditionalBlocks += result.blocks;
     literalDisabledBlocks += result.findings.filter((f) => f.rule === "literal-disabled-branch").length;
+    inactiveBuildProfileBlocks += result.findings.filter((f) => f.rule === "inactive-build-profile-branch").length;
     contradictoryBlocks += result.findings.filter((f) => f.rule === "contradictory-macro-branch").length;
     configurationDependentBlocks += result.configBlocks;
     result.findings.forEach(add);
@@ -552,7 +558,7 @@ export async function analyzeLegacyHazards(
       compileProfilesBySource: Object.fromEntries([...new Set(compile.profiles.map((p) => p.sourcePath))].sort()
         .map((path) => [path, compile.profiles.filter((p) => p.sourcePath === path).length])),
       cppFilesWithConditionals, conditionalBlocks, configurationDependentBlocks,
-      literalDisabledBlocks, contradictoryBlocks, documentationFiles: docs.length,
+      literalDisabledBlocks, inactiveBuildProfileBlocks, contradictoryBlocks, documentationFiles: docs.length,
       documentationLinksChecked, unparsedSourceFiles: unparsed,
     },
     summary: { findings: sorted.length, byCategory: countBy(sorted.map((f) => f.category)),
