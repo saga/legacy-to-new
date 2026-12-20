@@ -136,3 +136,75 @@ test("legacy hazard candidates are added to review registers and evidence refres
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+test("Business Function 删除、未解析和超长候选进入风险登记，并在后续分析中保留处置", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-audit-business-functions-"));
+  try {
+    await initializeArtifactLayout(root);
+    const writeTrace = async (analysisFingerprint: string, candidates: boolean): Promise<void> => {
+      await writeArtifact(root, "BUSINESS_TRACEABILITY.json", JSON.stringify({
+        sourceRevision: "r1", analysisFingerprint,
+        inventory: { totalFiles: 2 }, businessItems: [], sourceFiles: [],
+        businessFunctionExtraction: {
+          stats: { status: candidates ? "partial" : "complete" },
+          units: candidates ? [{
+            id: "BF-111111111111111111",
+            path: "src/large.cbl",
+            kind: "module",
+            status: "skipped-large",
+          }] : [],
+          removedUnits: candidates ? [{
+            id: "BF-222222222222222222",
+            path: "src/old-interest.cbl",
+            symbol: "CALCULATE-INTEREST",
+            reason: "原函数 ID 在当前 AST 清单中不存在。",
+          }] : [],
+          unresolvedPreviousUnits: candidates ? [{
+            id: "BF-333333333333333333",
+            path: "src/unknown.cbl",
+            symbol: "POST-INTEREST",
+            reason: "当前 AST 文件解析失败，无法确认该过程是否仍存在。",
+          }] : [],
+        },
+      }));
+    };
+    await writeArtifact(root, "BUSINESS_ARTIFACTS.json", JSON.stringify({
+      sourceRevision: "r1", analysisFingerprint: "a".repeat(64),
+      coverage: { status: "partial", inventoryTruncated: false },
+    }));
+    await writeTrace("a".repeat(64), true);
+    await refreshBehaviorAuditRegisters(root);
+
+    const first = JSON.parse((await readArtifact(root, "RISK_REGISTER.json"))!) as {
+      entries: Array<{ id: string; category: string; severity: string; status: string }>;
+    };
+    const candidates = first.entries.filter((item) => item.category.startsWith("business-function-"));
+    assert.equal(candidates.length, 3);
+    assert.ok(candidates.every((item) => item.severity === "high"));
+    await assert.rejects(assertHighRiskDisposition(root), /风险没有责任人处置/);
+    for (const candidate of candidates) {
+      await recordAuditDecision(root, "risk", candidate.id, "accepted", "architect",
+        "Candidate checked; preserve compatibility and retain this audit record.");
+    }
+
+    await writeTrace("b".repeat(64), false);
+    await writeArtifact(root, "BUSINESS_ARTIFACTS.json", JSON.stringify({
+      sourceRevision: "r1", analysisFingerprint: "b".repeat(64),
+      coverage: { status: "complete", inventoryTruncated: false },
+    }));
+    await refreshBehaviorAuditRegisters(root);
+    const second = JSON.parse((await readArtifact(root, "RISK_REGISTER.json"))!) as {
+      entries: Array<{ id: string; category: string; severity: string; status: string; sourceNoLongerDetected?: boolean }>;
+    };
+    for (const candidate of candidates) {
+      const retained = second.entries.find((item) => item.id === candidate.id);
+      assert.ok(retained, "candidate must not disappear when a later model pass omits it");
+      assert.equal(retained.status, "accepted");
+      assert.equal(retained.sourceNoLongerDetected, true);
+    }
+    await assertHighRiskDisposition(root);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
