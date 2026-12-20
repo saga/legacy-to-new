@@ -58,3 +58,10 @@ CI 单元测试覆盖 worker 失败收敛、长单元切分及来源行范围、
 - Advisor 支持按 profile 指定 worker model：ADVISOR_WORKER_MODEL_DOMAIN、ADVISOR_WORKER_MODEL_ARCHITECT、ADVISOR_WORKER_MODEL_SECURITY、ADVISOR_WORKER_MODEL_CRITICAL_REVIEWER、ADVISOR_WORKER_MODEL_ENGINEERING。未设置时回退到 ADVISOR_WORKER_MODEL。
 - Advisor 报告同时记录请求模型和服务响应中的实际模型。若服务端不返回 model，实际模型字段为空；不能把请求值冒充实际执行值。
 - 回归测试覆盖 429 重试、profile 模型选择、批次硬上限 fail-closed，以及结构化输出请求的 429 / 401 重试差异。
+
+## Specialist memo 结构预算
+
+- SpecialistMemoSchema 对 summary、findings、risks、evidence 数量、字段长度、unknowns 和 followUpEvidence 设定 schema 上限。
+- maxSummaryChars 不再从序列化 JSON 中间截断。boundedStructuredSummary() 优先移除多余 evidence 和低优先级数组项，再缩短过长字段；输出仍是可解析 JSON。
+- 裁剪结果附带 _summaryBudget，按字段记录省略的数组项数量和字符串字符数；Agent request 日志同时保留原始输出与摘要输出的 digest。
+- 回归测试确认超预算输出不超过配置字符数、仍可 JSON.parse，并带有明确的省略元数据。
