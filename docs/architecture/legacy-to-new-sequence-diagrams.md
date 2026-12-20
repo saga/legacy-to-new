@@ -1,6 +1,6 @@
 # legacy-to-new 关键执行时序图
 
-- 审查基准：```53ea104a965c84967f3ea24242f2278f96107674```
+- 审查基准：2026-12-20 当前 main 中的代码实现（批量抽取、Advisor 分批和有限重试已纳入）。
 - 本文描述当前 CLI 的实际流程，不把 disabled workflow 步骤或尚未实现的分布式执行画成现有能力。
 
 ## 1. 大型仓库 shard 分析
@@ -63,10 +63,11 @@ sequenceDiagram
   participant Gate as Freshness / Approval Gates
   participant Hazard as Legacy Hazard Audit
   participant BRE as Business Reverse Engineering
-  participant Planner as Function Unit Planner
-  participant Cache as Function Checkpoints
-  participant Pool as LLM Unit Pool (3)
+  participant Planner as Indexed Function Planner
+  participant Cache as Per-unit Function Checkpoints
+  participant Pool as Bounded Batch Pool
   participant Provider as Copilot / Tencent Provider
+  participant Retry as Transient Retry Policy
   participant Synth as Global Business Synthesis
   participant Audit as Risk Registers
   participant Advisor as Advisor Service
@@ -81,18 +82,35 @@ sequenceDiagram
   BRE->>BRE: 计算 discovery / AST / EntityGraph / SemanticGraph / 源码 digest
   BRE->>Planner: planUnits()
   Planner->>Planner: 文件 module-context + AST callable symbols
-  Planner->>Planner: 生成稳定 BF ID、输入指纹与依赖指纹
-  Planner->>Cache: 读取上次 manifest 和 unit result
+  Planner->>Planner: 用预建 EntityGraph / SemanticGraph / import path 索引计算依赖指纹
+  Planner->>Cache: 读取上次 manifest 和 per-unit result
 
   loop 每一个 Business Function / module-context 单元
-    alt checkpoint 的输入指纹和结果 digest 都匹配
-      Cache-->>Planner: 复用已有结构化结果
+    alt checkpoint 输入指纹和结果 digest 都匹配
+      Cache-->>Planner: 复用该单元结构化结果
     else 缺失或失效
-      Planner->>Pool: 提交单元（最多 3 个并发）
-      Pool->>Provider: 单元源码 + 范围内图证据 + JSON Schema
-      Provider-->>Pool: summary + businessItems
-      Pool->>Pool: Zod 校验、敏感值遮蔽、稳定 ID 归一化、来源范围校验
-      Pool->>Cache: 持久化该单元 checkpoint
+      Planner->>Pool: 将待处理单元加入 bounded batch（最多 4 units；估算 72k chars）
+    end
+  end
+  Pool->>Pool: 按 maxParallelAgents 限制并发领取 batch
+  loop 每个 batch
+    Pool->>Retry: generateStructuredOutputWithRetry()
+    Retry->>Provider: 多单元源码 + 各自范围图证据 + Batch JSON Schema
+    alt Provider 暂时性错误（429 / 5xx / 网络瞬断）
+      Provider-->>Retry: transient error
+      Retry->>Retry: 有界指数退避（最多 3 次）
+      Retry->>Provider: 重发同一 batch
+    else 返回结构化结果
+      Provider-->>Retry: results[{unitId, summary, businessItems}]
+    end
+    Retry-->>Pool: batch result
+    Pool->>Pool: 校验 unitId 集合；逐单元敏感值遮蔽、稳定 ID 归一化与来源行范围校验
+    alt batch Contract/source validation mismatch
+      Pool->>Provider: 对该 batch 内单元回退为独立请求
+      Provider-->>Pool: 单元级结果
+    end
+    loop batch 中每个单元
+      Pool->>Cache: 写该单元独立 checkpoint
     end
   end
 
@@ -117,9 +135,11 @@ sequenceDiagram
 
 **关键实现边界：**
 
-- 每个单元独立 checkpoint；单元失败不会丢弃已经完成的单元结果，重试时可复用。
-- 单元输入上限 48,000 字符；超长单元会变成 `skipped-large`，不会自动拆成子函数。
-- 单次最多 10,000 个抽取单元；函数抽取并发当前固定为 3，不读取 Agent Routing 的并发配置。
+- 每个单元独立 checkpoint；batch 成功后逐单元持久化，进程在写入中途退出时，下一轮只重做缺失单元。
+- 每批最多 4 个单元，估算输入最多 72,000 字符；Business Function worker 并发读取 workspace 的 maxParallelAgents。
+- 结构化 Provider 请求对瞬时网络/429/部分 5xx 有限重试；认证、超时、取消和 schema 错误不做传输重试。
+- 大于 48,000 字符的函数/模块按物理行边界拆成独立稳定片段和精确行范围；有片段时整体状态保持 partial。超长单行仍是 skipped-large。
+- 单次最多 10,000 个抽取单元；分段不还原跨片段控制流，也不意味着完整函数语义。
 - 全局综合只看摘要和样本，完整 Claim 仍在 `BUSINESS_FUNCTIONS.json`；因此全局描述不是完整函数索引的替代物。
 - 函数删除、重命名、AST 未解析和超长单元是审计候选，不能自动解释成 dead code。
 
@@ -181,7 +201,7 @@ sequenceDiagram
   CLI->>Gate: 核验产物摘要和审批新鲜度
 
   Note over CLI,Advisor: Plan 阶段类似，但有 3 个 Specialist：sequence、verification、operations；最终由 planning.synthesis 生成 MODERNIZATION_BRIEF.md。
-  Note over Advisor,WS: 三个 profile 使用同一个 workerModel 参数，不保证不同模型/供应方。默认 auto；服务缺配置时写 unavailable 并要求人工处置。required 模式会阻断阶段。
+  Note over Advisor,WS: 可通过 ADVISOR_WORKER_MODEL_<PROFILE> 配置各角色请求模型；报告分别记录 requestedWorkerModels 和服务响应 actualWorkerModels。实际 provider/model family 仍由 Advisor service 决定。默认 auto；服务缺配置时写 unavailable 并要求人工处置。required 模式会阻断阶段。
 ```
 
 ## 4. Advisor 真实工作方式与边界
@@ -206,19 +226,23 @@ sequenceDiagram
       Review-->>CLI: throw，阻断本阶段
     end
   else Advisor 服务可用
-    Review->>Review: 脱敏并按总计 60,000 字符、单文档 20,000 字符裁剪
-    par 当前 stage 对应的 profiles
-      Review->>Service: POST /v1/consult(profile=当前 stage 的角色 profile)
-      Service-->>Review: structured findings / recommendation
-    and second profile
-      Review->>Service: POST /v1/consult(profile=stage-specific profile)
-      Service-->>Review: structured findings / recommendation
-    and third profile
-      Review->>Service: POST /v1/consult(profile=critical-reviewer)
-      Service-->>Review: structured findings / recommendation
+    Review->>Review: 脱敏，切分单项最多 18,000 chars / 每批最多 50,000 chars
+    Review->>Review: 计算批次总数；默认硬上限 300 batches/profile
+    par profile domain / architect / critical-reviewer 等
+      loop 当前 profile 的每个批次（按序）
+        Review->>Service: POST /v1/consult(profile, workerModelForProfile, evidence batch)
+        alt HTTP 429 / 425 / 500 / 502 / 503 或瞬时网络错误
+          Service-->>Review: transient failure / Retry-After
+          Review->>Review: 有界退避并重试（最多 3 次）
+          Review->>Service: 重发同一批次
+        else 审查完成
+          Service-->>Review: status + findings + recommendation + actual model
+        end
+      end
     end
-    Review->>Review: 汇总分歧、未解决问题、high/critical、置信度和截断状态
-    Review->>Store: 保存完整响应、各输入 SHA-256、decisionRequired
+    Review->>Review: 合并 findings / assumptions / alternatives / unresolved questions
+    Review->>Review: 保守聚合 recommendation；核对每个 profile 的批次完成率
+    Review->>Store: 保存 source digests、请求模型、实际模型、批次覆盖和 decisionRequired
   end
 
   Human->>CLI: approve advisor <stage> --actor --comment
@@ -227,4 +251,4 @@ sequenceDiagram
   Review->>Store: 追加审批历史 + 当前 approval
 ```
 
-**Advisor 上下文不是无限的：** 当前客户端会先按输入顺序把证据压到 60,000 字符，每个文件最多 20,000 字符。超预算会标记 `contextTruncated=true` 并要求人工处置，但它不会自动对超长索引分批、按风险检索或做多轮深入追问。三个 profile 使用同一个 `workerModel` 参数；视角提示不同，但客户端不能保证它们使用不同模型或不同供应方。
+**Advisor 上下文不是无限的：** 当前客户端按单项 18,000 字符、单批 50,000 字符切分输入；每个 profile 默认最多处理 300 批。超过硬上限会标记 `contextTruncated=true` 并要求人工处置。各 profile 可用 `ADVISOR_WORKER_MODEL_<PROFILE>` 配置不同请求模型，服务端响应的实际模型另行记录；服务端仍需真实执行并返回 model ID 才能证明模型分工。当前跨批仅合并已有 findings 和状态，没有最终 cross-batch challenge/synthesis，也没有按交易族自动建立语义批次。
