@@ -36,4 +36,4 @@ JCL 需检查 JOB、EXEC、DD、PROC、符号参数、DISP、COND、条件步骤
 
 BUSINESS_RULES.md、DATA_OBJECTS.md、BUSINESS_LOGIC.md，以及 shards/business-rules/ 下的结构化分片 / 合并记录。`BUSINESS_RULES.md` 是分片发现和审阅报告；`BUSINESS_LOGIC.md` 是语言无关的业务语义规格，按 Claim/Evidence 组织。两者不得互相覆盖。规则未经业务负责人确认不得标记为已接受。
 
-`BUSINESS_LOGIC.md` 的 DSL、IR、Schema 和 API 见 [业务逻辑规格设计](../../docs/business-logic-specification.md)。该能力只使用本仓库已有的 `zod`，没有 `@saga/markdown-business-logic` 或其它内部 package 运行时依赖。
+`BUSINESS_LOGIC.md` 的 DSL、IR、Schema 和 API 见 [业务逻辑规格设计](../../../docs/business-logic-specification.md)。该能力只使用本仓库已有的 `zod`，没有 `@saga/markdown-business-logic` 或其它内部 package 运行时依赖。

@@ -204,7 +204,7 @@ test('代码围栏中的 DSL 示例不会生成真实 Block 或 Claim', () => {
     'status: confirmed',
     '```',
     '公式说明。',
-  ].join("\\n");
+  ].join("\n");
   const result = parseAndValidateBusinessLogic(markdown);
   assert.equal(result.definition?.blocks.some((item) => item.id === 'fake'), false);
 });

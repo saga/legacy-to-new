@@ -267,7 +267,10 @@ function sourceMappingFromReference(
   const hash = reference.lastIndexOf('#');
   const uri = (hash < 0 ? reference : reference.slice(0, hash)).trim();
   const symbol = hash < 0 ? undefined : reference.slice(hash + 1).trim();
-  return BusinessLogicSourceMappingSchema.parse({ uri, ...(symbol ? { symbol } : {}), ...mapping });
+  const candidate = { uri, ...(symbol ? { symbol } : {}), ...mapping };
+  const parsed = BusinessLogicSourceMappingSchema.safeParse(candidate);
+  // Source Evidence 可以先于 SourceRange 声明；在整个 Section 完成前暂存不完整映射。
+  return parsed.success ? parsed.data : candidate as BusinessLogicSourceMapping;
 }
 
 function parseEvidenceValue(
@@ -287,10 +290,14 @@ function parseEvidenceValue(
     }
   }
   if (!reference) throw new Error('Evidence 引用不能为空。');
-  return BusinessLogicEvidenceSchema.parse({
+  const candidate = {
     id, kind: actualKind, reference, declaredAtLine: line,
     ...(actualKind === 'source' ? { sourceMapping: sourceMappingFromReference(reference, mapping) } : {}),
-  });
+  };
+  // Source Mapping 属性可以按任意顺序出现，源代码 Evidence 在 Section 结束前不提前拒绝。
+  return actualKind === 'source'
+    ? candidate as BusinessLogicEvidence
+    : BusinessLogicEvidenceSchema.parse(candidate);
 }
 
 function updateSourceMapping(section: MutableEvidenceSection, key: string, value: string): boolean {
@@ -676,6 +683,20 @@ export function parseBusinessLogicMarkdown(markdown: string): ParsedBusinessLogi
   logic.evidence.forEach((evidence, index) => {
     allEvidence.push({ ...evidence, id: logic!.id + '.evidence-' + (index + 1) });
   });
+
+  // 在 Block / Claim / 根定义的属性全部读取后，统一验证 Source Mapping，避免依赖属性行顺序。
+  for (const evidence of allEvidence) {
+    const validated = BusinessLogicEvidenceSchema.safeParse(evidence);
+    if (!validated.success) {
+      for (const issue of validated.error.issues) {
+        addIssue(
+          'invalid-source-mapping',
+          evidence.declaredAtLine ?? document.firstLine,
+          issue.message,
+        );
+      }
+    }
+  }
 
   const candidate = {
     schemaVersion: 1 as const,
