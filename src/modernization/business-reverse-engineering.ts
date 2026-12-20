@@ -487,6 +487,7 @@ export async function createBusinessReverseEngineeringArtifacts(
   provider: AgentProvider,
   config: AppConfig,
   semanticGraph?: SemanticGraph,
+  maxParallelAgents = 3,
 ): Promise<BusinessReverseEngineeringResult> {
   await assertDiscoveryFresh(rootPath, snapshot);
   const [discoveryRaw, astRaw, entitiesRaw, semanticRaw, intent, preflight, portfolio, contextFiles, legacyHazardsRaw] = await Promise.all([
@@ -515,7 +516,7 @@ export async function createBusinessReverseEngineeringArtifacts(
   const analysisFingerprint = sha256(JSON.stringify({ inputFingerprints, sourceFileDigests }));
   const sourceRevision = parseSourceRevision(preflight);
   const functionExtraction = await extractBusinessFunctions(
-    rootPath, snapshot, ast, entities, semanticGraph, provider, config, sourceRevision, 3,
+    rootPath, snapshot, ast, entities, semanticGraph, provider, config, sourceRevision, maxParallelAgents,
   );
   await assertBusinessEvidenceUnchanged(rootPath, snapshot, inputFingerprints, sourceFileDigests, intent, preflight);
   const functionReviewText = renderBusinessFunctionReviewBrief(
