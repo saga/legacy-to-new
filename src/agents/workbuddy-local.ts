@@ -90,6 +90,7 @@ export async function generateViaLocalWorkBuddy(
   const startedAt = Date.now();
   const controller = new AbortController();
   let timedOut = false;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   const timeout = setTimeout(() => {
     timedOut = true;
     controller.abort();
@@ -138,7 +139,6 @@ export async function generateViaLocalWorkBuddy(
     let eventId: string | undefined;
     let eventData: string[] = [];
     let eventDataChars = 0;
-    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
 
     const dispatchEvent = (): void => {
       if (eventId && !requestId) requestId = eventId;
