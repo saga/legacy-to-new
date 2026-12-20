@@ -11,7 +11,7 @@ import { assertDiscoveryFresh, collectContextFiles, redactSensitiveValues, type 
 import type { EntityGraph } from "../discovery/entity-graph.js";
 import type { SemanticGraph } from "../semantic/graph.js";
 import { readArtifact, readWorkspaceFile } from "../storage/artifacts.js";
-import { extractBusinessFunctions, renderBusinessFunctionReviewBrief, type BusinessFunctionManifest } from "./business-function-extraction.js";
+import { extractBusinessFunctions, persistBusinessFunctionManifest, renderBusinessFunctionReviewBrief, type BusinessFunctionManifest } from "./business-function-extraction.js";
 
 const sourceReferenceSchema = z.object({
   path: z.string().min(1),
@@ -347,6 +347,48 @@ async function digestDiscoveredFiles(
   return digests;
 }
 
+
+async function assertBusinessEvidenceUnchanged(
+  rootPath: string,
+  snapshot: DiscoverySnapshot,
+  expected: {
+    discovery: string;
+    ast: string;
+    entities: string;
+    semanticGraph: string | null;
+    legacyHazards: string | null;
+  },
+  expectedSourceDigests: Record<string, string>,
+  intent: string | undefined,
+  preflight: string | undefined,
+): Promise<void> {
+  await assertDiscoveryFresh(rootPath, snapshot);
+  const [discovery, ast, entities, semantic, hazards, currentIntent, currentPreflight] = await Promise.all([
+    readArtifact(rootPath, "discovery.json"),
+    readArtifact(rootPath, "ast.json"),
+    readArtifact(rootPath, "entities.json"),
+    readArtifact(rootPath, "semantic-graph.json"),
+    readArtifact(rootPath, "LEGACY_HAZARDS.json"),
+    readArtifact(rootPath, "INTENT.md"),
+    readArtifact(rootPath, "PREFLIGHT.md"),
+  ]);
+  const actual = {
+    discovery: discovery ? sha256(discovery) : "",
+    ast: ast ? sha256(ast) : "",
+    entities: entities ? sha256(entities) : "",
+    semanticGraph: semantic ? sha256(semantic) : null,
+    legacyHazards: hazards ? sha256(hazards) : null,
+  };
+  if (JSON.stringify(actual) !== JSON.stringify(expected) || currentIntent !== intent ||
+      currentPreflight !== preflight) {
+    throw new Error("业务反向工程期间，清点、静态图、风险审计、意图或预检输入发生变化；当前结果已停止，必须重新生成。");
+  }
+  const currentSourceDigests = await digestDiscoveredFiles(rootPath, snapshot);
+  if (JSON.stringify(currentSourceDigests) !== JSON.stringify(expectedSourceDigests)) {
+    throw new Error("Business Function 抽取期间源码内容发生变化；当前结果不构成单一源码快照，必须重新运行 shard 和 business。");
+  }
+}
+
 function parsePreflightPathList(preflight: string | undefined, label: string): string[] {
   if (!preflight) return [];
   const line = preflight.split(/\r?\n/).find((item) => item.includes(label));
@@ -475,6 +517,8 @@ export async function createBusinessReverseEngineeringArtifacts(
   const functionExtraction = await extractBusinessFunctions(
     rootPath, snapshot, ast, entities, semanticGraph, provider, config, sourceRevision, 3,
   );
+  await assertBusinessEvidenceUnchanged(rootPath, snapshot, inputFingerprints, sourceFileDigests, intent, preflight);
+  await persistBusinessFunctionManifest(rootPath, functionExtraction.manifestText);
   const functionReviewText = renderBusinessFunctionReviewBrief(
     functionExtraction.manifest, sha256(functionExtraction.manifestText),
   );
@@ -576,6 +620,7 @@ export async function createBusinessReverseEngineeringArtifacts(
     businessExtractionSchema,
     "legacy-business-reverse-engineering",
   );
+  await assertBusinessEvidenceUnchanged(rootPath, snapshot, inputFingerprints, sourceFileDigests, intent, preflight);
   const extraction = {
     ...generated.data,
     businessItems: z.array(businessItemSchema).parse(functionExtraction.items),
