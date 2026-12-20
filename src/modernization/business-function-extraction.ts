@@ -75,10 +75,10 @@ interface UnitManifestEntry {
   path: string;
   language: string;
   kind: UnitKind;
-  symbol?: string;
-  symbolKind?: string;
-  startLine?: number;
-  endLine?: number;
+  symbol?: string | undefined;
+  symbolKind?: string | undefined;
+  startLine?: number | undefined;
+  endLine?: number | undefined;
   inputFingerprint: string;
   resultDigest: string;
   status: UnitState;
