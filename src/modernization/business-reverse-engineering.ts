@@ -451,11 +451,22 @@ export async function createBusinessReverseEngineeringArtifacts(
     sourceFileDigests,
     businessFunctionExtraction: {
       stats: functionExtraction.manifest.stats,
-      units: functionExtraction.synthesisEvidence,
-      businessItems: functionExtraction.items,
-      removedUnits: functionExtraction.manifest.removedUnits,
-      unresolvedPreviousUnits: functionExtraction.manifest.unresolvedPreviousUnits,
+      units: functionExtraction.synthesisEvidence.slice(0, 300).map((unit) => ({
+        unitId: unit.unitId, path: unit.path, kind: unit.kind, symbol: unit.symbol,
+        summary: unit.summary.slice(0, 240), itemIds: unit.itemIds.slice(0, 12), status: unit.status,
+      })),
+      omittedUnits: Math.max(0, functionExtraction.synthesisEvidence.length - 300),
+      businessItems: functionExtraction.items.slice(0, 250).map((item) => ({
+        id: item.id, kind: item.kind, title: item.title, description: item.description.slice(0, 240),
+        status: item.status, sourceRefs: item.sourceRefs.slice(0, 2), openQuestions: item.openQuestions.slice(0, 3),
+      })),
+      omittedBusinessItems: Math.max(0, functionExtraction.items.length - 250),
+      removedUnits: functionExtraction.manifest.removedUnits.slice(0, 200),
+      omittedRemovedUnits: Math.max(0, functionExtraction.manifest.removedUnits.length - 200),
+      unresolvedPreviousUnits: functionExtraction.manifest.unresolvedPreviousUnits.slice(0, 200),
+      omittedUnresolvedPreviousUnits: Math.max(0, functionExtraction.manifest.unresolvedPreviousUnits.length - 200),
       limitations: functionExtraction.manifest.limitations,
+      note: "完整函数级 Claim 和每个单元摘要保存在 BUSINESS_FUNCTIONS.json；这里是全局叙述阶段的有限摘要，不能将未提供项解释为不存在。",
     },
     sourceExcerpts: excerpts,
     coverageWarning: "上下文摘录和图数据均有上限。未提供的条目是 unknown，不是不存在；不得声称完整读取了仓库。",
@@ -475,6 +486,8 @@ export async function createBusinessReverseEngineeringArtifacts(
       "对已确认只是文档落后于当前稳定生产行为的情况，登记 documentation-drift candidate，提出需要更新的文档范围，但不要自动改写注释、README、接口契约或 runbook。代码缺陷与文档过期是不同问题，不能混在一起。",
       "legacyHazardAudit 是独立静态规则生成的候选清单。未使用的静态符号、#if/#ifdef 分支、断链或 TODO 均不得直接认定为 dead code 或真实缺陷；必须考虑宏配置、编译变体、函数指针、注册表、反射、调度器和外部调用。",
       "businessItems 必须返回空数组；业务条目只来自前置 Business Function 独立抽取，并在确定性合并后写入最终产物。不要在此全局汇总阶段重新生成或覆盖函数级 businessItems。",
+      "全局叙述输入中的函数单元与业务项可能被摘要裁剪；必须明确说明完整明细以 BUSINESS_FUNCTIONS.json 和 BUSINESS_TRACEABILITY.json 为准，不得把 omitted 当作不存在。",
+      "removedUnits 表示函数删除、重命名或范围变化候选；unresolvedPreviousUnits 表示 AST 覆盖不足；必须在 BUSINESS_GAPS.md 中分别登记，禁止把二者当成 dead code。",
       "对 businessFunctionExtraction.units 的每个单元汇总其业务范围、上下游关系、业务边界和缺口；不得将单元级 source-derived 推断提升为 runtime-observed。",
       "输出 BUSINESS_LOGIC.md 时，必须使用 businessFunctionExtraction.businessItems 中的稳定 ID，并为每条关键 Claim 引用可验证的来源。",
       "对 inventory 中的源文件尽可能分类；不确定的文件可以标记 unknown。所有未分类文件稍后会被确定性逻辑保留为 unknown。",
@@ -671,9 +684,13 @@ export async function verifyBusinessArtifacts(rootPath: string): Promise<{
   }
   const functionManifest = JSON.parse(rawBusinessFunctions) as BusinessFunctionManifest;
   if (functionManifest.schemaVersion !== 1 || functionManifest.sourceRevision !== manifest.sourceRevision ||
-      !Array.isArray(functionManifest.units) || !functionManifest.stats) {
-    throw new Error("BUSINESS_FUNCTIONS.json 结构或源码版本无效；必须重新执行 business。");
+      !Array.isArray(functionManifest.units) || !Array.isArray(functionManifest.businessItems) || !functionManifest.stats ||
+      !["complete", "partial"].includes(functionManifest.stats.status) ||
+      sha256(JSON.stringify(functionManifest.units.map((unit) => [unit.id, unit.inputFingerprint, unit.resultDigest]))) !==
+        functionManifest.extractionFingerprint) {
+    throw new Error("BUSINESS_FUNCTIONS.json 结构、分析指纹或源码版本无效；必须重新执行 business。");
   }
+  z.array(businessItemSchema).parse(functionManifest.businessItems);
   actualDigests["BUSINESS_FUNCTIONS.json"] = sha256(rawBusinessFunctions);
   for (const name of artifactNames) {
     const content = await readArtifact(rootPath, name);
