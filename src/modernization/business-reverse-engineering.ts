@@ -76,6 +76,22 @@ const artifactManifestSchema = z.object({
     semanticGraph: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
   }),
   sourceFileDigests: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
+  coverage: z.object({
+    status: z.enum(["complete", "partial"]),
+    inventoryFiles: z.number().int().nonnegative(),
+    inventoryTruncated: z.boolean(),
+    sourceExcerptFiles: z.number().int().nonnegative(),
+    omittedSourceExcerptFiles: z.number().int().nonnegative(),
+    astCandidateFiles: z.number().int().nonnegative(),
+    astAnalyzedFiles: z.number().int().nonnegative(),
+    astOmittedFiles: z.number().int().nonnegative(),
+    astCoverageStatus: z.enum(["complete", "partial", "unknown"]),
+    entityCount: z.number().int().nonnegative(),
+    omittedEntityCount: z.number().int().nonnegative(),
+    relationCount: z.number().int().nonnegative(),
+    omittedRelationCount: z.number().int().nonnegative(),
+    semanticEvidenceSupplied: z.boolean(),
+  }),
   artifactDigests: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
 }).strict();
 
@@ -496,6 +512,27 @@ export async function createBusinessReverseEngineeringArtifacts(
     analysisFingerprint,
     inputFingerprints,
     sourceFileDigests,
+    coverage: {
+      status: snapshot.truncated || contextFiles.length < snapshot.files.length ||
+        ast.truncated || ast.coverage?.status === "partial" ||
+        ast.files.length > 350 || entities.entities.length > 600 || entities.relations.length > 900 ||
+        Boolean(semanticGraph && (semanticGraph.nodes.length > 300 || semanticGraph.edges.length > 500 ||
+          semanticGraph.cobolFindings.length > 300 || semanticGraph.unresolved.length > 200))
+        ? "partial" as const : "complete" as const,
+      inventoryFiles: snapshot.files.length,
+      inventoryTruncated: snapshot.truncated,
+      sourceExcerptFiles: contextFiles.length,
+      omittedSourceExcerptFiles: Math.max(0, snapshot.files.length - contextFiles.length),
+      astCandidateFiles: ast.candidateFiles,
+      astAnalyzedFiles: ast.analyzedFiles,
+      astOmittedFiles: Math.max(0, ast.files.length - 350),
+      astCoverageStatus: ast.coverage?.status ?? "unknown",
+      entityCount: entities.entities.length,
+      omittedEntityCount: Math.max(0, entities.entities.length - 600),
+      relationCount: entities.relations.length,
+      omittedRelationCount: Math.max(0, entities.relations.length - 900),
+      semanticEvidenceSupplied: Boolean(semanticGraph),
+    },
     artifactDigests: Object.fromEntries(artifactNames.map((name) => [name, sha256(artifacts[name])])),
   });
   return { artifacts, manifest };
@@ -534,6 +571,13 @@ export async function verifyBusinessArtifacts(rootPath: string): Promise<{
   };
   if (JSON.stringify(currentInputFingerprints) !== JSON.stringify(manifest.inputFingerprints)) {
     throw new Error("业务反向工程的 discovery / AST / 关系图证据已变化；必须重新执行 business 并重新审批。");
+  }
+  const expectedAnalysisFingerprint = sha256(JSON.stringify({
+    inputFingerprints: manifest.inputFingerprints,
+    sourceFileDigests: manifest.sourceFileDigests,
+  }));
+  if (manifest.analysisFingerprint !== expectedAnalysisFingerprint) {
+    throw new Error("业务反向工程 manifest 的分析指纹无效；必须重新执行 business。");
   }
   if (parseSourceRevision(preflight) !== manifest.sourceRevision) {
     throw new Error("PREFLIGHT.md 中的固定源码版本已变化；必须重新执行 business 并重新审批。");
