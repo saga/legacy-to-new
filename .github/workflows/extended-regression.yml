@@ -22,5 +22,13 @@ jobs:
           cache: npm
       - name: 安装依赖
         run: npm ci
+      - name: 检出固定版本的 CardDemo 回归语料
+        uses: actions/checkout@v4
+        with:
+          repository: aws-samples/aws-mainframe-modernization-carddemo
+          ref: 59cc6c2fd7ebd7ef7925cad552a01a4b8b6e4d5e
+          path: .tmp/carddemo
       - name: 运行默认与扩展回归
         run: npm run test:all
+        env:
+          CARDDEMO_REPOSITORY: .tmp/carddemo
