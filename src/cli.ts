@@ -13,6 +13,7 @@ import { buildSemanticGraph, type SemanticGraph } from "./semantic/graph.js";
 import { assertDiscoveryFresh, scanRepository, type DiscoverySnapshot } from "./discovery/scanner.js";
 import { createAssessment, createMigrationPlan } from "./modernization/service.js";
 import { createBusinessReverseEngineeringArtifacts, verifyBusinessArtifacts } from "./modernization/business-reverse-engineering.js";
+import { importBehaviorRun, compareBehaviorRun } from "./modernization/behavior-baseline.js";
 import { loadCapabilitySkill, loadWorkflowSkill } from "./skills/loader.js";
 import { readArtifact, readWorkspaceFile, writeWorkspaceFile } from "./storage/artifacts.js";
 import { generateCobolJavaRecord } from "./transformation/cobol-java.js";
@@ -151,6 +152,8 @@ function printHelp(): void {
     "  npm run dev -- semantic <仓库路径>       可选：叠加编译器、LSP、运行时和主机系统证据",
     "  npm run dev -- cpp-semantic <仓库路径> <翻译单元.cpp...> [--compilation-database 路径] [--clang clang++] [--command-index N] 运行 Clang 语义解析",
     "  npm run dev -- business <仓库路径>       反向工程并生成五项 AS-IS 业务 artifacts",
+    "  npm run dev -- baseline import <仓库> phase-a|phase-b <run.json> 导入脱敏、版本固定的行为基线",
+    "  npm run dev -- baseline compare <仓库> phase-a|phase-b <candidate.json> 执行新旧行为差异比较",
     "  npm run dev -- review advisor business|assessment|plan <仓库路径> 基于当前 artifacts 重新执行 multiple-eyes review",
     "  npm run dev -- approve advisor <阶段> <仓库路径> 记录 Advisor 风险处置（必须提供 --actor、--comment）",
     "  npm run dev -- approve <阶段> <仓库路径> 人工批准 preflight / business / assessment / plan（可选 --actor、--comment）",
@@ -1096,7 +1099,7 @@ async function executeCommand(command: string, parsed: ParsedArgs): Promise<void
   if (command === "help" || command === "--help" || command === "-h" || parsed.positionals.includes("--help")) {
     printHelp(); return;
   }
-  if (!["init", "migrate", "discover", "shard", "semantic", "cpp-semantic", "business", "assess", "approve", "plan", "transform", "status", "decision", "review", "exception"].includes(command)) throw new Error("未知命令：" + command);
+  if (!["init", "migrate", "discover", "shard", "semantic", "cpp-semantic", "business", "baseline", "assess", "approve", "plan", "transform", "status", "decision", "review", "exception"].includes(command)) throw new Error("未知命令：" + command);
   if (Number(process.versions.node.split(".")[0]) < 26) {
     console.warn("警告：当前 Node.js " + process.version + " 低于最低要求 >=26.0.0，建议升级后再运行。");
   }
@@ -1176,6 +1179,30 @@ async function executeCommand(command: string, parsed: ParsedArgs): Promise<void
     }
     await rerunAdvisorReview(root, stage);
     return;
+  }
+  if (command === "baseline") {
+    const [action, rootArgument, phaseValue, runPath] = parsed.positionals;
+    const root = resolve(rootArgument ?? process.cwd());
+    if ((phaseValue !== "phase-a" && phaseValue !== "phase-b") || !runPath) {
+      throw new Error("用法：npm run dev -- baseline import|compare <仓库路径> phase-a|phase-b <脱敏运行记录.json>");
+    }
+    if (action === "import") {
+      const run = await importBehaviorRun(root, phaseValue, runPath);
+      console.log("行为基线已导入：" + run.runId + " / " + phaseValue + " / " + run.cases.length + " cases");
+      return;
+    }
+    if (action === "compare") {
+      const comparison = await compareBehaviorRun(root, phaseValue, runPath);
+      console.log("行为比较：" + phaseValue);
+      console.log(JSON.stringify(comparison.summary, null, 2));
+      console.log("完整报告：.legacy-modernization/" +
+        (phaseValue === "phase-a" ? "BEHAVIOR_COMPARISON_PHASE_A.json" : "BEHAVIOR_COMPARISON_PHASE_B.json"));
+      if (comparison.summary.changed || comparison.summary.missing || comparison.summary.unknown) {
+        console.log("存在行为差异、缺失或未知项；不得据此自动批准行为等价。");
+      }
+      return;
+    }
+    throw new Error("baseline action 必须是 import 或 compare。");
   }
   if (command === "decision") {
     const [kind, id, status, rootArgument] = parsed.positionals;
@@ -1259,7 +1286,7 @@ async function main(): Promise<void> {
     return;
   }
   const allowed = ["init", "migrate", "discover", "shard", "semantic", "cpp-semantic",
-    "business", "assess", "approve", "plan", "transform", "decision", "review", "exception"];
+    "business", "baseline", "assess", "approve", "plan", "transform", "decision", "review", "exception"];
   if (!allowed.includes(command)) {
     await executeCommand(command, parsed);
     return;
@@ -1271,6 +1298,7 @@ async function main(): Promise<void> {
     : command === "decision" ? parsed.positionals[3]
     : command === "review" ? parsed.positionals[2]
     : command === "exception" ? parsed.positionals[1]
+    : command === "baseline" ? parsed.positionals[1]
     : parsed.positionals[0];
   const root = resolve(rootArgument ?? process.cwd());
   await withWorkspaceRunLock(root, () => executeCommand(command, parsed), { waitMs: 30_000 });
