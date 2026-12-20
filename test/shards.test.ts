@@ -110,6 +110,7 @@ test("损坏的分片缓存会重建，移除源码后的孤立分片目录会�
     const changedSnapshot = await scanRepository(root, 1_000, 24);
     const changed = await runShardedAnalysis(root, changedSnapshot, { maxFilesPerShard: 1, concurrency: 1 });
     assert.equal(changed.manifest.shardCount, 1);
+    assert.equal(changed.entities.relations.some((relation) => relation.type === "imports"), false);
     assert.equal(existsSync(join(root, ".legacy-modernization", "shards", removedShardId)), false);
     assert.deepEqual(changed.portfolio.removedOrphanedShardIds, [removedShardId]);
   } finally {

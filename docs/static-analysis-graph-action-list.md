@@ -38,7 +38,7 @@
 - [ ] B-06 改进调用解析：同文件/跨文件符号绑定、命名空间/作用域、重载、宏、函数指针、虚调用、动态注册和外部入口分别记录解析状态；不能把 unresolved target 伪装成已解析调用。
 - [ ] B-07 改进数据流关系：变量定义-使用、参数/返回值传播、SQL 读写表字段、Copybook 数据结构、文件/消息/队列读写；无法确定时保留 unresolved。
 - [x] B-08 已生成稳定排序、schema version 固定的 `.legacy-modernization/code-evidence-graph.json`，导出邻居/路径/影响范围查询 API，并提供 `graph neighbors|impact|path` CLI 查询命令。
-- [~] B-09 分片缓存现在持久化并复用每个 shard 的 EntityGraph；仅重建变更 shard，合并时重新生成全局索引，删除 shard 时清理其缓存目录。跨 shard imports 通过全仓库文件清单解析。模块边界变化/分片重分配仍可能触发额外重建，尚未做到单文件级边增量。
+- [~] B-09 分片缓存现在持久化并复用每个 shard 的 EntityGraph；仅重建变更 shard，合并时重新生成全局索引，删除 shard 时清理其缓存目录。跨 shard imports 通过全仓库文件清单解析。文件清单变化会使图缓存整体失效以清理指向已删除文件的边；模块边界变化/分片重分配也可能触发额外重建，尚未做到单文件级边增量。
 - [~] B-10 已按 shard 持久化 AST 与 EntityGraph，并在运行时合并缓存图；但最终兼容 artifact 和全局索引仍需在内存物化完整图，尚未达到百万级节点/千万级边的流式查询与持久化验收。
 - [~] B-11 当前 package.json 未引入 Graphify 包，代码不调用其 CLI/服务；复刻参考代码的许可证与归属审查清单尚待建立。
 

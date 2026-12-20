@@ -50,6 +50,7 @@ export interface ShardCheckpoint {
   shardId: string;
   inputHash: string;
   parserFingerprint: string;
+  resolutionFingerprint: string;
   astSha256: string;
   graphSha256: string;
   processedAt: string;
@@ -164,7 +165,7 @@ async function hashShardInput(rootPath: string, files: readonly ScannedFile[]): 
 }
 
 async function loadCachedShard(
-  root: string, shard: AnalysisShard, force: boolean, parserFingerprint: string,
+  root: string, shard: AnalysisShard, force: boolean, parserFingerprint: string, resolutionFingerprint: string,
 ): Promise<{ ast: AstSnapshot; graph: EntityGraph; checkpoint: ShardCheckpoint } | undefined> {
   if (force) return undefined;
   const base = "shards/" + shard.id + "/";
@@ -176,6 +177,7 @@ async function loadCachedShard(
     const checkpoint = JSON.parse(checkpointText) as ShardCheckpoint;
     if (checkpoint.schemaVersion !== 1 || checkpoint.shardId !== shard.id ||
         checkpoint.inputHash !== shard.inputHash || checkpoint.parserFingerprint !== parserFingerprint ||
+        checkpoint.resolutionFingerprint !== resolutionFingerprint ||
         sha256(astText) !== checkpoint.astSha256 || sha256(graphText) !== checkpoint.graphSha256) return undefined;
     const ast = JSON.parse(astText) as AstSnapshot;
     const graph = JSON.parse(graphText) as EntityGraph;
@@ -282,6 +284,7 @@ export async function runShardedAnalysis(
   }
   const root = resolve(rootPath);
   const parserFingerprint = await computeParserFingerprint();
+  const resolutionFingerprint = sha256(snapshot.files.map((file) => file.path).sort().join("\0"));
   const planned = planAnalysisShards(snapshot, maxFilesPerShard);
   const previousManifestText = await readWorkspaceFile(root, "shards/manifest.json");
   let previousShardIds: string[] = [];
@@ -314,7 +317,7 @@ export async function runShardedAnalysis(
       shardId: shard.id, moduleRoot: shard.moduleRoot, fileCount: shard.files.length,
       inputHash: shard.inputHash, sourceBytes: shard.sourceBytes,
     });
-    const cached = await loadCachedShard(root, shard, Boolean(options.force), parserFingerprint);
+    const cached = await loadCachedShard(root, shard, Boolean(options.force), parserFingerprint, resolutionFingerprint);
     if (cached) {
       shardAst.set(shard.id, cached.ast);
       shardGraphs.set(shard.id, cached.graph);
@@ -346,7 +349,7 @@ export async function runShardedAnalysis(
     const graphText = JSON.stringify(graph, null, 2) + "\n";
     const checkpoint: ShardCheckpoint = {
       schemaVersion: 1, shardId: shard.id, inputHash: shard.inputHash,
-      parserFingerprint,
+      parserFingerprint, resolutionFingerprint,
       astSha256: sha256(astText), graphSha256: sha256(graphText),
       processedAt: new Date().toISOString(),
       stats: {
