@@ -105,7 +105,7 @@ npm run dev -- transform cpp <仓库路径> <相对源码路径> --target python
 
 项目内嵌了独立的增强 Markdown 业务逻辑解析器和 Zod IR（`src/business-logic/`），用于把 COBOL、C++ 等源码反向工程的业务语义保存为可审查、可追踪的 `BUSINESS_LOGIC.md`。它区分 Claim、Evidence 和人工 Review；LLM 输出不能自行标记为 confirmed，代码生成前必须通过结构门禁。实现仅使用项目现有的 Zod，不依赖 `common-agent-lib` 或 `@saga/markdown-business-logic`。详见 [业务逻辑规格设计](docs/business-logic-specification.md)。可执行行为基线导入和哈希差异比较见 [行为基线与差异测试](docs/behavior-baseline-and-differential-testing.md)；该功能不代替项目级旧/新系统执行适配器。
 
-业务反向工程对 1:1 保真翻新、业务重写和混合现代化一律强制。CLI 的 `business` 命令会生成并校验五项 artifacts，`approve business` 会绑定 manifest 与五项文件的 SHA-256；`assess`、`plan` 和 `transform` 均要求当前业务产物审批有效。长期运行且业务专家不可获得的系统，以当前稳定生产行为作为默认保真基线；默认先完成 Phase A 应用翻新并稳定运行，再单独规划 Phase B re-platform。详见 [ADR-0010](docs/adr/0010-mandatory-business-reverse-engineering.md)、[ADR-0011](docs/adr/0011-renovate-before-replatform.md)。
+业务反向工程对 1:1 保真翻新、业务重写和混合现代化一律强制。CLI 的 `business` 命令会先运行遗留风险审计，生成 `LEGACY_HAZARDS.json` / `LEGACY_HAZARDS.md`，再生成并校验五项业务 artifacts；审批绑定相关报告和风险登记的 SHA-256。`approve business` 会绑定 manifest 与五项文件的 SHA-256；`assess`、`plan` 和 `transform` 均要求当前业务产物审批有效。长期运行且业务专家不可获得的系统，以当前稳定生产行为作为默认保真基线；默认先完成 Phase A 应用翻新并稳定运行，再单独规划 Phase B re-platform。详见 [ADR-0010](docs/adr/0010-mandatory-business-reverse-engineering.md)、[ADR-0011](docs/adr/0011-renovate-before-replatform.md)。
 
 
 C++ 工程如有 compile_commands.json，可先运行 npm run dev -- cpp-semantic <仓库> <翻译单元.cpp...> 生成 Clang 语义证据。transform cpp 会在发现根目录编译数据库时自动执行 Clang 检查；无数据库时只运行受限 Tree-sitter 试点，不具备编译器级语义证明。
