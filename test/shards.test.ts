@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { scanRepository } from "../src/discovery/scanner.js";
-import { runShardedAnalysis } from "../src/discovery/shards.js";
+import { runShardedAnalysis, runWithConcurrency } from "../src/discovery/shards.js";
 
 test("主机仓库无 AST 分片时仍记录未解析源码覆盖信息", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-mainframe-shards-"));
@@ -115,4 +115,23 @@ test("损坏的分片缓存会重建，移除源码后的孤立分片目录会�
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+
+test("分片并发失败后停止领取新任务，并等待已启动 worker 收敛", async () => {
+  let inFlightFinished = false;
+  let thirdStarted = false;
+  await assert.rejects(
+    runWithConcurrency([1, 2, 3], 2, async (value) => {
+      if (value === 1) throw new Error("expected shard failure");
+      if (value === 2) {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        inFlightFinished = true;
+      }
+      if (value === 3) thirdStarted = true;
+    }),
+    /expected shard failure/,
+  );
+  assert.equal(inFlightFinished, true);
+  assert.equal(thirdStarted, false);
 });
