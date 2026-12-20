@@ -50,7 +50,7 @@ COBOL / Copybook 已接入项目自有 Tree-sitter WASM 语法（语法源码为
 | `npm run dev -- shard <仓库>` | 默认入口：清点、分片、AST 和依赖图 |
 | `npm run dev -- semantic <仓库>` | 构建可选语义证据图 |
 | `npm run dev -- cpp-semantic <仓库> <翻译单元.cpp...>` | 使用 compile_commands.json 执行 Clang C++ 语义解析 |
-| `npm run dev -- business <仓库>` | 运行遗留风险审计、反向工程并生成五项 AS-IS 业务 artifacts 及风险登记 |
+| `npm run dev -- business <仓库>` | 运行遗留风险审计、Business Function 增量提取与合并，生成五项 AS-IS 业务 artifacts、函数级索引及风险登记 |
 | `npm run dev -- baseline import|compare <仓库> phase-a|phase-b <run.json>` | 导入版本固定的脱敏行为记录并比较新旧结果 |
 | `npm run dev -- approve <阶段> <仓库>` | 记录人工审批：preflight / business / assessment / plan |
 | `npm run dev -- migrate <仓库>` | 显式升级已有工作区到当前工作流版本 |
