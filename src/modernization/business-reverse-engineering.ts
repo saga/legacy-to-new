@@ -11,6 +11,7 @@ import { assertDiscoveryFresh, collectContextFiles, redactSensitiveValues, type 
 import type { EntityGraph } from "../discovery/entity-graph.js";
 import type { SemanticGraph } from "../semantic/graph.js";
 import { readArtifact, readWorkspaceFile } from "../storage/artifacts.js";
+import { extractBusinessFunctions, type BusinessFunctionManifest } from "./business-function-extraction.js";
 
 const sourceReferenceSchema = z.object({
   path: z.string().min(1),
@@ -102,6 +103,8 @@ export type BusinessArtifactSet = Record<(typeof artifactNames)[number], string>
 export interface BusinessReverseEngineeringResult {
   artifacts: BusinessArtifactSet;
   manifest: BusinessArtifactManifest;
+  functionManifest: BusinessFunctionManifest;
+  functionManifestText: string;
 }
 
 function sha256(value: string): string {
@@ -410,6 +413,9 @@ export async function createBusinessReverseEngineeringArtifacts(
   const sourceFileDigests = await digestDiscoveredFiles(rootPath, snapshot);
   const analysisFingerprint = sha256(JSON.stringify({ inputFingerprints, sourceFileDigests }));
   const sourceRevision = parseSourceRevision(preflight);
+  const functionExtraction = await extractBusinessFunctions(
+    rootPath, snapshot, ast, provider, config, sourceRevision, 3,
+  );
   const inventory = snapshot.files.map((file) => ({
     path: file.path,
     language: file.language,
@@ -443,6 +449,14 @@ export async function createBusinessReverseEngineeringArtifacts(
     legacyHazardAudit: compactLegacyHazards(legacyHazardsRaw),
     shardPortfolio: portfolio ? JSON.parse(portfolio) : { supplied: false },
     sourceFileDigests,
+    businessFunctionExtraction: {
+      stats: functionExtraction.manifest.stats,
+      units: functionExtraction.synthesisEvidence,
+      businessItems: functionExtraction.items,
+      removedUnits: functionExtraction.manifest.removedUnits,
+      unresolvedPreviousUnits: functionExtraction.manifest.unresolvedPreviousUnits,
+      limitations: functionExtraction.manifest.limitations,
+    },
     sourceExcerpts: excerpts,
     coverageWarning: "上下文摘录和图数据均有上限。未提供的条目是 unknown，不是不存在；不得声称完整读取了仓库。",
   };
@@ -460,7 +474,9 @@ export async function createBusinessReverseEngineeringArtifacts(
       "历史系统中 comment/document lagging behind source 很常见，但也不能反过来假设源码一定正确。对每个具体不一致，BUSINESS_GAPS 必须同时给出文档/注释路径与行号、源码路径与行号，分别标记 documented 与 source-derived；若没有生产/测试证据，只能标记 conflict 或 unknown，不能直接裁定某一方正确。",
       "对已确认只是文档落后于当前稳定生产行为的情况，登记 documentation-drift candidate，提出需要更新的文档范围，但不要自动改写注释、README、接口契约或 runbook。代码缺陷与文档过期是不同问题，不能混在一起。",
       "legacyHazardAudit 是独立静态规则生成的候选清单。未使用的静态符号、#if/#ifdef 分支、断链或 TODO 均不得直接认定为 dead code 或真实缺陷；必须考虑宏配置、编译变体、函数指针、注册表、反射、调度器和外部调用。",
-      "输出 businessItems 的 sourceRefs 必须只使用 inventory 中存在的仓库相对路径；行号必须来自编号源码摘录。不要发明文件、symbol、行号、表名或业务事实。",
+      "businessItems 必须返回空数组；业务条目只来自前置 Business Function 独立抽取，并在确定性合并后写入最终产物。不要在此全局汇总阶段重新生成或覆盖函数级 businessItems。",
+      "对 businessFunctionExtraction.units 的每个单元汇总其业务范围、上下游关系、业务边界和缺口；不得将单元级 source-derived 推断提升为 runtime-observed。",
+      "输出 BUSINESS_LOGIC.md 时，必须使用 businessFunctionExtraction.businessItems 中的稳定 ID，并为每条关键 Claim 引用可验证的来源。",
       "对 inventory 中的源文件尽可能分类；不确定的文件可以标记 unknown。所有未分类文件稍后会被确定性逻辑保留为 unknown。",
       "不要因为某模块看起来是基础设施就忽略它；记录它服务的业务能力、外部契约、数据语义或可观察行为。",
       "只返回符合 JSON Schema 的 JSON，不要使用 Markdown 代码围栏或解释性前后缀。",
@@ -485,7 +501,10 @@ export async function createBusinessReverseEngineeringArtifacts(
     businessExtractionSchema,
     "legacy-business-reverse-engineering",
   );
-  const extraction = generated.data;
+  const extraction = businessExtractionSchema.parse({
+    ...generated.data,
+    businessItems: functionExtraction.items,
+  });
 
   const knownPaths = new Set(snapshot.files.map((file) => file.path));
   for (const item of extraction.businessItems) {
@@ -559,6 +578,7 @@ export async function createBusinessReverseEngineeringArtifacts(
     coverage: {
       status: snapshot.truncated || contextFiles.length < snapshot.files.length ||
         ast.truncated || ast.coverage?.status === "partial" ||
+        functionExtraction.manifest.stats.status === "partial" ||
         ast.files.length > 350 || entities.entities.length > 600 || entities.relations.length > 900 ||
         Boolean(semanticGraph && (semanticGraph.nodes.length > 300 || semanticGraph.edges.length > 500 ||
           semanticGraph.cobolFindings.length > 300 || semanticGraph.unresolved.length > 200))
@@ -577,9 +597,13 @@ export async function createBusinessReverseEngineeringArtifacts(
       omittedRelationCount: Math.max(0, entities.relations.length - 900),
       semanticEvidenceSupplied: Boolean(semanticGraph),
     },
-    artifactDigests: Object.fromEntries(artifactNames.map((name) => [name, sha256(artifacts[name])])),
+    artifactDigests: {
+      ...Object.fromEntries(artifactNames.map((name) => [name, sha256(artifacts[name])])),
+      "BUSINESS_FUNCTIONS.json": sha256(functionExtraction.manifestText),
+    },
   });
-  return { artifacts, manifest };
+  return { artifacts, manifest, functionManifest: functionExtraction.manifest,
+    functionManifestText: functionExtraction.manifestText };
 }
 
 export async function verifyBusinessArtifacts(rootPath: string): Promise<{
@@ -597,13 +621,14 @@ export async function verifyBusinessArtifacts(rootPath: string): Promise<{
       (error instanceof Error ? error.message : String(error)));
   }
   const manifest = artifactManifestSchema.parse(parsedManifest);
-  const [rawDiscovery, rawAst, rawEntities, rawSemantic, preflight, rawLegacyHazards] = await Promise.all([
+  const [rawDiscovery, rawAst, rawEntities, rawSemantic, preflight, rawLegacyHazards, rawBusinessFunctions] = await Promise.all([
     readArtifact(rootPath, "discovery.json"),
     readArtifact(rootPath, "ast.json"),
     readArtifact(rootPath, "entities.json"),
     readArtifact(rootPath, "semantic-graph.json"),
     readArtifact(rootPath, "PREFLIGHT.md"),
     readArtifact(rootPath, "LEGACY_HAZARDS.json"),
+    readArtifact(rootPath, "BUSINESS_FUNCTIONS.json"),
   ]);
   if (!rawDiscovery || !rawAst || !rawEntities) {
     throw new Error("业务 artifacts 缺少原始 discovery / AST / EntityGraph 输入；请重新执行 shard 和 business。");
@@ -635,6 +660,16 @@ export async function verifyBusinessArtifacts(rootPath: string): Promise<{
     throw new Error("源码内容哈希与业务反向工程 manifest 不一致；必须重新执行 business 并重新审批。");
   }
   const actualDigests: Record<string, string> = {};
+  if (!rawBusinessFunctions || !manifest.artifactDigests["BUSINESS_FUNCTIONS.json"] ||
+      sha256(rawBusinessFunctions) !== manifest.artifactDigests["BUSINESS_FUNCTIONS.json"]) {
+    throw new Error("BUSINESS_FUNCTIONS.json 缺失或在业务反向工程生成后发生变化；必须重新执行 business 并重新审批。");
+  }
+  const functionManifest = JSON.parse(rawBusinessFunctions) as BusinessFunctionManifest;
+  if (functionManifest.schemaVersion !== 1 || functionManifest.sourceRevision !== manifest.sourceRevision ||
+      !Array.isArray(functionManifest.units) || !functionManifest.stats) {
+    throw new Error("BUSINESS_FUNCTIONS.json 结构或源码版本无效；必须重新执行 business。");
+  }
+  actualDigests["BUSINESS_FUNCTIONS.json"] = sha256(rawBusinessFunctions);
   for (const name of artifactNames) {
     const content = await readArtifact(rootPath, name);
     if (content === undefined) throw new Error("缺少业务反向工程产物：" + name);
