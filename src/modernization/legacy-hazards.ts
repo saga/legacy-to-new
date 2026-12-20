@@ -303,10 +303,6 @@ function occurrences(sources: Source[], token: string): number {
   let count = 0;
   for (const source of sources.filter((item) => SOURCE_EXT.has(item.file.extension))) {
     const code = source.text.split(/\r?\n/).filter((line) => !isComment(line, source.file.extension)).join("\n");
-  const pattern = new RegExp("(^|[^A-Za-z0-9_])" + escaped + "($|[^A-Za-z0-9_])", "g");
-  let count = 0;
-  for (const source of sources.filter((item) => SOURCE_EXT.has(item.file.extension))) {
-    const code = source.text.split(/\r?\n/).filter((line) => !isComment(line, source.file.extension)).join("\n");
     pattern.lastIndex = 0;
     count += [...code.matchAll(pattern)].length;
   }
