@@ -14,7 +14,6 @@ import { assertDiscoveryFresh, scanRepository, type DiscoverySnapshot } from "./
 import { createAssessment, createMigrationPlan } from "./modernization/service.js";
 import { createBusinessReverseEngineeringArtifacts, verifyBusinessArtifacts } from "./modernization/business-reverse-engineering.js";
 import { analyzeLegacyHazards, verifyLegacyHazards } from "./modernization/legacy-hazards.js";
-import { renderBusinessFunctionReviewBrief } from "./modernization/business-function-extraction.js";
 import { importBehaviorRun, compareBehaviorRun } from "./modernization/behavior-baseline.js";
 import { loadCapabilitySkill, loadWorkflowSkill } from "./skills/loader.js";
 import { readArtifact, readWorkspaceFile, writeWorkspaceFile } from "./storage/artifacts.js";
@@ -572,11 +571,7 @@ async function runBusinessReverseEngineering(
       root, snapshot, ast, entities, execution.provider, stageConfig, semanticGraph,
     );
     await writeWorkspaceArtifact(state, "BUSINESS_FUNCTIONS.json", result.functionManifestText);
-    const functionReviewBrief = renderBusinessFunctionReviewBrief(
-      result.functionManifest,
-      createHash("sha256").update(result.functionManifestText).digest("hex"),
-    );
-    await writeWorkspaceArtifact(state, "BUSINESS_FUNCTIONS_REVIEW.md", functionReviewBrief);
+    await writeWorkspaceArtifact(state, "BUSINESS_FUNCTIONS_REVIEW.md", result.functionReviewText);
     for (const name of [
       "BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
       "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md",
