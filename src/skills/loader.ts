@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { parseDocument } from "yaml";
 import type { WorkflowStepDefinition } from "../workspace/types.js";
@@ -39,6 +39,13 @@ function validateStep(value: unknown, skillName: string): WorkflowStepDefinition
     checks: normalizedChecks, ...(enabled === false ? { enabled: false } : {}),
   };
 }
+function pathInside(root: string, target: string): boolean {
+  const relativePath = relative(root, target);
+  return relativePath === "" || (!isAbsolute(relativePath) && relativePath !== ".." &&
+    !relativePath.startsWith(".." + sep));
+}
+const MAX_SKILL_FILE_BYTES = 2 * 1024 * 1024;
+
 export async function loadSkill(applicationRoot: string, folder: string): Promise<AgentSkill> {
   const root = resolve(applicationRoot, "skills");
   const skillDirectory = resolve(applicationRoot, folder);
@@ -46,8 +53,23 @@ export async function loadSkill(applicationRoot: string, folder: string): Promis
   if (isAbsolute(relativePath) || relativePath === ".." || relativePath.startsWith(".." + sep)) {
     throw new Error("Skill path escapes skills directory: " + folder);
   }
-  const path = resolve(skillDirectory, "SKILL.md");
-  const raw = await readFile(path, "utf8");
+  const [realRoot, realSkillDirectory] = await Promise.all([realpath(root), realpath(skillDirectory)]);
+  if (!pathInside(realRoot, realSkillDirectory)) {
+    throw new Error("Skill directory resolves outside skills root: " + folder);
+  }
+  const path = resolve(realSkillDirectory, "SKILL.md");
+  const info = await lstat(path);
+  if (info.isSymbolicLink() || !info.isFile()) {
+    throw new Error("Skill entry must be a regular, non-symlink file: " + path);
+  }
+  if (info.size > MAX_SKILL_FILE_BYTES) {
+    throw new Error("Skill file exceeds the " + MAX_SKILL_FILE_BYTES + " byte limit: " + path);
+  }
+  const realSkillFile = await realpath(path);
+  if (!pathInside(realSkillDirectory, realSkillFile)) {
+    throw new Error("Skill file resolves outside its skill directory: " + path);
+  }
+  const raw = await readFile(realSkillFile, "utf8");
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(raw);
   if (!match) throw new Error("Skill is missing YAML frontmatter: " + path);
   const document = parseDocument(match[1]!, { uniqueKeys: true, version: "1.2" });
