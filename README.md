@@ -50,8 +50,10 @@ COBOL / Copybook 已接入项目自有 Tree-sitter WASM 语法（语法源码为
 | `npm run dev -- shard <仓库>` | 默认入口：清点、分片、AST 和依赖图 |
 | `npm run dev -- semantic <仓库>` | 构建可选语义证据图 |
 | `npm run dev -- cpp-semantic <仓库> <翻译单元.cpp...>` | 使用 compile_commands.json 执行 Clang C++ 语义解析 |
-| `npm run dev -- business <仓库>` | 反向工程并生成五项 AS-IS 业务 artifacts 
-| `npm run dev -- approve <阶段> <仓库>` | 记录人工审批：preflight / business / assessment / plan |\n| `npm run dev -- migrate <仓库>` | 显式升级已有工作区到当前工作流版本 |
+| `npm run dev -- business <仓库>` | 反向工程并生成五项 AS-IS 业务 artifacts |
+| `npm run dev -- baseline import|compare <仓库> phase-a|phase-b <run.json>` | 导入版本固定的脱敏行为记录并比较新旧结果 |
+| `npm run dev -- approve <阶段> <仓库>` | 记录人工审批：preflight / business / assessment / plan |
+| `npm run dev -- migrate <仓库>` | 显式升级已有工作区到当前工作流版本 |
 | `npm run dev -- assess <仓库>` | 生成现代化评估 |
 | `npm run dev -- plan <仓库>` | 生成迁移计划 |
 | `npm run dev -- status <仓库>` | 查看阶段状态 |
@@ -101,7 +103,7 @@ npm run dev -- transform cpp <仓库路径> <相对源码路径> --target python
 
 ## 业务逻辑规格
 
-项目内嵌了独立的增强 Markdown 业务逻辑解析器和 Zod IR（`src/business-logic/`），用于把 COBOL、C++ 等源码反向工程的业务语义保存为可审查、可追踪的 `BUSINESS_LOGIC.md`。它区分 Claim、Evidence 和人工 Review；LLM 输出不能自行标记为 confirmed，代码生成前必须通过结构门禁。实现仅使用项目现有的 Zod，不依赖 `common-agent-lib` 或 `@saga/markdown-business-logic`。详见 [业务逻辑规格设计](docs/business-logic-specification.md)。
+项目内嵌了独立的增强 Markdown 业务逻辑解析器和 Zod IR（`src/business-logic/`），用于把 COBOL、C++ 等源码反向工程的业务语义保存为可审查、可追踪的 `BUSINESS_LOGIC.md`。它区分 Claim、Evidence 和人工 Review；LLM 输出不能自行标记为 confirmed，代码生成前必须通过结构门禁。实现仅使用项目现有的 Zod，不依赖 `common-agent-lib` 或 `@saga/markdown-business-logic`。详见 [业务逻辑规格设计](docs/business-logic-specification.md)。可执行行为基线导入和哈希差异比较见 [行为基线与差异测试](docs/behavior-baseline-and-differential-testing.md)；该功能不代替项目级旧/新系统执行适配器。
 
 业务反向工程对 1:1 保真翻新、业务重写和混合现代化一律强制。CLI 的 `business` 命令会生成并校验五项 artifacts，`approve business` 会绑定 manifest 与五项文件的 SHA-256；`assess`、`plan` 和 `transform` 均要求当前业务产物审批有效。长期运行且业务专家不可获得的系统，以当前稳定生产行为作为默认保真基线；默认先完成 Phase A 应用翻新并稳定运行，再单独规划 Phase B re-platform。详见 [ADR-0010](docs/adr/0010-mandatory-business-reverse-engineering.md)、[ADR-0011](docs/adr/0011-renovate-before-replatform.md)。
 
