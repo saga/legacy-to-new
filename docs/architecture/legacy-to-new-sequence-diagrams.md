@@ -145,13 +145,23 @@ sequenceDiagram
   Builder->>Builder: 构建 compact AST / graph / semantic / approved business evidence
   Builder->>Router: 按 purpose 解析 profile / provider / model
 
-  loop 按顺序领取所有 Specialist specs（assessment 4 个 / plan 3 个）
-    Builder->>Workers: 提交下一项 purpose + role-scoped evidence
-    Workers->>S1: 通过 Agent Resolver 选择 provider / model 并发送独立请求
+  par Worker slot 1
+    Builder->>Workers: claim next specialist spec
+    Workers->>S1: 独立请求（purpose-specific provider / model）
+    S1-->>Workers: structured memo
+    Workers-->>Builder: memo + model/provider + digest
+  and Worker slot 2
+    Builder->>Workers: claim next specialist spec
+    Workers->>S1: 独立请求（purpose-specific provider / model）
+    S1-->>Workers: structured memo
+    Workers-->>Builder: memo + model/provider + digest
+  and Worker slot 3
+    Builder->>Workers: claim next specialist spec
+    Workers->>S1: 独立请求（purpose-specific provider / model）
     S1-->>Workers: structured memo
     Workers-->>Builder: memo + model/provider + digest
   end
-  Note over Builder,Workers: worker pool 并发上限默认 3（可配置 1..8）；Assessment 第 4 个 risk challenger 会在任一 worker 完成后补位，不会与前三个同时在途。
+  Note over Builder,Workers: worker pool 并发上限默认 3（可配置 1..8）；Assessment 有 4 个 specs，任一 slot 完成后会继续领取第 4 个 risk challenger；Plan 有 3 个 specs。
   Builder->>Synth: deterministic evidence + all specialist memos
   Synth-->>CLI: ASSESSMENT.md
   CLI->>WS: 保存评估产物
@@ -211,7 +221,6 @@ sequenceDiagram
     Review->>Store: 保存完整响应、各输入 SHA-256、decisionRequired
   end
 
-  participant CLI as Approve Advisor CLI
   Human->>CLI: approve advisor <stage> --actor --comment
   CLI->>Review: recordAdvisorReviewDisposition()
   Review->>Store: 核验 review 输入 digest 和报告 digest
