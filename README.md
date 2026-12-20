@@ -140,3 +140,11 @@ npm run benchmark:large-repo -- --loc=1000000
 
 - [大仓库加固记录](docs/large-codebase-hardening.md)
 - [ADR-0016：大仓库有界规划和审查批次](docs/adr/0016-large-codebase-bounded-planning-and-review.md)
+
+## 测试
+
+- `npm test`：默认快速回归，61 项。
+- `npm run test:extended`：扩展回归，60 项。
+- `npm run test:all` / `npm run verify:all`：运行全部 121 项；GitHub Actions → Extended Regression Tests 可手动触发。
+
+测试分层和删除的慢测试记录见 [测试策略](docs/testing-strategy.md)。
