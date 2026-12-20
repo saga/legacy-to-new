@@ -7,6 +7,9 @@ metadata:
 
 # 业务驱动重写路径
 
+本路径默认属于 Phase B 或独立业务改进项目，不与 Phase A 的应用翻新和保真转换无条件合并。对于原业务专家已不可获得的系统，Phase A 必须先以当前稳定生产行为建立保真基线并恢复可运行状态；Phase A 稳定验收前，不应直接把重写当成第一阶段默认方案。
+
+
 业务反向工程同样是本路径的前置条件。必须完整读取 BUSINESS_CONTEXT.md、BUSINESS_LOGIC.md、BUSINESS_TRACEABILITY.json、BUSINESS_SCENARIOS.md 和 BUSINESS_GAPS.md；不得只依据一份规则清单或模型总结开始设计。
 
 1. 从已批准意图、预检、评估和五项业务 artifacts 形成目标系统规格，保留业务能力、参与者、流程、规则、数据语义、外部契约和可观察副作用。
