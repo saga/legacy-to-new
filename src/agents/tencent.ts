@@ -1,5 +1,8 @@
 import { query } from "@tencent-ai/agent-sdk";
-import { TextGenerationRequestSchema } from "../contracts/index.js";
+import {
+  MAX_TEXT_GENERATION_RESPONSE_CHARS,
+  TextGenerationRequestSchema,
+} from "../contracts/index.js";
 import type { AgentProvider, TextGenerationRequest, TextGenerationResult } from "./types.js";
 import {
   generateViaLocalWorkBuddy,
@@ -131,7 +134,15 @@ export class TencentProvider implements AgentProvider {
         if (next.done) break;
         inspectResultMessage(next.value);
         const chunks = extractAssistantText(next.value);
-        if (chunks.length) text += (text ? "\n" : "") + chunks.join("\n");
+        if (chunks.length) {
+          const addition = (text ? "\n" : "") + chunks.join("\n");
+          if (text.length + addition.length > MAX_TEXT_GENERATION_RESPONSE_CHARS) {
+            const error = new Error("Tencent Agent 响应超过公共字符上限：" + MAX_TEXT_GENERATION_RESPONSE_CHARS);
+            interrupt(error);
+            throw error;
+          }
+          text += addition;
+        }
       }
 
       if (!text.trim()) throw new Error("Tencent Agent completed without an assistant text response");

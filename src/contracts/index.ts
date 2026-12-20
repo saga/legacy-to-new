@@ -14,8 +14,10 @@ export const TextGenerationRequestSchema = z.object({
   timeoutMs: z.number().int().positive().optional(), signal: z.custom<AbortSignal>().optional(),
 });
 export type TextGenerationRequest = z.infer<typeof TextGenerationRequestSchema>;
+export const MAX_TEXT_GENERATION_RESPONSE_CHARS = 4 * 1024 * 1024;
 export const TextGenerationResultSchema = z.object({
-  text: z.string(), provider: ProviderIdSchema, model: z.string().optional(),
+  text: z.string().max(MAX_TEXT_GENERATION_RESPONSE_CHARS, "模型响应超过公共字符上限"),
+  provider: ProviderIdSchema, model: z.string().optional(),
   durationMs: z.number().nonnegative(), requestId: z.string().optional(), usage: AgentUsageSchema.optional(),
 });
 export type TextGenerationResult = z.infer<typeof TextGenerationResultSchema>;

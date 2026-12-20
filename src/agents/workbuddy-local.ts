@@ -1,4 +1,9 @@
-import type { AgentUsage, TextGenerationRequest, TextGenerationResult } from "./types.js";
+import {
+  MAX_TEXT_GENERATION_RESPONSE_CHARS,
+  type AgentUsage,
+  type TextGenerationRequest,
+  type TextGenerationResult,
+} from "./types.js";
 
 export interface LocalWorkBuddyConfig {
   url: string;
@@ -20,7 +25,7 @@ export function resolveLocalWorkBuddyConfig(
   return { url, token, context };
 }
 
-const MAX_WORKBUDDY_RESPONSE_CHARS = 4 * 1024 * 1024;
+const MAX_WORKBUDDY_RESPONSE_CHARS = MAX_TEXT_GENERATION_RESPONSE_CHARS;
 const MAX_WORKBUDDY_EVENT_CHARS = 5 * 1024 * 1024;
 const MAX_WORKBUDDY_BUFFER_CHARS = 5 * 1024 * 1024;
 

@@ -1,5 +1,8 @@
 import { CopilotClient } from "@microsoft/copilot-sdk";
-import { TextGenerationRequestSchema } from "../contracts/index.js";
+import {
+  MAX_TEXT_GENERATION_RESPONSE_CHARS,
+  TextGenerationRequestSchema,
+} from "../contracts/index.js";
 import type { AgentProvider, TextGenerationRequest, TextGenerationResult } from "./types.js";
 
 const DEFAULT_TIMEOUT_MS = 180_000;
@@ -83,6 +86,11 @@ export class CopilotProvider implements AgentProvider {
       const content = (response as unknown as { data?: { content?: unknown } } | undefined)?.data?.content;
       if (typeof content !== "string" || !content.trim()) {
         throw new Error("Copilot 未返回可用的助手文本响应");
+      }
+      if (content.length > MAX_TEXT_GENERATION_RESPONSE_CHARS) {
+        const error = new Error("Copilot 响应超过公共字符上限：" + MAX_TEXT_GENERATION_RESPONSE_CHARS);
+        abortRequest(error);
+        throw error;
       }
 
       return {

@@ -161,3 +161,17 @@ test("本地 WorkBuddy 代理拒绝无限增长的流式模型输出", async () 
     );
   });
 });
+
+
+test("共享 TextGenerationResult Contract 拒绝超过统一字符预算的输出", async () => {
+  const { MAX_TEXT_GENERATION_RESPONSE_CHARS, TextGenerationResultSchema } =
+    await import("../../src/contracts/index.js");
+  const result = {
+    text: "x".repeat(MAX_TEXT_GENERATION_RESPONSE_CHARS + 1),
+    provider: "tencent", model: "test", durationMs: 0,
+  };
+  assert.equal(TextGenerationResultSchema.safeParse({
+    ...result, text: result.text.slice(0, MAX_TEXT_GENERATION_RESPONSE_CHARS),
+  }).success, true);
+  assert.equal(TextGenerationResultSchema.safeParse(result).success, false);
+});
