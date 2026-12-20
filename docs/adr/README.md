@@ -24,3 +24,5 @@
 | [ADR-0015](0015-business-function-incremental-extraction.md) | Business Function 级增量提取、checkpoint 和确定性合并 | 已接受 |\n| [ADR-0017](0017-module-stratified-business-review.md) | 按模块分层汇总与 Advisor 审查、风险聚合和可重放的 transform review | 已接受 |
 
 - [ADR-0016：大仓库分析的有界规划和审查批次](0016-large-codebase-bounded-planning-and-review.md)
+
+| [ADR-0018](0018-deterministic-code-evidence-graph-and-economy-preanalysis.md) | 确定性代码证据图、分片图缓存与 Economy 语义预分析 | 已接受 |
