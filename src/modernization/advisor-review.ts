@@ -675,7 +675,7 @@ export async function runAdvisorMultiEyesReview(
     schemaVersion: 1,
     reviewId: randomUUID(),
     stage,
-    status: outcomes.every((item) => item.status === "completed")
+    status: !contextTruncated && outcomes.every((item) => item.status === "completed")
       ? "completed" : outcomes.some((item) => item.status === "completed") ? "partial" : "unavailable",
     createdAt,
     workspaceId,
