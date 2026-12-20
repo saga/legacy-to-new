@@ -12,6 +12,7 @@ import { runShardedAnalysis } from "./discovery/shards.js";
 import { buildSemanticGraph, type SemanticGraph } from "./semantic/graph.js";
 import { assertDiscoveryFresh, scanRepository, type DiscoverySnapshot } from "./discovery/scanner.js";
 import { createAssessment, createMigrationPlan } from "./modernization/service.js";
+import { createBusinessReverseEngineeringArtifacts, verifyBusinessArtifacts } from "./modernization/business-reverse-engineering.js";
 import { loadCapabilitySkill, loadWorkflowSkill } from "./skills/loader.js";
 import { readArtifact, readWorkspaceFile, writeWorkspaceFile } from "./storage/artifacts.js";
 import { generateCobolJavaRecord } from "./transformation/cobol-java.js";
@@ -98,7 +99,8 @@ function printHelp(): void {
     "  npm run dev -- shard <仓库路径>          初始化并完成清点、分片 AST 和关系图",
     "  npm run dev -- semantic <仓库路径>       可选：叠加编译器、LSP、运行时和主机系统证据",
     "  npm run dev -- cpp-semantic <仓库路径> <翻译单元.cpp...> [--compilation-database 路径] [--clang clang++] [--command-index N] 运行 Clang 语义解析",
-    "  npm run dev -- approve <阶段> <仓库路径> 人工批准 preflight / assessment / plan（可选 --actor、--comment）",
+    "  npm run dev -- business <仓库路径>       反向工程并生成五项 AS-IS 业务 artifacts",
+    "  npm run dev -- approve <阶段> <仓库路径> 人工批准 preflight / business / assessment / plan（可选 --actor、--comment）",
     "  npm run dev -- assess <仓库路径>         生成现代化评估",
     "  npm run dev -- plan <仓库路径>           生成迁移计划",
     "  npm run dev -- transform cobol-java <仓库路径> <相对源码路径> 生成受限 Java 数据记录试点",
@@ -381,6 +383,107 @@ async function runSemantic(root: string): Promise<void> {
     await logger.flush();
   }
 }
+async function assertBusinessApprovalFresh(
+  state: Awaited<ReturnType<typeof loadWorkspace>>,
+  root: string,
+): Promise<void> {
+  await verifyBusinessArtifacts(root);
+  await assertApprovalFresh(state, "business-reverse-engineering-review", "BUSINESS_ARTIFACTS.json");
+}
+
+async function runBusinessReverseEngineering(
+  root: string, providerName?: string, model?: string, timeoutMs?: number,
+): Promise<void> {
+  const workflow = await loadWorkflowSkill(APP_ROOT);
+  const step = findStep(workflow, "business-reverse-engineering");
+  const state = await loadWorkspace(root);
+  const snapshot = await readJsonArtifact<DiscoverySnapshot>(root, "discovery.json");
+  const ast = await readJsonArtifact<AstSnapshot>(root, "ast.json");
+  const entities = await readJsonArtifact<EntityGraph>(root, "entities.json");
+  await assertDiscoveryFresh(root, snapshot);
+  await assertApprovalFresh(state, "preflight-review", "PREFLIGHT.md");
+  const semanticRaw = await readArtifact(root, "semantic-graph.json");
+  const semanticGraph = semanticRaw ? JSON.parse(semanticRaw) as SemanticGraph : undefined;
+  const skill = await loadCapabilitySkill(APP_ROOT, step.skill);
+  const config = loadConfig({
+    ...(providerName ? { provider: providerName } : {}),
+    ...(model ? { model } : {}),
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+  });
+  const routing = await loadAgentRouting(root);
+  const resolveAgent = createAgentResolver(config, routing, step.skill, model);
+  const execution = resolveAgent("business.reverse-engineering");
+  const stageConfig = {
+    ...config,
+    provider: execution.selection.provider,
+    model: execution.selection.model,
+    timeoutMs: execution.selection.timeoutMs,
+  };
+  const logger = new RunLogger(root, { command: "business", workflowVersion: workflow.version });
+  const startedAt = Date.now();
+  try {
+    await logger.emit("run.started", {
+      command: "business",
+      skill: step.skill,
+      provider: execution.selection.provider,
+      model: execution.selection.model,
+      modelProfile: execution.selection.profile,
+      modelSource: execution.selection.modelSource,
+      inventoryFiles: snapshot.totalFiles,
+      inventoryTruncated: snapshot.truncated,
+      astFiles: ast.analyzedFiles,
+      graph: entities.stats,
+    });
+    await logger.emit("stage.started", { stage: step.id, skill: step.skill });
+    console.log("正在从固定版本的源码、静态图和可用语义证据恢复 AS-IS 业务行为...");
+    const result = await createBusinessReverseEngineeringArtifacts(
+      root, snapshot, ast, entities, execution.provider, stageConfig, semanticGraph,
+    );
+
+    // 只有新产物全部生成并通过结构验证后，才使旧审核及其下游结果失效。
+    await invalidateTasksFrom(state, step.id,
+      "业务反向工程产物重新生成；必须重新审核并重新评估现代化路径。",
+      ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
+        "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_ARTIFACTS.json",
+        "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
+    await startTask(state, step.id);
+    for (const name of [
+      "BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
+      "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md",
+    ] as const) {
+      await writeWorkspaceArtifact(state, name, result.artifacts[name]);
+      const checkId = name === "BUSINESS_CONTEXT.md" ? "business-context-written"
+        : name === "BUSINESS_LOGIC.md" ? "business-logic-written"
+        : name === "BUSINESS_TRACEABILITY.json" ? "business-traceability-written"
+        : name === "BUSINESS_SCENARIOS.md" ? "business-scenarios-written"
+        : "business-gaps-written";
+      await markCheckDone(state, step.id, checkId, [".legacy-modernization/" + name, skill.path]);
+    }
+    await writeWorkspaceArtifact(state, "BUSINESS_ARTIFACTS.json",
+      JSON.stringify(result.manifest, null, 2) + "\n");
+    await completeTask(state, step.id);
+    await logger.emit("artifact.written", {
+      artifacts: Object.keys(result.artifacts),
+      manifest: ".legacy-modernization/BUSINESS_ARTIFACTS.json",
+      analysisFingerprint: result.manifest.analysisFingerprint,
+      sourceRevision: result.manifest.sourceRevision,
+      coverage: JSON.parse(result.artifacts["BUSINESS_TRACEABILITY.json"]).inventory,
+    });
+    await logger.emit("stage.completed", { stage: step.id });
+    await logger.emit("run.completed", { durationMs: Date.now() - startedAt,
+      logPath: ".legacy-modernization/" + logger.path });
+    console.log("五项业务 artifacts 已生成并通过结构校验。");
+    console.log("请审阅后执行 npm run dev -- approve business " + root + "。");
+    console.log("运行日志：" + resolve(root, ".legacy-modernization", logger.path));
+  } catch (error) {
+    await resetInProgressTasks(state, "业务反向工程未完成；任务状态已恢复，可在修复输入或模型输出后重试。");
+    await logger.emit("run.failed", { error: describeError(error) }, "error").catch(() => undefined);
+    throw error;
+  } finally {
+    await logger.flush();
+  }
+}
+
 async function runAssessment(root: string, providerName?: string, model?: string, timeoutMs?: number): Promise<void> {
   const workflow = await loadWorkflowSkill(APP_ROOT);
   const step = findStep(workflow, "modernization-assessment");
@@ -390,6 +493,7 @@ async function runAssessment(root: string, providerName?: string, model?: string
   const entities = await readJsonArtifact<EntityGraph>(root, "entities.json");
   await assertDiscoveryFresh(root, snapshot);
   await assertApprovalFresh(state, "preflight-review", "PREFLIGHT.md");
+  await assertBusinessApprovalFresh(state, root);
   await invalidateTasksFrom(state, "assessment",
     "评估重新生成，必须重新审阅评估并重新批准计划。",
     ["ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
@@ -445,9 +549,10 @@ async function recordApproval(
   root: string, target: string, options: { actor?: string | undefined; comment?: string | undefined } = {},
 ): Promise<void> {
   const taskId = target === "preflight" ? "preflight-review"
+    : target === "business" ? "business-reverse-engineering-review"
     : target === "assessment" ? "assessment-review"
     : target === "plan" ? "migration-plan-review" : undefined;
-  if (!taskId) throw new Error("审批阶段必须为 preflight、assessment 或 plan");
+  if (!taskId) throw new Error("审批阶段必须为 preflight、business、assessment 或 plan");
   const workflow = await loadWorkflowSkill(APP_ROOT);
   const logger = new RunLogger(root, { command: "approve", workflowVersion: workflow.version });
   const startedAt = Date.now();
@@ -455,9 +560,20 @@ async function recordApproval(
     await logger.emit("run.started", { command: "approve", target, workflowVersion: workflow.version });
     const state = await loadWorkspace(root);
     const artifactName = target === "preflight" ? "PREFLIGHT.md"
+      : target === "business" ? "BUSINESS_ARTIFACTS.json"
       : target === "assessment" ? "ASSESSMENT.md" : "MODERNIZATION_BRIEF.md";
     const artifact = await readArtifact(root, artifactName);
     if (!artifact) throw new Error("无法审批：.legacy-modernization/" + artifactName + " 不存在。");
+    if (target === "business") {
+      const verified = await verifyBusinessArtifacts(root);
+      if (!verified.manifest.artifactDigests["BUSINESS_CONTEXT.md"] ||
+          !verified.manifest.artifactDigests["BUSINESS_LOGIC.md"] ||
+          !verified.manifest.artifactDigests["BUSINESS_TRACEABILITY.json"] ||
+          !verified.manifest.artifactDigests["BUSINESS_SCENARIOS.md"] ||
+          !verified.manifest.artifactDigests["BUSINESS_GAPS.md"]) {
+        throw new Error("业务 artifacts manifest 不完整，不能审批。");
+      }
+    }
     if (target === "preflight") {
       const unanswered = findUnansweredPreflightFields(artifact);
       if (unanswered.length) {
@@ -475,8 +591,12 @@ async function recordApproval(
       artifactSha256: digest, artifactBytes, actor,
       ...(comment ? { comment } : {}),
     });
+    const businessDigestEvidence = target === "business"
+      ? "；五项业务 artifacts 已分别核对 SHA-256：" +
+        Object.entries((await verifyBusinessArtifacts(root)).artifactDigests).map(([name, hash]) => name + "=" + hash).join("，")
+      : "";
     const evidence = ".legacy-modernization/" + artifactName + " sha256:" + digest +
-      "；已使用 " + skill.name + " 完成人工审阅。";
+      "；已使用 " + skill.name + " 完成人工审阅。" + businessDigestEvidence;
     await approveTask(state, taskId, evidence);
     await logger.emit("approval.recorded", {
       target, taskId, artifact: ".legacy-modernization/" + artifactName,
@@ -501,6 +621,7 @@ async function runPlan(root: string, providerName?: string, model?: string, time
   const entities = await readJsonArtifact<EntityGraph>(root, "entities.json");
   await assertDiscoveryFresh(root, snapshot);
   await assertApprovalFresh(state, "assessment-review", "ASSESSMENT.md");
+  await assertBusinessApprovalFresh(state, root);
   await invalidateTasksFrom(state, "migration-planning",
     "迁移计划重新生成，必须重新审阅并批准。",
     ["MODERNIZATION_BRIEF.md"]);
@@ -567,6 +688,7 @@ async function runTransform(
   const snapshot = await readJsonArtifact<DiscoverySnapshot>(root, "discovery.json");
   await assertDiscoveryFresh(root, snapshot);
   await assertApprovalFresh(state, "migration-plan-review", "MODERNIZATION_BRIEF.md");
+  await assertBusinessApprovalFresh(state, root);
 
   if (!sourceArguments.length) throw new Error("至少需要指定一个源文件。");
   if (isCobol && sourceArguments.length !== 1) throw new Error("当前 COBOL 试点一次只接受一个程序文件。");
@@ -782,13 +904,13 @@ async function main(): Promise<void> {
   if (command === "help" || command === "--help" || command === "-h" || parsed.positionals.includes("--help")) {
     printHelp(); return;
   }
-  if (!["init", "discover", "shard", "semantic", "cpp-semantic", "assess", "approve", "plan", "transform", "status"].includes(command)) throw new Error("未知命令：" + command);
+  if (!["init", "discover", "shard", "semantic", "cpp-semantic", "business", "assess", "approve", "plan", "transform", "status"].includes(command)) throw new Error("未知命令：" + command);
   if (Number(process.versions.node.split(".")[0]) < 26) {
     console.warn("警告：当前 Node.js " + process.version + " 低于最低要求 >=26.0.0，建议升级后再运行。");
   }
   if (command === "approve") {
     const target = parsed.positionals[0], root = resolve(parsed.positionals[1] ?? process.cwd());
-    if (!target) throw new Error("用法：npm run dev -- approve preflight|assessment|plan <仓库路径>");
+    if (!target) throw new Error("用法：npm run dev -- approve preflight|business|assessment|plan <仓库路径>");
     await recordApproval(root, target, { actor: parsed.actor, comment: parsed.comment }); return;
   }
   if (command === "cpp-semantic") {
@@ -837,6 +959,7 @@ async function main(): Promise<void> {
   } else if (command === "discover") await runDiscovery(root);
   else if (command === "shard") await runShardedDiscovery(root, parsed);
   else if (command === "semantic") await runSemantic(root);
+  else if (command === "business") await runBusinessReverseEngineering(root, parsed.provider, parsed.model, parsed.timeoutMs);
   else if (command === "assess") await runAssessment(root, parsed.provider, parsed.model, parsed.timeoutMs);
   else if (command === "plan") await runPlan(root, parsed.provider, parsed.model, parsed.timeoutMs);
   else await printStatus(root);
