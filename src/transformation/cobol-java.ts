@@ -52,7 +52,7 @@ function mapPicture(pictureText: string, usage: string | undefined): string {
 /** 将一个平面 COBOL 01 记录的有限字段子集生成为 Java 17+ record；遇到不支持语义时明确拒绝。 */
 export function generateCobolJavaRecord(
   source: string, sourcePath: string,
-): { ir: LegacyProgramIR; changes: CodeChangeSet; validation: ValidationReport } {
+): { ir: LegacyProgramIR; programIR: ProgramIR; spec: ReturnType<typeof TransformationSpecSchema.parse>; changes: CodeChangeSet; validation: ValidationReport } {
   if (source.split(/\r?\n/).some((line) => line.length >= 7 && /^[ 0-9]{6}-/.test(line))) {
     throw new Error("试点暂不支持 COBOL 固定格式续行；请先由人工确认并规范化记录布局。");
   }

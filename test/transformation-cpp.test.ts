@@ -48,7 +48,8 @@ test("可通过配置映射项目自定义 C++ 类型", () => {
   const result = generateCppDataModel(custom, "invoice.hpp", "java", {
     typeMappings: { Money: "java.math.BigDecimal" },
   });
-  assert.match(result.changes.files[0]!.content, /java\.math\.BigDecimal total/);
+  assert.match(result.changes.files[0]!.content, /import java\.math\.BigDecimal;/);
+  assert.match(result.changes.files[0]!.content, /BigDecimal total/);
 });
 
 test("不支持的 C++ 语义明确拒绝，不生成残缺代码", () => {

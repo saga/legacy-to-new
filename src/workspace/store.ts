@@ -333,7 +333,7 @@ function refreshOverallStatus(state: WorkspaceState): void {
 
 export async function completeTask(
   state: WorkspaceState, taskId: string,
-  outcome: { status?: "done" | "partial"; note?: string } = {},
+  outcome: { status?: "done" | "partial" | "blocked"; note?: string } = {},
 ): Promise<void> {
   const task = findTask(state, taskId);
   assertDependenciesDone(state, task);

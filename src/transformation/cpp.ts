@@ -255,7 +255,7 @@ export function generateCppDataModel(
   sourcePath: string,
   target: CppTargetLanguage,
   options: CppTargetOptions = {},
-): { ir: ProgramIR; changes: CodeChangeSet; validation: ValidationReport } {
+): { ir: ProgramIR; programIR: ProgramIR; spec: TransformationSpec; changes: CodeChangeSet; validation: ValidationReport } {
   const parsed = parseCppRecord(source);
   validateIdentifier(parsed.name, target);
   const fields = parsed.fields.map((field) => {

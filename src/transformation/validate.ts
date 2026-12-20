@@ -18,7 +18,7 @@ function runCommand(command: string, args: string[], cwd: string): CommandResult
     windowsHide: true,
     shell: false,
   });
-  if (result.error?.code === "ENOENT") return { status: "not-run", detail: command + " 不在 PATH 中，已跳过外部编译器检查。" };
+  if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return { status: "not-run", detail: command + " 不在 PATH 中，已跳过外部编译器检查。" };
   if (result.error) return { status: "failed", detail: result.error.message };
   if (result.status !== 0) {
     const output = [result.stderr, result.stdout].filter(Boolean).join("\n").trim();
