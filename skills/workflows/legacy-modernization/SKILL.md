@@ -1,6 +1,6 @@
 ---
 name: legacy-modernization
-description: 以证据优先方式管理遗留系统现代化，先做确定性分析，再经过人工预检、评估和计划审批。
+description: 以证据优先方式管理遗留系统现代化；所有路径必须先完成人工预检、业务需求反向工程及审核，再进行最终评估和路径选择。
 metadata:
   kind: workflow
   version: 2
@@ -54,11 +54,39 @@ metadata:
       checks:
         - id: preflight-approved
           description: 人工确认范围、环境、历史尝试、负责人和禁止操作
+    - id: business-reverse-engineering
+      title: 业务与领域需求反向工程
+      skill: business-reverse-engineering
+      mode: llm
+      dependsOn: [preflight-review]
+      enabled: false
+      checks:
+        - id: business-context-written
+          description: 已生成 BUSINESS_CONTEXT.md，明确系统目的、业务能力、参与者和边界
+        - id: business-logic-written
+          description: 已生成 BUSINESS_LOGIC.md，关键结论有 Claim、Evidence 和来源映射
+        - id: business-traceability-written
+          description: 已生成 BUSINESS_TRACEABILITY.json，记录业务到代码、数据、接口、作业和测试的双向覆盖
+        - id: business-scenarios-written
+          description: 已生成 BUSINESS_SCENARIOS.md，覆盖正常、边界、异常、恢复和可观察副作用
+        - id: business-gaps-written
+          description: 已生成 BUSINESS_GAPS.md，登记未知、冲突、推断和待确认问题
+    - id: business-reverse-engineering-review
+      title: 人工审核业务理解与反向工程产物
+      skill: human-review
+      mode: human
+      dependsOn: [business-reverse-engineering]
+      enabled: false
+      checks:
+        - id: business-artifacts-reviewed
+          description: 审核五项业务 artifacts 的范围、证据、覆盖、关键 Claim、冲突和未决问题
+        - id: business-claims-confirmed
+          description: 关键业务 Claim 由有权限的业务负责人确认，未确认项继续保留其状态
     - id: assessment
       title: 生成证据驱动的现代化评估
       skill: modernization-assessment
       mode: llm
-      dependsOn: [preflight-review]
+      dependsOn: [business-reverse-engineering-review]
       checks:
         - id: assessment-written
           description: 评估区分事实、假设、未知、风险、路径和有界试点
@@ -69,7 +97,7 @@ metadata:
       dependsOn: [assessment]
       checks:
         - id: assessment-approved
-          description: 人工批准评估范围、建议路径和关键假设
+          description: 人工批准分析范围、业务理解完整度、逐模块建议路径和关键假设
     - id: migration-planning
       title: 生成有界现代化计划
       skill: migration-planning
@@ -77,7 +105,7 @@ metadata:
       dependsOn: [assessment-review]
       checks:
         - id: plan-written
-          description: 计划定义工作包、门禁、验收证据、回滚和负责人
+          description: 计划定义工作包、保真边界、业务 Claim、验收证据、回滚和负责人
     - id: migration-plan-review
       title: 人工批准现代化计划
       skill: human-review
@@ -95,29 +123,11 @@ metadata:
       checks:
         - id: topology-written
           description: 拓扑和数据对象包含源码路径与行号证据
-    - id: business-rule-extraction
-      title: 分片业务规则抽取与独立质疑
-      skill: business-rules-extraction
-      mode: llm
-      dependsOn: [system-mapping]
-      enabled: false
-      checks:
-        - id: business-rules-written
-          description: 业务规则包含 Given/When/Then、来源和二次复核结果
-    - id: business-rule-review
-      title: 人工确认业务规则
-      skill: human-review
-      mode: human
-      dependsOn: [business-rule-extraction]
-      enabled: false
-      checks:
-        - id: business-rules-approved
-          description: 业务负责人确认、拒绝、合并或保留未决规则
     - id: baseline-capture
       title: 采集可复现的遗留系统基线
       skill: modernization-baseline
       mode: deterministic
-      dependsOn: [migration-plan-review]
+      dependsOn: [migration-plan-review, business-reverse-engineering-review]
       enabled: false
       checks:
         - id: baseline-recorded
@@ -135,7 +145,7 @@ metadata:
       title: 模块改造前的特征测试
       skill: transform-track
       mode: deterministic
-      dependsOn: [baseline-capture]
+      dependsOn: [baseline-capture, business-reverse-engineering-review]
       enabled: false
       checks:
         - id: characterization-recorded
@@ -144,7 +154,7 @@ metadata:
       title: 重构规格与目标架构
       skill: reimagine-track
       mode: llm
-      dependsOn: [business-rule-review]
+      dependsOn: [business-reverse-engineering-review]
       enabled: false
       checks:
         - id: target-spec-approved
@@ -177,7 +187,6 @@ metadata:
         - id: verification-complete
           description: 已生成干净重跑、故障注入、新鲜样例和独立复核证据
 ---
-
 # 遗留系统现代化工作流
 
 本 Skill 是阶段顺序、依赖关系、执行模式和禁用阶段的唯一权威来源。CLI 负责任务状态和产物写入；能力 Skill 负责阶段方法。不得在代码中私自启用禁用阶段。
@@ -190,19 +199,22 @@ metadata:
 
 ## 不可妥协的原则
 
-1. 发现和评估期间保持源码只读，不执行目标仓库脚本、安装、构建、测试或部署。
-2. 使用确定性工具处理文件清点、AST、依赖关系、哈希、验证和任务状态。
-3. 每项结论都要区分事实、推断、假设、未知和人工决策。
-4. 模型评估前必须由人工完成 PREFLIGHT.md 并批准分析边界。
-5. 业务规则必须有精确源码行号、独立质疑和业务负责人确认。
-6. 必须比较同栈升级、模块改造、重新设计、迁移部署和替换等路径。
-7. 先完成一个有界试点，再考虑按依赖波次推广。
-8. 独立验证必须与实现分离，包含故障注入、同输入对照、新鲜边界样例和可复现证据。
-9. 默认隔离秘密，不把凭据、生产数据或原始提示词写入日志。
-10. 源码、证据或审批文件发生变化时，撤销依赖旧证据的下游产物和批准。
+1. 业务与领域需求反向工程对保真 1:1 转换、业务重写和混合方式一律强制，必须先交付并审核五项 artifacts：BUSINESS_CONTEXT.md、BUSINESS_LOGIC.md、BUSINESS_TRACEABILITY.json、BUSINESS_SCENARIOS.md、BUSINESS_GAPS.md。
+2. 五项 artifacts 必须存在；证据不足时显式标记 unknown / partial / conflict / not assessed，不得省略或用模型猜测补齐。
+3. 最终路径选择和最终计划审批必须在业务反向工程与人工审核之后；早期技术评估不能被当作完整现代化决策。
+4. 发现和评估期间保持源码只读，不执行目标仓库脚本、安装、构建、测试或部署。
+5. 使用确定性工具处理文件清点、AST、依赖关系、哈希、验证和任务状态。
+6. 每项结论都要区分事实、推断、假设、未知和人工决策。
+7. 人工预检必须确认范围、版本、负责人、环境和禁止操作。
+8. 业务规则必须有精确源码行号、独立质疑和业务负责人确认。
+9. 必须比较同栈升级、模块改造、重新设计、迁移部署和替换等路径。
+10. 先完成一个有界试点，再考虑按依赖波次推广。
+11. 独立验证必须与实现分离，包含故障注入、同输入对照、新鲜边界样例和可复现证据。
+12. 默认隔离秘密，不把凭据、生产数据或原始提示词写入日志。
+13. 源码、证据或审批文件发生变化时，撤销依赖旧证据的下游产物和批准。
 
 ## 当前可运行流程
 
-当前 CLI 支持工作区初始化、只读清点、AST、实体图、可选语义证据、人工预检、评估、评估审批、计划和计划审批。
+当前 CLI 支持工作区初始化、只读清点、AST、实体图、可选语义证据、人工预检、初步评估、初步评估审批、初步计划和计划审批。
 
-拓扑映射、业务规则、基线执行、版本差异、代码转换、安全加固、受控执行和独立验证目前均为禁用阶段。Skill 文档存在不代表对应执行器已实现。
+业务反向工程已列为最终评估和路径选择之前的强制工作流阶段，但该阶段及其人工审核尚未接入 CLI，YAML 中保持禁用以避免虚报已实现能力。在门禁接入前，现有 assess / plan / transform 命令仅能用于技术性初步分析或隔离试点，不能据此批准最终现代化路径、宣称业务理解完成或进入生产门禁。
