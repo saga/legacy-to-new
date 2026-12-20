@@ -47,6 +47,7 @@ const businessLogic = [
 function makeProvider(response: string, options: {
   functionCalls?: string[];
   batchSizes?: number[];
+  graphEvidenceByUnit?: Array<{ id: string; evidence: string }>;
   functionSourcePathOverride?: string;
 } = {}): AgentProvider {
   return {
@@ -59,11 +60,13 @@ function makeProvider(response: string, options: {
         const payload = JSON.parse(request.prompt.slice(markerIndex + marker.length).trim()) as {
           units: Array<{ unitId: string; unit: {
             id: string; kind: string; path: string; symbol?: string; startLine?: number; endLine?: number;
+            graphEvidence: string;
           } }>;
         };
         options.batchSizes?.push(payload.units.length);
         const results = payload.units.map(({ unitId, unit }) => {
           options.functionCalls?.push(unit.id);
+          options.graphEvidenceByUnit?.push({ id: unit.id, evidence: unit.graphEvidence });
           const businessItems = unit.kind === "function" ? [{
             id: "account-interest-condition",
             kind: "rule",
@@ -553,6 +556,126 @@ test("多个独立源码单元在单次模型请求中批量提取，并逐单�
     );
     assert.deepEqual(batchSizes, [2], "二次运行应复用两个独立 unit checkpoint，不再发批量请求");
     assert.equal(functionCalls.length, 2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
+test("函数级 GraphEvidence 使用行范围索引且保留跨函数父级实体", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-business-graph-range-"));
+  try {
+    await prepareWorkspace(root);
+    const source = Array.from({ length: 30 }, (_item, index) =>
+      "DISPLAY 'LINE-" + String(index + 1).padStart(2, "0") + "'.").join("\n") + "\n";
+    await writeFile(join(root, "src", "interest.cbl"), source, "utf8");
+    const snapshot = await makeSnapshot(root);
+    await writeArtifact(root, "discovery.json", JSON.stringify(snapshot));
+
+    const ast = makeAst();
+    ast.files[0]!.symbols = [
+      { name: "CHECK-ACCOUNT", kind: "paragraph", qualifiedName: "CHECK-ACCOUNT", startLine: 2, endLine: 10 },
+      { name: "CALCULATE-INTEREST", kind: "paragraph", qualifiedName: "CALCULATE-INTEREST", startLine: 20, endLine: 28 },
+    ];
+    const entities = makeEntities();
+    const fileId = "file-interest";
+    const parentId = "symbol-parent";
+    const checkId = "symbol-check";
+    const calculateId = "symbol-calculate";
+    entities.entities = [
+      {
+        id: fileId, type: "file", name: "src/interest.cbl", aliases: [],
+        description: "COBOL source file.",
+        source: { path: "src/interest.cbl", parser: "file-inventory" },
+        provenance: { method: "manifest", confidence: "high" },
+      },
+      {
+        id: parentId, type: "symbol", name: "INTEREST-PROGRAM", aliases: [],
+        description: "Parent program spanning both paragraphs.",
+        source: { path: "src/interest.cbl", startLine: 1, endLine: 30, parser: "tree-sitter" },
+        provenance: { method: "ast", confidence: "high" },
+      },
+      {
+        id: checkId, type: "symbol", name: "CHECK-ACCOUNT", aliases: [],
+        description: "Account check paragraph.",
+        source: { path: "src/interest.cbl", startLine: 2, endLine: 10, parser: "tree-sitter" },
+        provenance: { method: "ast", confidence: "high" },
+      },
+      {
+        id: calculateId, type: "symbol", name: "CALCULATE-INTEREST", aliases: [],
+        description: "Interest calculation paragraph.",
+        source: { path: "src/interest.cbl", startLine: 20, endLine: 28, parser: "tree-sitter" },
+        provenance: { method: "ast", confidence: "high" },
+      },
+    ];
+    entities.relations = [
+      { id: "rel-check", source: checkId, target: fileId, type: "calls",
+        evidence: { path: "src/interest.cbl", line: 8 }, confidence: "medium" },
+      { id: "rel-calculate", source: calculateId, target: fileId, type: "calls",
+        evidence: { path: "src/interest.cbl", line: 25 }, confidence: "medium" },
+    ];
+    entities.stats = { entities: 4, relations: 2, files: 1, symbols: 3, unresolvedImports: 0 };
+    const semanticGraph = {
+      schemaVersion: 1 as const,
+      generatedAt: "2026-12-20T00:00:00.000Z",
+      generator: "semantic-evidence-layer" as const,
+      repository: { id: "repo-interest", name: "interest", root },
+      nodes: [
+        { id: "sem-check", kind: "symbol" as const, name: "CHECK-ACCOUNT", repositoryId: "repo-interest",
+          source: { path: "src/interest.cbl", line: 2 } },
+        { id: "sem-check-target", kind: "table" as const, name: "ACCOUNT", repositoryId: "repo-interest" },
+        { id: "sem-calculate", kind: "symbol" as const, name: "CALCULATE-INTEREST", repositoryId: "repo-interest",
+          source: { path: "src/interest.cbl", line: 20 } },
+        { id: "sem-calculate-target", kind: "table" as const, name: "INTEREST", repositoryId: "repo-interest" },
+      ],
+      edges: [
+        { id: "sem-edge-check", source: "sem-check", target: "sem-check-target", type: "reads_data" as const,
+          evidence: { kind: "static-pattern" as const, path: "src/interest.cbl", line: 8, detail: "check reads account" }, confidence: "medium" as const },
+        { id: "sem-edge-calculate", source: "sem-calculate", target: "sem-calculate-target", type: "writes_data" as const,
+          evidence: { kind: "static-pattern" as const, path: "src/interest.cbl", line: 25, detail: "calculate writes interest" }, confidence: "medium" as const },
+      ],
+      unresolved: [],
+      coverage: {
+        inventoryFiles: 1, inspectedFiles: 1, skippedOversizeFiles: 0, inventoryTruncated: false,
+        externalEvidence: {}, runtimeSpans: 0, compilerLspEdges: 0, evidenceCounts: { "static-pattern": 2 },
+      },
+      platforms: [],
+      cobolFindings: [],
+      stats: {
+        nodes: 4, edges: 2, nodesByKind: { symbol: 2, table: 2 },
+        edgesByType: { reads_data: 1, writes_data: 1 }, edgesByEvidence: { "static-pattern": 2 },
+      },
+    };
+    const graphEvidenceByUnit: Array<{ id: string; evidence: string }> = [];
+    const provider = makeProvider(makeJsonOutput(), { graphEvidenceByUnit });
+    const config: AppConfig = { provider: "tencent", model: "test-model", timeoutMs: 10_000 };
+    await createBusinessReverseEngineeringArtifacts(
+      root, snapshot, ast, entities, provider, config, semanticGraph,
+    );
+
+    const byName = new Map(graphEvidenceByUnit.map((item) => {
+      const evidence = JSON.parse(item.evidence) as {
+        entityNodes: Array<{ name: string }>;
+        entityRelations: Array<{ id: string }>;
+        semanticEdges: Array<{ id: string }>;
+      };
+      return [item.id, evidence];
+    }));
+    const check = byName.get(makeStableTestUnitId("src/interest.cbl#function:CHECK-ACCOUNT:paragraph:2-10"));
+    const calculate = byName.get(makeStableTestUnitId("src/interest.cbl#function:CALCULATE-INTEREST:paragraph:20-28"));
+    assert.ok(check);
+    assert.ok(calculate);
+    assert.ok(check.entityNodes.some((item) => item.name === "INTEREST-PROGRAM"),
+      "函数范围应保留跨越其范围的父级实体");
+    assert.ok(check.entityNodes.some((item) => item.name === "CHECK-ACCOUNT"));
+    assert.ok(!check.entityNodes.some((item) => item.name === "CALCULATE-INTEREST"));
+    assert.deepEqual(check.entityRelations.map((item) => item.id), ["rel-check"]);
+    assert.deepEqual(check.semanticEdges.map((item) => item.id), ["sem-edge-check"]);
+    assert.ok(calculate.entityNodes.some((item) => item.name === "INTEREST-PROGRAM"));
+    assert.ok(calculate.entityNodes.some((item) => item.name === "CALCULATE-INTEREST"));
+    assert.ok(!calculate.entityNodes.some((item) => item.name === "CHECK-ACCOUNT"));
+    assert.deepEqual(calculate.entityRelations.map((item) => item.id), ["rel-calculate"]);
+    assert.deepEqual(calculate.semanticEdges.map((item) => item.id), ["sem-edge-calculate"]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
