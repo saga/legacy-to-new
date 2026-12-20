@@ -202,7 +202,7 @@ function scanConditionals(source: Source, profiles: Profile[]): {
           ...(result.polarity !== undefined ? { polarity: result.polarity } : {}),
           parentImpossible, branchTaken: result.value === true, inactive,
           configurationDependent: result.value === undefined && Boolean(result.macro), rule });
-        if (directive !== "if" || /defined\s*\(?/.test(expression)) configBlocks += 1;
+        if (result.value === undefined && result.macro) configBlocks += 1;
         continue;
       }
       const frame = stack.at(-1);
@@ -268,7 +268,7 @@ function scanConditionals(source: Source, profiles: Profile[]): {
       disposition: "preserve-until-verified",
     });
   }
-  return { findings, blocks: (source.text.match(/^\s*#\s*(?:if|ifdef|ifndef)\b/gm) ?? []).length, configBlocks: configBranches.size || configBlocks };
+  return { findings, blocks: (source.text.match(/^\s*#\s*(?:if|ifdef|ifndef)\b/gm) ?? []).length, configBlocks };
 }
 function isComment(line: string, ext: string): boolean {
   const value = line.trim();
