@@ -172,12 +172,12 @@ export const TransformationConfigSchema = z.object({
     java: z.object({
       packageName: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/).optional(),
       typeMappings: TargetTypeMappingsSchema.default({}),
-    }).default({}),
+    }).default(() => ({ typeMappings: {} })),
     python: z.object({
       moduleName: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).optional(),
       typeMappings: TargetTypeMappingsSchema.default({}),
-    }).default({}),
-  }).default({}),
+    }).default(() => ({ typeMappings: {} })),
+  }).default(() => ({ java: { typeMappings: {} }, python: { typeMappings: {} } })),
 });
 export type TransformationConfig = z.infer<typeof TransformationConfigSchema>;
 

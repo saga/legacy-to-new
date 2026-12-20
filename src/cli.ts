@@ -543,7 +543,7 @@ async function runTransform(
   }
   const source = await readFile(absoluteSource, "utf8");
 
-  let targetLanguage = "java";
+  let targetLanguage: "java" | "python" = "java";
   let generated: ReturnType<typeof generateCobolJavaRecord> | ReturnType<typeof generateCppDataModel>;
   if (isCobol) {
     if (targetOverride) throw new Error("当前 COBOL 数据记录试点固定生成 Java，不接受 --target。");
