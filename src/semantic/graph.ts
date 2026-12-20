@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { createSafeRootFileReader } from "../storage/safe-read.js";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { AstSnapshot } from "../discovery/ast.js";
 import type { DiscoverySnapshot, ScannedFile } from "../discovery/scanner.js";
@@ -418,6 +419,7 @@ export async function buildSemanticGraph(
   const root = resolve(rootPath);
   const repositoryName = basename(root);
   const repositoryId = stableId("repository", repositoryName);
+  const readSource = await createSafeRootFileReader(root);
   const nodes = new Map<string, SemanticNode>();
   const edges = new Map<string, SemanticEdge>();
   const unresolved: SemanticGraph["unresolved"] = [];
@@ -508,8 +510,8 @@ export async function buildSemanticGraph(
     const rel = relative(root, absolutePath);
     if (isAbsolute(rel) || rel === ".." || rel.startsWith(".." + sep)) return undefined;
     try {
-      const data = await readFile(absolutePath);
-      if (data.byteLength > 512 * 1024 || data.includes(0)) return undefined;
+      const data = await readSource(path, 512 * 1024);
+      if (data.includes(0)) return undefined;
       return data.toString("utf8");
     } catch { return undefined; }
   };

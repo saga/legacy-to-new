@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, readFile } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { readFileWithinRoot } from "../storage/safe-read.js";
+
 import { readWorkspaceFile, writeWorkspaceFile } from "../storage/artifacts.js";
 import { redactSensitiveValues } from "../discovery/scanner.js";
 import { isRetryableAgentError } from "../agents/retry-policy.js";
@@ -721,17 +721,14 @@ async function readReviewInput(root: string, sourcePath: string): Promise<string
   if (sourcePath.startsWith(workspacePrefix)) {
     return readWorkspaceFile(root, sourcePath.slice(workspacePrefix.length));
   }
-  const absolute = resolve(root, sourcePath);
-  const rel = relative(resolve(root), absolute);
-  if (isAbsolute(rel) || rel === ".." || rel.startsWith(".." + sep)) {
-    throw new Error("Advisor review 输入路径越界：" + sourcePath);
-  }
-  const info = await lstat(absolute).catch((error: unknown) => {
+  try {
+    const bytes = await readFileWithinRoot(root, sourcePath, 5 * 1024 * 1024);
+    return bytes.toString("utf8");
+  } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") return undefined;
-    throw error;
-  });
-  if (!info || info.isSymbolicLink() || !info.isFile()) return undefined;
-  return readFile(absolute, "utf8");
+    throw new Error("Advisor review 输入文件读取失败 " + sourcePath + "：" +
+      (error instanceof Error ? error.message : String(error)));
+  }
 }
 
 export async function loadAdvisorReviewSnapshot(

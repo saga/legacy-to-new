@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { lstat, readFile, realpath } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { createSafeRootFileReader } from "../storage/safe-read.js";
+
 import { z } from "zod";
 import { generateStructuredOutputWithRetry } from "../agents/structured.js";
 import type { AgentProvider } from "../agents/types.js";
@@ -457,23 +457,13 @@ function makeStableUnitId(key: string): string {
 }
 
 async function readDiscoveredFile(rootPath: string, relativePath: string): Promise<Buffer> {
-  const root = await realpath(resolve(rootPath));
-  const absolute = resolve(root, relativePath);
-  const rel = relative(root, absolute);
-  if (isAbsolute(rel) || rel === ".." || rel.startsWith(".." + sep)) {
-    throw new Error("Business Function 来源路径越过仓库根目录：" + relativePath);
+  const readSource = await createSafeRootFileReader(rootPath);
+  try {
+    return await readSource(relativePath, 5 * 1024 * 1024);
+  } catch (error) {
+    throw new Error("Business Function 来源读取失败 " + relativePath + "：" +
+      (error instanceof Error ? error.message : String(error)));
   }
-  const info = await lstat(absolute);
-  if (info.isSymbolicLink() || !info.isFile()) {
-    throw new Error("Business Function 来源必须是普通文件：" + relativePath);
-  }
-  const canonical = await realpath(absolute);
-  const canonicalRelative = relative(root, canonical);
-  if (isAbsolute(canonicalRelative) || canonicalRelative === ".." ||
-      canonicalRelative.startsWith(".." + sep)) {
-    throw new Error("Business Function 来源真实路径越过仓库根目录：" + relativePath);
-  }
-  return readFile(absolute);
 }
 
 async function planUnits(

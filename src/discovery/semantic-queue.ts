@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { lstat, readFile, realpath } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { realpath } from "node:fs/promises";
+import { createSafeRootFileReader, type SafeRootFileReader } from "../storage/safe-read.js";
+import { resolve } from "node:path";
 import type { CodeEvidenceGraph, CodeEvidenceNode, CodeEvidenceEdge, EvidenceProvenance } from "./evidence-graph.js";
 import { redactSensitiveValues } from "./scanner.js";
 import { writeWorkspaceFile } from "../storage/artifacts.js";
@@ -135,21 +136,14 @@ async function readExcerpt(
   line: number,
   cache: Map<string, string[]>,
   maxSourceFilesRead: number,
+  readSource: SafeRootFileReader,
 ): Promise<SemanticSourceExcerpt | undefined> {
   if (!path || !Number.isInteger(line) || line < 1) return undefined;
   let lines = cache.get(path);
   if (!lines) {
     if (cache.size >= maxSourceFilesRead) return undefined;
     try {
-      const absolute = resolve(rootReal, path);
-      const rel = relative(rootReal, absolute);
-      if (isAbsolute(rel) || rel === ".." || rel.startsWith(".." + sep)) return undefined;
-      const info = await lstat(absolute);
-      if (info.isSymbolicLink() || !info.isFile() || info.size > 1024 * 1024) return undefined;
-      const real = await realpath(absolute);
-      const realRelative = relative(rootReal, real);
-      if (isAbsolute(realRelative) || realRelative === ".." || realRelative.startsWith(".." + sep)) return undefined;
-      const bytes = await readFile(absolute);
+      const bytes = await readSource(path, 1024 * 1024);
       if (bytes.includes(0)) return undefined;
       lines = redactSensitiveValues(bytes.toString("utf8")).split(/\r?\n/);
       cache.set(path, lines);
@@ -173,6 +167,7 @@ export async function buildSemanticAnalysisQueue(
 ): Promise<SemanticAnalysisQueue> {
   const limits = { ...DEFAULT_LIMITS, ...options };
   const rootReal = await realpath(resolve(rootPath));
+  const readSource = await createSafeRootFileReader(rootReal);
   const drafts = collectCandidates(graph);
   const selected = drafts.slice(0, limits.maxCandidates);
   const nodesById = new Map(graph.nodes.map((node) => [node.id, node]));
@@ -205,7 +200,7 @@ export async function buildSemanticAnalysisQueue(
     }
     let sourceExcerpts: SemanticSourceExcerpt[] = [];
     for (const [path, line] of [...excerptRefs.entries()].slice(0, limits.maxExcerptFiles)) {
-      const excerpt = await readExcerpt(rootReal, path, line, excerptCache, limits.maxSourceFilesRead);
+      const excerpt = await readExcerpt(rootReal, path, line, excerptCache, limits.maxSourceFilesRead, readSource);
       if (excerpt) sourceExcerpts.push(excerpt);
     }
     let packetProvenance = provenance;
