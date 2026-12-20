@@ -8,6 +8,8 @@ import type { AppConfig } from "../config.js";
 import type { AstFileResult, AstSnapshot, AstSymbol } from "../discovery/ast.js";
 import type { DiscoverySnapshot } from "../discovery/scanner.js";
 import { redactSensitiveValues } from "../discovery/scanner.js";
+import type { EntityGraph } from "../discovery/entity-graph.js";
+import type { SemanticGraph } from "../semantic/graph.js";
 import { readArtifact, readWorkspaceFile, writeWorkspaceFile } from "../storage/artifacts.js";
 
 export const BusinessFunctionItemSchema = z.object({
@@ -56,6 +58,7 @@ interface PlannedUnit {
   calls: string[];
   importSpecifiers: string[];
   dependencyIds: string[];
+  graphEvidence: Record<string, unknown>;
 }
 
 interface CachedUnit {
@@ -154,6 +157,38 @@ function callableSymbols(file: AstFileResult | undefined): AstSymbol[] {
     a.startLine - b.startLine || a.endLine - b.endLine || a.qualifiedName.localeCompare(b.qualifiedName));
 }
 
+function scopedGraphEvidence(path: string, kind: UnitKind, startLine: number | undefined, endLine: number | undefined,
+  entities: EntityGraph, semanticGraph?: SemanticGraph): Record<string, unknown> {
+  const inRange = (line: number | undefined): boolean =>
+    line === undefined || startLine === undefined || endLine === undefined || (line >= startLine && line <= endLine);
+  const entityNodes = entities.entities.filter((entity) => entity.source?.path === path &&
+    (kind === "module" || entity.source.startLine === undefined || entity.source.endLine === undefined ||
+      (entity.source.startLine <= (endLine ?? Number.MAX_SAFE_INTEGER) && entity.source.endLine >= (startLine ?? 1))));
+  const entityRelations = entities.relations.filter((relation) => relation.evidence.path === path &&
+    (kind === "module" || inRange(relation.evidence.line)));
+  const entityIds = new Set(entityNodes.map((item) => item.id));
+  for (const relation of entityRelations) { entityIds.add(relation.source); entityIds.add(relation.target); }
+  const entityIndex = new Map(entities.entities.map((item) => [item.id, item]));
+  const linkedEntities = [...entityIds].map((id) => entityIndex.get(id)).filter(Boolean);
+  if (!semanticGraph) return { entityNodes: linkedEntities, entityRelations, semanticSupplied: false };
+  const semanticNodes = semanticGraph.nodes.filter((node) => node.source?.path === path &&
+    (kind === "module" || inRange(node.source.line)));
+  const semanticEdges = semanticGraph.edges.filter((edge) => edge.evidence.path === path &&
+    (kind === "module" || inRange(edge.evidence.line)));
+  const semanticIds = new Set(semanticNodes.map((item) => item.id));
+  for (const edge of semanticEdges) { semanticIds.add(edge.source); semanticIds.add(edge.target); }
+  const semanticIndex = new Map(semanticGraph.nodes.map((item) => [item.id, item]));
+  const linkedSemanticNodes = [...semanticIds].map((id) => semanticIndex.get(id)).filter(Boolean);
+  return {
+    entityNodes: linkedEntities, entityRelations, semanticNodes: linkedSemanticNodes, semanticEdges,
+    cobolFindings: semanticGraph.cobolFindings.filter((item) => item.source.path === path &&
+      (kind === "module" || inRange(item.source.line))),
+    unresolved: semanticGraph.unresolved.filter((item) => item.path === path &&
+      (kind === "module" || inRange(item.line))),
+    semanticSupplied: true,
+  };
+}
+
 function getAstFileMap(ast: AstSnapshot): Map<string, AstFileResult> {
   return new Map(ast.files.map((file) => [file.path, file]));
 }
@@ -190,9 +225,11 @@ async function planUnits(
   rootPath: string,
   snapshot: DiscoverySnapshot,
   ast: AstSnapshot,
+  entities: EntityGraph,
+  semanticGraph?: SemanticGraph,
 ): Promise<PlannedUnit[]> {
   const astByPath = getAstFileMap(ast);
-  const raw: Array<Omit<PlannedUnit, "baseFingerprint" | "inputFingerprint" | "dependencyIds">> = [];
+  const raw: Array<Omit<PlannedUnit, "baseFingerprint" | "inputFingerprint" | "dependencyIds" | "graphEvidence">> = [];
   const moduleFingerprints = new Map<string, string>();
 
   for (const file of [...snapshot.files].sort((a, b) => a.path.localeCompare(b.path))) {
@@ -270,6 +307,7 @@ async function planUnits(
       startLine: unit.startLine, endLine: unit.endLine,
       source: unit.source, calls: unit.calls, imports: unit.importSpecifiers,
       moduleContextFingerprint: unit.moduleContextFingerprint,
+      graphEvidence: scopedGraphEvidence(unit.path, unit.kind, unit.startLine, unit.endLine, entities, semanticGraph),
     })));
   }
 
@@ -306,7 +344,8 @@ async function planUnits(
       dependencyFingerprints,
     }));
     output.push({ ...unit, baseFingerprint: baseFingerprints.get(unit.id)!, inputFingerprint,
-      dependencyIds: [...dependencyIds].sort() });
+      dependencyIds: [...dependencyIds].sort(),
+      graphEvidence: scopedGraphEvidence(unit.path, unit.kind, unit.startLine, unit.endLine, entities, semanticGraph) });
   }
   return output.sort((a, b) => a.id.localeCompare(b.id));
 }
@@ -318,7 +357,9 @@ function normalizeExtraction(
   const used = new Map<string, number>();
   const idMap = new Map<string, string>();
   const items = extraction.businessItems.map((item) => {
-    const base = slug(item.id.startsWith(unit.id + ":") ? item.id.slice(unit.id.length + 1) : item.id);
+    const rawId = item.id.startsWith(unit.id + ":") ? item.id.slice(unit.id.length + 1) : item.id;
+    const normalizedId = slug(rawId);
+    const base = normalizedId === "item" ? slug(item.title) : normalizedId;
     const count = (used.get(base) ?? 0) + 1;
     used.set(base, count);
     const stableId = unit.id + ":" + base + (count > 1 ? "-" + count : "");
@@ -406,6 +447,7 @@ async function extractUnit(
           startLine: unit.startLine, endLine: unit.endLine,
           calls: unit.calls, importSpecifiers: unit.importSpecifiers,
           dependencyIds: unit.dependencyIds,
+          graphEvidence: unit.graphEvidence,
         },
         source: excerpt,
       }),
@@ -465,12 +507,14 @@ export async function extractBusinessFunctions(
   rootPath: string,
   snapshot: DiscoverySnapshot,
   ast: AstSnapshot,
+  entities: EntityGraph,
+  semanticGraph: SemanticGraph | undefined,
   provider: AgentProvider,
   config: AppConfig,
   sourceRevision: string,
   concurrency = 3,
 ): Promise<BusinessFunctionExtractionResult> {
-  const units = await planUnits(rootPath, snapshot, ast);
+  const units = await planUnits(rootPath, snapshot, ast, entities, semanticGraph);
   const previousRaw = await readWorkspaceFile(rootPath, CACHE_DIRECTORY + "/manifest.json") ??
     await readArtifact(rootPath, "BUSINESS_FUNCTIONS.json");
   const previous = previousUnits(previousRaw);
