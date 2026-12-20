@@ -211,8 +211,14 @@ interface LineRangeIndex<T> {
   withoutLine: T[];
 }
 
+interface IntervalRangeIndex<T> {
+  byStart: Array<{ start: number; end: number; item: T }>;
+  byEnd: Array<{ start: number; end: number; item: T }>;
+  withoutRange: T[];
+}
+
 interface GraphEvidenceIndex {
-  entityNodesByPath: Map<string, LineRangeIndex<EntityGraph["entities"][number]>>;
+  entityNodesByPath: Map<string, IntervalRangeIndex<EntityGraph["entities"][number]>>;
   entityRelationsByPath: Map<string, LineRangeIndex<EntityGraph["relations"][number]>>;
   entityById: Map<string, EntityGraph["entities"][number]>;
   fileEntityIdByPath: Map<string, string>;
@@ -229,6 +235,74 @@ function addToPathIndex<T>(index: Map<string, T[]>, path: string | undefined, it
   const items = index.get(path) ?? [];
   items.push(item);
   index.set(path, items);
+}
+
+function addToIntervalIndex<T>(
+  index: Map<string, IntervalRangeIndex<T>>,
+  path: string | undefined,
+  item: T,
+  start: number | undefined,
+  end: number | undefined,
+): void {
+  if (!path) return;
+  const bucket = index.get(path) ?? { byStart: [], byEnd: [], withoutRange: [] };
+  if (typeof start === "number" && typeof end === "number" &&
+      Number.isFinite(start) && Number.isFinite(end) && end >= start) {
+    const entry = { start, end, item };
+    bucket.byStart.push(entry);
+    bucket.byEnd.push(entry);
+  } else {
+    bucket.withoutRange.push(item);
+  }
+  index.set(path, bucket);
+}
+
+function finalizeIntervalIndexes<T>(indexes: Map<string, IntervalRangeIndex<T>>): void {
+  for (const bucket of indexes.values()) {
+    bucket.byStart.sort((left, right) => left.start - right.start || left.end - right.end);
+    bucket.byEnd.sort((left, right) => left.end - right.end || left.start - right.start);
+  }
+}
+
+function queryIntervalIndex<T>(
+  indexes: Map<string, IntervalRangeIndex<T>>,
+  path: string,
+  startLine?: number,
+  endLine?: number,
+): T[] {
+  const bucket = indexes.get(path);
+  if (!bucket) return [];
+  if (startLine === undefined || endLine === undefined) {
+    return [...bucket.withoutRange, ...bucket.byStart.map((entry) => entry.item)];
+  }
+  let low = 0;
+  let high = bucket.byStart.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (bucket.byStart[middle]!.start <= endLine) low = middle + 1;
+    else high = middle;
+  }
+  const startCandidateCount = low;
+  low = 0;
+  high = bucket.byEnd.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (bucket.byEnd[middle]!.end < startLine) low = middle + 1;
+    else high = middle;
+  }
+  const firstEndCandidate = low;
+  const endCandidateCount = bucket.byEnd.length - firstEndCandidate;
+  const matches: T[] = [];
+  if (startCandidateCount <= endCandidateCount) {
+    for (const entry of bucket.byStart.slice(0, startCandidateCount)) {
+      if (entry.end >= startLine) matches.push(entry.item);
+    }
+  } else {
+    for (const entry of bucket.byEnd.slice(firstEndCandidate)) {
+      if (entry.start <= endLine) matches.push(entry.item);
+    }
+  }
+  return [...bucket.withoutRange, ...matches];
 }
 
 /** One sorted source-line index per path; unit lookups use binary search rather than rescanning the file graph. */
@@ -279,7 +353,7 @@ function queryLineIndex<T>(
 }
 
 function buildGraphEvidenceIndex(entities: EntityGraph, semanticGraph?: SemanticGraph): GraphEvidenceIndex {
-  const entityNodesByPath = new Map<string, LineRangeIndex<EntityGraph["entities"][number]>>();
+  const entityNodesByPath = new Map<string, IntervalRangeIndex<EntityGraph["entities"][number]>>();
   const entityRelationsByPath = new Map<string, LineRangeIndex<EntityGraph["relations"][number]>>();
   const entityById = new Map(entities.entities.map((item) => [item.id, item]));
   const fileEntityIdByPath = new Map(entities.entities
@@ -287,7 +361,7 @@ function buildGraphEvidenceIndex(entities: EntityGraph, semanticGraph?: Semantic
     .map((item) => [item.name, item.id]));
   const entityImportPathsByFileId = new Map<string, string[]>();
   for (const item of entities.entities) {
-    addToLineIndex(entityNodesByPath, item.source?.path, item, item.source?.startLine);
+    addToIntervalIndex(entityNodesByPath, item.source?.path, item, item.source?.startLine, item.source?.endLine);
   }
   for (const item of entities.relations) {
     addToLineIndex(entityRelationsByPath, item.evidence.path, item, item.evidence.line);
@@ -296,7 +370,7 @@ function buildGraphEvidenceIndex(entities: EntityGraph, semanticGraph?: Semantic
       if (target?.type === "file") addToPathIndex(entityImportPathsByFileId, item.source, target.name);
     }
   }
-  finalizeLineIndexes(entityNodesByPath);
+  finalizeIntervalIndexes(entityNodesByPath);
   finalizeLineIndexes(entityRelationsByPath);
 
   const semanticNodesByPath = new Map<string, LineRangeIndex<NonNullable<SemanticGraph>["nodes"][number]>>();
@@ -332,7 +406,7 @@ function scopedGraphEvidence(path: string, kind: UnitKind, startLine: number | u
   index: GraphEvidenceIndex, semanticSupplied: boolean): Record<string, unknown> {
   const inRange = (line: number | undefined): boolean =>
     line === undefined || startLine === undefined || endLine === undefined || (line >= startLine && line <= endLine);
-  const entityNodes = queryLineIndex(index.entityNodesByPath, path, startLine, endLine);
+  const entityNodes = queryIntervalIndex(index.entityNodesByPath, path, startLine, endLine);
   const entityRelations = queryLineIndex(index.entityRelationsByPath, path, startLine, endLine);
   const entityIds = new Set(entityNodes.map((item) => item.id));
   for (const relation of entityRelations) { entityIds.add(relation.source); entityIds.add(relation.target); }
