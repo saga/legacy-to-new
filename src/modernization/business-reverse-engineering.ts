@@ -96,6 +96,7 @@ const artifactManifestSchema = z.object({
     semanticEvidenceSupplied: z.boolean(),
     semanticPreAnalysisSupplied: z.boolean(),
     preAnalyzedCallSitesCompressed: z.number().int().nonnegative(),
+    preAnalyzedCallCharactersOmitted: z.number().int().nonnegative(),
   }),
   artifactDigests: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
 }).strict();
@@ -130,10 +131,13 @@ function numberedLines(content: string): string {
 
 function compactAst(ast: AstSnapshot, summarizedCallLocations: Set<string> = new Set()): Record<string, unknown> {
   let preAnalyzedCallsOmitted = 0;
+  let preAnalyzedCallCharactersOmitted = 0;
   const files = ast.files.slice(0, 350).map((file) => {
     const originalCalls = file.calls.slice(0, 40);
     const calls = originalCalls.filter((call) => !summarizedCallLocations.has(file.path + ":" + call.line));
-    preAnalyzedCallsOmitted += originalCalls.length - calls.length;
+    const removedCalls = originalCalls.filter((call) => summarizedCallLocations.has(file.path + ":" + call.line));
+    preAnalyzedCallsOmitted += removedCalls.length;
+    preAnalyzedCallCharactersOmitted += JSON.stringify(removedCalls).length;
     return {
       path: file.path, language: file.language, parser: file.parser, status: file.status,
       symbols: file.symbols.slice(0, 50), imports: file.imports.slice(0, 30),
@@ -145,7 +149,7 @@ function compactAst(ast: AstSnapshot, summarizedCallLocations: Set<string> = new
     generator: ast.generator, candidateFiles: ast.candidateFiles, analyzedFiles: ast.analyzedFiles,
     parsedFiles: ast.parsedFiles, truncated: ast.truncated, coverage: ast.coverage,
     unsupportedExtensions: ast.unsupportedExtensions, files,
-    omittedFiles: Math.max(0, ast.files.length - 350), preAnalyzedCallsOmitted,
+    omittedFiles: Math.max(0, ast.files.length - 350), preAnalyzedCallsOmitted, preAnalyzedCallCharactersOmitted,
   };
 }
 
@@ -564,6 +568,9 @@ export async function createBusinessReverseEngineeringArtifacts(
   };
   const sourceFileDigests = await digestDiscoveredFiles(rootPath, snapshot);
   const summarizedCallLocations = extractHighConfidenceCallLocations(semanticPreAnalysisRaw, ast);
+  const compactAstEvidence = compactAst(ast, summarizedCallLocations);
+  const preAnalyzedCallSitesCompressed = Number(compactAstEvidence.preAnalyzedCallsOmitted ?? 0);
+  const preAnalyzedCallCharactersOmitted = Number(compactAstEvidence.preAnalyzedCallCharactersOmitted ?? 0);
   const analysisFingerprint = sha256(JSON.stringify({ inputFingerprints, sourceFileDigests }));
   const sourceRevision = parseSourceRevision(preflight);
   const functionExtraction = await extractBusinessFunctions(
@@ -666,11 +673,11 @@ export async function createBusinessReverseEngineeringArtifacts(
       files: inventory.slice(0, 2500),
       omittedFiles: Math.max(0, inventory.length - 2500),
     },
-    ast: compactAst(ast, summarizedCallLocations),
+    ast: compactAstEvidence,
     entityGraph: compactEntities(entities),
     semanticGraph: compactSemantic(semanticGraph),
     semanticPreAnalysis: compactSemanticPreAnalysis(semanticPreAnalysisRaw),
-    preAnalysisCompression: { highConfidenceCallSitesSummarized: summarizedCallLocations.size, rawAstArtifactPreserved: true },
+    preAnalysisCompression: { highConfidenceCallSitesSummarized: preAnalyzedCallSitesCompressed, approximateCharactersRemoved: preAnalyzedCallCharactersOmitted, estimatedInputTokensSaved: Math.ceil(preAnalyzedCallCharactersOmitted / 4), rawAstArtifactPreserved: true },
     legacyHazardAudit: compactLegacyHazards(legacyHazardsRaw),
     shardPortfolio: portfolio ? JSON.parse(portfolio) : { supplied: false },
     sourceFileDigests,
@@ -880,7 +887,8 @@ export async function createBusinessReverseEngineeringArtifacts(
       omittedRelationCount: Math.max(0, entities.relations.length - 900),
       semanticEvidenceSupplied: Boolean(semanticGraph),
       semanticPreAnalysisSupplied: Boolean(semanticPreAnalysisRaw),
-      preAnalyzedCallSitesCompressed: summarizedCallLocations.size,
+      preAnalyzedCallSitesCompressed,
+      preAnalyzedCallCharactersOmitted,
     },
     artifactDigests: {
       ...Object.fromEntries(artifactNames.map((name) => [name, sha256(artifacts[name])])),
