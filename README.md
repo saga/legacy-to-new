@@ -95,5 +95,7 @@ npm run dev -- transform cpp <仓库路径> <相对源码路径> --target python
 
 项目内嵌了独立的增强 Markdown 业务逻辑解析器和 Zod IR（`src/business-logic/`），用于把 COBOL、C++ 等源码反向工程的业务语义保存为可审查、可追踪的 `BUSINESS_LOGIC.md`。它区分 Claim、Evidence 和人工 Review；LLM 输出不能自行标记为 confirmed，代码生成前必须通过结构门禁。实现仅使用项目现有的 Zod，不依赖 `common-agent-lib` 或 `@saga/markdown-business-logic`。详见 [业务逻辑规格设计](docs/business-logic-specification.md)。
 
+业务反向工程对 1:1 保真转换、业务重写和混合现代化一律强制。除 `BUSINESS_LOGIC.md` 外，还必须交付 `BUSINESS_CONTEXT.md`、`BUSINESS_TRACEABILITY.json`、`BUSINESS_SCENARIOS.md` 和 `BUSINESS_GAPS.md`；不能因为暂不重写业务而跳过。当前 CLI 尚未接入完整的业务反向工程和审批门禁，现有 assess / plan / transform 流程不能被视为已满足完整要求。详见 [ADR-0010](docs/adr/0010-mandatory-business-reverse-engineering.md)。
+
 
 C++ 工程如有 compile_commands.json，可先运行 npm run dev -- cpp-semantic <仓库> <翻译单元.cpp...> 生成 Clang 语义证据。transform cpp 会在发现根目录编译数据库时自动执行 Clang 检查；无数据库时只运行受限 Tree-sitter 试点，不具备编译器级语义证明。
