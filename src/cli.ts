@@ -478,7 +478,7 @@ async function rerunAdvisorReview(root: string, stage: AdvisorReviewStage): Prom
   const names: Record<AdvisorReviewStage, string[]> = {
     business: [
       "BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
-      "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_ARTIFACTS.json",
+      "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_ARTIFACTS.json", "LEGACY_HAZARDS.json",
       "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json",
     ],
     assessment: [
@@ -558,7 +558,14 @@ async function runBusinessReverseEngineering(
         "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_ARTIFACTS.json",
         "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
     await startTask(state, step.id);
-    console.log("正在从固定版本的源码、静态图和可用语义证据恢复 AS-IS 业务行为...");
+    const hazards = await analyzeLegacyHazards(root, snapshot, ast, entities, semanticGraph);
+    await logger.emit("legacy.hazards.generated", {
+      findings: hazards.summary.findings,
+      byCategory: hazards.summary.byCategory,
+      coverage: hazards.coverage,
+      artifact: ".legacy-modernization/LEGACY_HAZARDS.json",
+    }, hazards.summary.findings ? "warn" : "info");
+    console.log("正在从固定版本的源码、静态图、遗留风险审计和可用语义证据恢复 AS-IS 业务行为...");
     const result = await createBusinessReverseEngineeringArtifacts(
       root, snapshot, ast, entities, execution.provider, stageConfig, semanticGraph,
     );
@@ -581,13 +588,6 @@ async function runBusinessReverseEngineering(
     );
     await markCheckDone(state, step.id, "preservation-exceptions-register-written",
       [".legacy-modernization/PRESERVATION_EXCEPTIONS.json"]);
-    const hazards = await analyzeLegacyHazards(root, snapshot, ast, entities, semanticGraph);
-    await logger.emit("legacy.hazards.generated", {
-      findings: hazards.summary.findings,
-      byCategory: hazards.summary.byCategory,
-      coverage: hazards.coverage,
-      artifact: ".legacy-modernization/LEGACY_HAZARDS.json",
-    }, hazards.summary.findings ? "warn" : "info");
     const audit = await refreshBehaviorAuditRegisters(root);
     await markCheckDone(state, step.id, "risk-register-written", [audit.riskPath, ".legacy-modernization/LEGACY_HAZARDS.json"]);
     await markCheckDone(state, step.id, "uncertainty-register-written", [audit.uncertaintyPath]);
