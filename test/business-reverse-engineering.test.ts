@@ -448,3 +448,33 @@ test("超长 Business Function 单元重复运行仍保持 partial，不会被�
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+test("超长多行模块上下文按行边界拆分为独立可复用单元", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-business-functions-split-"));
+  try {
+    await prepareWorkspace(root);
+    const largePath = join(root, "src", "large.cbl");
+    const source = Array.from({ length: 3_200 }, (_item, index) =>
+      "DISPLAY 'RECORD-" + String(index).padStart(5, "0") + "'.").join("\n") + "\n";
+    await writeFile(largePath, source, "utf8");
+    const large = await stat(largePath);
+    const snapshot = await makeSnapshot(root);
+    snapshot.files.push({
+      path: "src/large.cbl", extension: ".cbl", language: "COBOL",
+      sizeBytes: large.size, modifiedAtMs: large.mtimeMs,
+    });
+    snapshot.totalFiles = snapshot.files.length;
+    snapshot.languageCounts = { COBOL: 2, Markdown: 1 };
+    const result = await createBusinessReverseEngineeringArtifacts(
+      root, snapshot, makeAst(), makeEntities(), makeProvider(makeJsonOutput()),
+      { provider: "tencent", model: "test-model", timeoutMs: 10_000 },
+    );
+    const splitUnits = result.functionManifest.units.filter((unit) => unit.path === "src/large.cbl");
+    assert.ok(splitUnits.length >= 2);
+    assert.equal(result.functionManifest.stats.skippedLarge, 0);
+    assert.ok(splitUnits.every((unit) => /#segment-\\d+$/.test(unit.key)));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
