@@ -147,6 +147,13 @@ export function buildClangAstArguments(command: CompilationCommand): string[] {
       continue;
     }
     if (noOutputOptions.has(arg) || arg === "-fcolor-diagnostics" || arg.startsWith("-fdiagnostics-color=")) continue;
+    if (arg === "-mllvm") {
+      const next = input[index + 1];
+      if (next && (next === "-load" || next.startsWith("-load=") ||
+          next === "-load-pass-plugin" || next.startsWith("-load-pass-plugin="))) {
+        throw new Error("编译命令通过 -mllvm 加载 LLVM 插件，语义分析拒绝执行");
+      }
+    }
     if (arg.startsWith("@")) {
       throw new Error("编译命令使用响应文件 " + arg + "；为避免隐藏参数执行，Clang 语义分析拒绝该命令");
     }

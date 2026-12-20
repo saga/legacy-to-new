@@ -20,6 +20,10 @@ export function resolveLocalWorkBuddyConfig(
   return { url, token, context };
 }
 
+const MAX_WORKBUDDY_RESPONSE_CHARS = 4 * 1024 * 1024;
+const MAX_WORKBUDDY_EVENT_CHARS = 5 * 1024 * 1024;
+const MAX_WORKBUDDY_BUFFER_CHARS = 5 * 1024 * 1024;
+
 interface RawUsage {
   prompt_tokens?: number;
   completion_tokens?: number;
@@ -123,7 +127,7 @@ export async function generateViaLocalWorkBuddy(
       throw new Error("WorkBuddy 本地模型代理返回了空响应体");
     }
 
-    const reader = response.body.getReader();
+    reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
     let content = "";
@@ -133,12 +137,18 @@ export async function generateViaLocalWorkBuddy(
     let usage: AgentUsage | undefined;
     let eventId: string | undefined;
     let eventData: string[] = [];
+    let eventDataChars = 0;
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
 
     const dispatchEvent = (): void => {
       if (eventId && !requestId) requestId = eventId;
       const payload = eventData.join("\n");
       eventId = undefined;
       eventData = [];
+      eventDataChars = 0;
+      if (payload.length > MAX_WORKBUDDY_EVENT_CHARS) {
+        throw new Error("WorkBuddy 本地模型代理单个 SSE 事件超过大小上限");
+      }
       if (!payload) return;
       if (payload.trim() === "[DONE]") {
         finished = true;
@@ -161,7 +171,12 @@ export async function generateViaLocalWorkBuddy(
       if (mappedUsage) usage = { ...usage, ...mappedUsage };
       const choice = chunk.choices?.[0];
       const delta = choice?.delta?.content ?? choice?.message?.content ?? "";
-      if (typeof delta === "string" && delta) content += delta;
+      if (typeof delta === "string" && delta) {
+        content += delta;
+        if (content.length > MAX_WORKBUDDY_RESPONSE_CHARS) {
+          throw new Error("WorkBuddy 本地模型代理输出超过字符上限（" + MAX_WORKBUDDY_RESPONSE_CHARS + "）");
+        }
+      }
     };
 
     const consumeLine = (rawLine: string): void => {
@@ -179,6 +194,10 @@ export async function generateViaLocalWorkBuddy(
         eventId = value;
         if (value && !requestId) requestId = value;
       } else if (field === "data") {
+        eventDataChars += value.length;
+        if (eventDataChars > MAX_WORKBUDDY_EVENT_CHARS) {
+          throw new Error("WorkBuddy 本地模型代理单个 SSE 事件超过大小上限");
+        }
         eventData.push(value);
       }
     };
@@ -187,6 +206,9 @@ export async function generateViaLocalWorkBuddy(
       const { value, done } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
+      if (buffer.length > MAX_WORKBUDDY_BUFFER_CHARS) {
+        throw new Error("WorkBuddy 本地模型代理 SSE 行缓存超过大小上限");
+      }
       let newline = buffer.indexOf("\n");
       while (newline >= 0) {
         consumeLine(buffer.slice(0, newline));
@@ -212,6 +234,8 @@ export async function generateViaLocalWorkBuddy(
       ...(usage ? { usage } : {}),
     };
   } catch (error) {
+    controller.abort();
+    await reader?.cancel().catch(() => undefined);
     if (timedOut) {
       throw new Error("WorkBuddy 本地模型代理请求超时（" + options.timeoutMs + "ms）");
     }

@@ -145,3 +145,19 @@ test("本地 WorkBuddy 代理空响应被拒绝", async () => {
     );
   });
 });
+
+test("本地 WorkBuddy 代理拒绝无限增长的流式模型输出", async () => {
+  await withServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    const oversized = "x".repeat(4 * 1024 * 1024 + 1);
+    res.end("data: " + JSON.stringify({ choices: [{ delta: { content: oversized } }] }) + "\n\ndata: [DONE]\n\n");
+  }, async (url) => {
+    await assert.rejects(
+      generateViaLocalWorkBuddy({
+        prompt: "hi", systemPrompt: "sys", model: "hy4flash",
+        cwd: process.cwd(), timeoutMs: 20_000,
+      }, { url, token: "t", context: "c" }, { model: "hy4flash", timeoutMs: 20_000 }),
+      /超过字符上限|SSE 行缓存超过大小上限|单个 SSE 事件超过大小上限/,
+    );
+  });
+});

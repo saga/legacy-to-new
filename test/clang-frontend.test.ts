@@ -83,4 +83,7 @@ test("Clang 命令拒绝插件和响应文件，不执行编译数据库中的 S
   assert.throws(() => buildClangAstArguments({
     ...base, arguments: ["g++", "-Xclang", "-fpass-plugin=malicious.so", "/repo/a.cpp"],
   }), /-Xclang 加载插件/);
+  assert.throws(() => buildClangAstArguments({
+    ...base, arguments: ["g++", "-mllvm", "-load=malicious.so", "/repo/a.cpp"],
+  }), /-mllvm 加载 LLVM 插件/);
 });
