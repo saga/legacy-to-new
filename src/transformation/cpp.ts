@@ -7,9 +7,9 @@ import {
 export type CppTargetLanguage = "java" | "python";
 
 export interface CppTargetOptions {
-  packageName?: string;
-  moduleName?: string;
-  typeMappings?: Record<string, string>;
+  packageName?: string | undefined;
+  moduleName?: string | undefined;
+  typeMappings?: Record<string, string> | undefined;
 }
 
 interface ParsedCppField {
