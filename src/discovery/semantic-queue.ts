@@ -67,6 +67,7 @@ interface SemanticQueueLimits {
   maxRelatedNodes: number;
   maxRelatedEdges: number;
   maxExcerptFiles: number;
+  maxSourceFilesRead: number;
   maxPacketCharacters: number;
   maxTotalCharacters: number;
 }
@@ -74,7 +75,8 @@ const DEFAULT_LIMITS: SemanticQueueLimits = {
   maxCandidates: 500,
   maxRelatedNodes: 12,
   maxRelatedEdges: 16,
-  maxExcerptFiles: 2,
+  maxExcerptFiles: 1,
+  maxSourceFilesRead: 64,
   maxPacketCharacters: 12_000,
   maxTotalCharacters: 1_500_000,
 };
@@ -131,16 +133,18 @@ async function readExcerpt(
   path: string,
   line: number,
   cache: Map<string, string[]>,
+  maxSourceFilesRead: number,
 ): Promise<SemanticSourceExcerpt | undefined> {
   if (!path || !Number.isInteger(line) || line < 1) return undefined;
   let lines = cache.get(path);
   if (!lines) {
+    if (cache.size >= maxSourceFilesRead) return undefined;
     try {
       const absolute = resolve(rootReal, path);
       const rel = relative(rootReal, absolute);
       if (isAbsolute(rel) || rel === ".." || rel.startsWith(".." + sep)) return undefined;
       const info = await lstat(absolute);
-      if (info.isSymbolicLink() || !info.isFile() || info.size > 2 * 1024 * 1024) return undefined;
+      if (info.isSymbolicLink() || !info.isFile() || info.size > 1024 * 1024) return undefined;
       const real = await realpath(absolute);
       const realRelative = relative(rootReal, real);
       if (isAbsolute(realRelative) || realRelative === ".." || realRelative.startsWith(".." + sep)) return undefined;
@@ -200,7 +204,7 @@ export async function buildSemanticAnalysisQueue(
     }
     let sourceExcerpts: SemanticSourceExcerpt[] = [];
     for (const [path, line] of [...excerptRefs.entries()].slice(0, limits.maxExcerptFiles)) {
-      const excerpt = await readExcerpt(rootReal, path, line, excerptCache);
+      const excerpt = await readExcerpt(rootReal, path, line, excerptCache, limits.maxSourceFilesRead);
       if (excerpt) sourceExcerpts.push(excerpt);
     }
     let characterCount = JSON.stringify({
@@ -211,14 +215,21 @@ export async function buildSemanticAnalysisQueue(
       nodes = nodes.filter((node) => draft.nodeIds.includes(node.id));
       sourceExcerpts = sourceExcerpts.slice(0, 1).map((item) => ({ ...item, content: item.content.slice(0, 1_200) }));
       characterCount = JSON.stringify({
-        question: draft.question, nodes, edges, provenance, sourceExcerpts,
+        question: draft.question, nodes, edges, provenance: draft.provenance.slice(0, 8), sourceExcerpts,
       }).length;
+      if (characterCount > limits.maxPacketCharacters) {
+        sourceExcerpts = [];
+        characterCount = JSON.stringify({
+          question: draft.question, nodes, edges, provenance: draft.provenance.slice(0, 4),
+        }).length;
+      }
     }
     if (totalCharacters + characterCount > limits.maxTotalCharacters) break;
     packets.push({
       id: draft.id, kind: draft.kind, question: draft.question,
       nodeIds: nodes.map((node) => node.id), edgeIds: edges.map((edge) => edge.id),
-      nodes, edges, provenance, sourceExcerpts,
+      nodes, edges, provenance: characterCount > limits.maxPacketCharacters ? draft.provenance.slice(0, 4) : provenance,
+      sourceExcerpts,
       characterCount, estimatedInputTokens: Math.ceil(characterCount / 4),
     });
     totalCharacters += characterCount;
