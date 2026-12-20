@@ -19,3 +19,4 @@
 | [ADR-0011](0011-renovate-before-replatform.md) | 以当前稳定生产行为为保真基线；先翻新、稳定，再独立 re-platform | 已接受 |
 
 | [ADR-0012](0012-concurrency-audit-and-advisor-review.md) | 单工作区 single-writer、长任务 lease、风险与不确定性登记、Advisor multiple-eyes review | 已接受 |
+| [ADR-0013](0013-versioned-behavior-baselines.md) | 版本化、不可覆盖的行为基线与哈希差异比较 | 已接受 |
