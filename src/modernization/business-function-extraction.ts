@@ -37,8 +37,8 @@ const extractionSchema = z.object({
   businessItems: z.array(BusinessFunctionItemSchema).max(40),
 }).strict();
 
-const MAX_EXTRACTION_BATCH_UNITS = 4;
-const MAX_EXTRACTION_BATCH_CHARS = 72_000;
+const MAX_EXTRACTION_BATCH_UNITS = 8;
+const MAX_EXTRACTION_BATCH_CHARS = 96_000;
 const batchExtractionSchema = z.object({
   results: z.array(z.object({
     unitId: z.string().regex(/^BF-[a-f0-9]{18}$/),

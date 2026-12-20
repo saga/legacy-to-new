@@ -8,6 +8,9 @@ import { API, ModuleKind } from "typescript/sync";
 const grammarDirectory = resolve("src/parsers/cobol");
 const grammarSource = resolve(grammarDirectory, "grammar.ts");
 const grammarFile = resolve(grammarDirectory, "grammar.js");
+// 临时标记为 CommonJS，供 tree-sitter CLI 以 require 加载 grammar.js；构建结束即删除，
+// 避免 tsc 在 NodeNext 下把该目录内的 source.ts 等文件误编译为 CommonJS。
+const grammarPackageFile = resolve(grammarDirectory, "package.json");
 const metadataFile = resolve(grammarDirectory, "tree-sitter.json");
 const generatedParser = resolve(grammarDirectory, "src/parser.c");
 const wasmFile = resolve(grammarDirectory, "tree-sitter-cobol.wasm");
@@ -61,6 +64,7 @@ async function main(): Promise<void> {
   const diagnostics = transpiled.diagnostics ?? [];
   if (diagnostics.length) throw new Error("COBOL 语法 TypeScript 转译失败：" + JSON.stringify(diagnostics));
   await writeFile(grammarFile, transpiled.outputText, "utf8");
+  await writeFile(grammarPackageFile, JSON.stringify({ private: true, type: "commonjs" }, null, 2) + "\n", "utf8");
   try {
     const [grammarInfo, metadataInfo, wasmInfo] = await Promise.all([
       stat(grammarSource), stat(metadataFile), existsSync(wasmFile) ? stat(wasmFile) : Promise.resolve(undefined),
@@ -74,6 +78,7 @@ async function main(): Promise<void> {
     await buildCppGrammar();
   } finally {
     await unlink(grammarFile).catch(() => undefined);
+    await unlink(grammarPackageFile).catch(() => undefined);
   }
 }
 

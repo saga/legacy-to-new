@@ -413,6 +413,23 @@ function parseImports(root: SyntaxNode, grammar: string): AstImport[] {
   return imports;
 }
 
+/** COBOL 段落符号只覆盖标题行；业务单元需要覆盖到下一个段落/文件末尾的实际语句体。 */
+function extendCobolParagraphRanges(symbols: AstSymbol[], source: string): AstSymbol[] {
+  const paragraphs = symbols
+    .map((symbol, index) => ({ symbol, index }))
+    .filter((item) => item.symbol.kind === "function")
+    .sort((left, right) => left.symbol.startLine - right.symbol.startLine);
+  if (!paragraphs.length) return symbols;
+  const totalLines = source.split(/\r?\n/).length;
+  const result = symbols.map((symbol) => ({ ...symbol }));
+  for (let index = 0; index < paragraphs.length; index += 1) {
+    const current = result[paragraphs[index]!.index]!;
+    const nextStart = paragraphs[index + 1]?.symbol.startLine;
+    current.endLine = Math.max(current.startLine, (nextStart ? nextStart - 1 : totalLines));
+  }
+  return result;
+}
+
 function parseFile(filePath: string, grammar: string, source: string, bundle: ParserBundle): AstFileResult {
   const tree = bundle.parser.parse(source);
   if (!tree) {
@@ -437,12 +454,13 @@ function parseFile(filePath: string, grammar: string, source: string, bundle: Pa
       ...(bundle.queryWarning ? [bundle.queryWarning] : []),
       ...tags.diagnostics,
     ].slice(0, MAX_DIAGNOSTICS_PER_FILE);
+    const symbols = grammar === "cobol" ? extendCobolParagraphRanges(tags.symbols, source) : tags.symbols;
     return {
       path: filePath,
       parser: "tree-sitter",
       language: grammar,
       status: root.hasError ? "syntax_error" : "parsed",
-      symbols: tags.symbols,
+      symbols,
       imports: parseImports(root, grammar),
       calls: tags.calls,
       diagnostics,

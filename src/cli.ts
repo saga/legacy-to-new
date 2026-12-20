@@ -484,12 +484,10 @@ async function rerunAdvisorReview(root: string, stage: AdvisorReviewStage): Prom
     assessment: [
       "ASSESSMENT.md", "BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md",
       "BUSINESS_TRACEABILITY.json", "BUSINESS_GAPS.md", "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json",
-      "PRESERVATION_EXCEPTIONS.json",
     ],
     plan: [
       "MODERNIZATION_BRIEF.md", "ASSESSMENT.md", "BUSINESS_LOGIC.md",
       "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json",
-      "PRESERVATION_EXCEPTIONS.json",
     ],
     transform: [],
   };
@@ -909,7 +907,7 @@ async function runTransform(
   if (isCobol && sourceArguments.length !== 1) throw new Error("当前 COBOL 试点一次只接受一个程序文件。");
   const sourceUnits: Array<{ path: string; source: string }> = [];
   const cppExtensions = [".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"];
-  const cobolExtensions = [".cbl", ".cob", ".cobol"];
+  const cobolExtensions = [".cbl", ".cob", ".cobol", ".cpy"];
   for (const sourceArgument of sourceArguments) {
     const absoluteSource = resolve(root, sourceArgument);
     const sourcePath = relative(root, absoluteSource);
@@ -920,7 +918,7 @@ async function runTransform(
     const scanned = snapshot.files.find((file) => file.path === normalizedPath);
     if (!scanned || !(isCobol ? cobolExtensions : cppExtensions).includes(scanned.extension)) {
       throw new Error(isCobol
-        ? "转换源文件必须是已清点的 COBOL 程序文件；Copybook 暂不支持单独转换。"
+        ? "转换源文件必须是已清点的 COBOL 程序或 Copybook 文件（.cbl/.cob/.cobol/.cpy）：" + normalizedPath
         : "转换源文件必须是已清点的 C++ 源码文件（.cc/.cpp/.cxx/.hpp/.hh/.hxx）：" + normalizedPath);
     }
     sourceUnits.push({ path: normalizedPath, source: await readFile(absoluteSource, "utf8") });

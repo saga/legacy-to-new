@@ -3,7 +3,7 @@ import { lstat, readFile, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { generateStructuredOutput } from "../agents/structured.js";
-import type { AgentProvider } from "../agents/types.js";
+import type { AgentProvider, TextGenerationRequest } from "../agents/types.js";
 import type { AppConfig } from "../config.js";
 import { parseAndValidateBusinessLogic } from "../business-logic/index.js";
 import type { AstSnapshot } from "../discovery/ast.js";
@@ -614,12 +614,39 @@ export async function createBusinessReverseEngineeringArtifacts(
     timeoutMs: config.timeoutMs,
   };
 
-  const generated = await generateStructuredOutput(
+  let generated = await generateStructuredOutput(
     provider,
     request,
     businessExtractionSchema,
     "legacy-business-reverse-engineering",
   );
+  const knownPaths = new Set(snapshot.files.map((file) => file.path));
+  const unknownPaths = (data: typeof generated.data): string[] => {
+    const paths = new Set<string>();
+    for (const classification of data.sourceClassifications) paths.add(classification.path);
+    for (const item of data.businessItems) for (const reference of item.sourceRefs) paths.add(reference.path);
+    return [...paths].filter((path) => !knownPaths.has(path));
+  };
+  const invalidPaths = unknownPaths(generated.data);
+  if (invalidPaths.length) {
+    // 路径合法性属于结构化 Schema 之外的语义校验；给出明确反馈并允许一次修复，
+    // 避免因模型把目录写成文件路径而让已完成的函数级抽取结果整轮作废。
+    const repairRequest: TextGenerationRequest = {
+      ...request,
+      prompt: [
+        request.prompt,
+        "上一次输出引用了不在清点清单中的路径，已被拒绝：",
+        invalidPaths.slice(0, 20).join("、"),
+        "sourceClassifications[].path 与 businessItems[].sourceRefs[].path 必须是 inventory.files 中列出的确切文件路径（区分大小写，不能是目录，不能以 / 结尾）。请重新输出完整 JSON，并为每个真实文件给出分类。",
+      ].join("\n\n"),
+    };
+    generated = await generateStructuredOutput(
+      provider,
+      repairRequest,
+      businessExtractionSchema,
+      "legacy-business-reverse-engineering",
+    );
+  }
   await assertBusinessEvidenceUnchanged(rootPath, snapshot, inputFingerprints, sourceFileDigests, intent, preflight);
   const extraction = {
     ...generated.data,
@@ -631,7 +658,6 @@ export async function createBusinessReverseEngineeringArtifacts(
     }),
   };
 
-  const knownPaths = new Set(snapshot.files.map((file) => file.path));
   for (const item of extraction.businessItems) {
     for (const reference of item.sourceRefs) {
       if (!knownPaths.has(reference.path)) {

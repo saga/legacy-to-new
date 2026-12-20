@@ -1,4 +1,5 @@
 import type { ProviderId } from "./agents/types.js";
+import { resolveLocalWorkBuddyConfig } from "./agents/workbuddy-local.js";
 import { AppConfigSchema, ConfigOverridesSchema, type AppConfig, type ConfigOverrides } from "./contracts/index.js";
 
 export type { AppConfig, ConfigOverrides } from "./contracts/index.js";
@@ -7,6 +8,11 @@ function parseProvider(value: string | undefined): ProviderId {
   const normalized = (value ?? "copilot").trim().toLowerCase();
   if (normalized === "copilot" || normalized === "tencent") return normalized;
   throw new Error("AI_PROVIDER 必须是 'copilot' 或 'tencent'；当前值：" + normalized);
+}
+
+// 宿主注入本地模型代理时默认走 tencent 提供方；否则默认 copilot。
+function defaultProvider(): ProviderId {
+  return resolveLocalWorkBuddyConfig() ? "tencent" : "copilot";
 }
 
 function parseTimeout(value: string | undefined, override?: number): number {
@@ -19,7 +25,7 @@ function parseTimeout(value: string | undefined, override?: number): number {
 
 export function loadConfig(overrides: ConfigOverrides = {}): AppConfig {
   const checkedOverrides = ConfigOverridesSchema.parse(overrides);
-  const provider = parseProvider(checkedOverrides.provider ?? process.env.AI_PROVIDER);
+  const provider = parseProvider(checkedOverrides.provider ?? process.env.AI_PROVIDER ?? defaultProvider());
   const sharedModel = checkedOverrides.model?.trim() || process.env.AI_MODEL?.trim();
   const providerModel = provider === "copilot"
     ? process.env.COPILOT_MODEL?.trim()

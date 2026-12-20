@@ -73,3 +73,83 @@ test("固定格式预处理保留位置并清空第 73 至 80 列识别区", () 
   assert.equal(prepared.slice(72, 80), "        ");
   assert.equal(prepared.split("\n").length, 2);
 });
+
+test("固定格式续行合并到上一行并保持行数", () => {
+  const source = "000100     01  WS-TEXT PIC X(20) VALUE 'HELLO\n000200-        'WORLD'.\n";
+  const prepared = prepareCobolSource(source);
+  const lines = prepared.split("\n");
+  assert.equal(lines.length, 3, "续行预处理不应改变行数");
+  assert.ok(lines[0]?.includes("'HELLOWORLD'."), "续行文本应合并进上一行的字面量：" + lines[0]);
+  assert.equal(lines[1], " ".repeat(lines[1]?.length ?? 0), "续行占位行应清空");
+});
+
+test("Area A 段落标题带标记，语句与保留字不被误判为段落", () => {
+  const source = [
+    "       PROCEDURE DIVISION.",
+    "       MAIN-PARA.",
+    "           EXIT.",
+    "       END-PARA.",
+    "",
+  ].join("\n");
+  const lines = prepareCobolSource(source).split("\n");
+  assert.ok(lines[1]?.startsWith("~"), "段落标题应带段落标记：" + lines[1]);
+  assert.ok(lines[2]?.startsWith(" "), "EXIT 语句不应被标记为段落：" + lines[2]);
+  assert.ok(lines[3]?.startsWith("~"), "END-PARA 是合法段落名：" + lines[3]);
+});
+
+test("重写后的 COBOL 语法可解析 PERFORM THRU、EVALUATE、引用修饰与 EXIT 段落", {
+  skip: !existsSync(grammarPath),
+}, async () => {
+  await Parser.init();
+  const language = await Language.load(grammarPath);
+  const parser = new Parser();
+  parser.setLanguage(language);
+  const query = new Query(language, await readFile(tagsPath, "utf8"));
+  const source = [
+    "       IDENTIFICATION DIVISION.",
+    "       PROGRAM-ID. SAMPLE.",
+    "       DATA DIVISION.",
+    "       WORKING-STORAGE SECTION.",
+    "       01  WS-REC.",
+    "           05  WS-NAME     PIC X(10) VALUE ALL '*'.",
+    "           05  WS-AMT      PIC S9(7)V99 COMP-3.",
+    "       PROCEDURE DIVISION.",
+    "       MAIN-PARA.",
+    "           PERFORM SUB-PARA THRU SUB-PARA-END",
+    "           EVALUATE WS-NAME",
+    "               WHEN 'A'",
+    "                   MOVE 'B' TO WS-NAME",
+    "               WHEN OTHER",
+    "                   CONTINUE",
+    "           END-EVALUATE",
+    "           IF WS-AMT > 0",
+    "               DISPLAY WS-NAME(1:3)",
+    "           END-IF",
+    "           CALL 'SUBPROG' USING WS-REC",
+    "           GOBACK.",
+    "       SUB-PARA.",
+    "           EXIT.",
+    "       SUB-PARA-END.",
+    "           EXIT.",
+    "",
+  ].join("\n");
+  try {
+    const tree = parser.parse(prepareCobolSource(source));
+    assert.ok(tree);
+    try {
+      assert.equal(tree.rootNode.hasError, false, "样例不应包含语法错误：" + tree.rootNode.toString());
+      const functions = query.matches(tree.rootNode)
+        .flatMap((match) => match.captures)
+        .filter((capture) => capture.name === "definition.function")
+        .map((capture) => capture.node.text.replace(/^[~^]\s*/, "").trim());
+      assert.deepEqual(functions, ["MAIN-PARA", "SUB-PARA", "SUB-PARA-END"]);
+      const captures = query.matches(tree.rootNode).flatMap((match) => match.captures.map((capture) => capture.name));
+      assert.ok(captures.includes("reference.call"), "应识别 CALL 引用");
+    } finally {
+      tree.delete();
+    }
+  } finally {
+    query.delete();
+    parser.delete();
+  }
+});
