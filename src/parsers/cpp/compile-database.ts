@@ -155,7 +155,10 @@ export function buildClangAstArguments(command: CompilationCommand): string[] {
     }
     if (arg === "-Xclang") {
       const next = input[index + 1];
-      if (next && (dangerousExact.has(next) || next.startsWith("-load") || next.startsWith("-plugin"))) {
+      if (next && (
+        dangerousExact.has(next) || next.startsWith("-load") ||
+        next.startsWith("-plugin") || next.startsWith("-fplugin")
+      )) {
         throw new Error("编译命令通过 -Xclang 加载插件，语义分析拒绝执行");
       }
       if (next?.startsWith("-ast-dump")) {
