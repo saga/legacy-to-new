@@ -224,6 +224,13 @@ interface GraphEvidenceIndex {
   unresolvedByPath: Map<string, LineRangeIndex<NonNullable<SemanticGraph>["unresolved"][number]>>;
 }
 
+function addToPathIndex<T>(index: Map<string, T[]>, path: string | undefined, item: T): void {
+  if (!path) return;
+  const items = index.get(path) ?? [];
+  items.push(item);
+  index.set(path, items);
+}
+
 /** One sorted source-line index per path; unit lookups use binary search rather than rescanning the file graph. */
 function addToLineIndex<T>(
   index: Map<string, LineRangeIndex<T>>,
