@@ -61,7 +61,7 @@
 - [x] D-02 已为候选构建有界 evidence packet，包含局部节点/关系、来源行号、脱敏源码片段和未知项；单包 12k 字符、队列 1.5M 字符上限，并批量送入 economy pre-analysis；尚未纳入完整静态规则报告。
 - [x] D-03 已将 `semantic.pre-analysis` 路由到独立 `economy` profile，可通过 `COPILOT_MODEL_ECONOMY` / `TENCENT_MODEL_ECONOMY` 或 `agent-routing.json` 指定 Haiku/Luna 等低成本模型；使用严格 Zod schema 批量分类候选。
 - [~] D-04 pre-analysis 输出已校验 nodeId/edgeId/source path+line 必须来自对应 packet；非法引用降级为 failed，不写入缓存。Business Artifact Manifest 已绑定 pre-analysis artifact digest；跨 packet 结果和业务 Claim 引用校验仍待完善。
-- [~] D-05 每个 packet 已计算 `requiresStrongReview`；unsupported/ambiguous/conflict/unknown、低置信度和失败项会进入升级候选，并以压缩摘要交给 Business Advisor。跳过项保留 pending，不会全部升级。尚未实现独立 strong-model 二次判断和跨模块风险聚合。
+- [~] D-05 每个 packet 已计算 `requiresStrongReview`；unsupported/ambiguous/conflict/unknown、非 high 置信度和失败项会进入升级候选，并以压缩摘要交给 Business Advisor。跳过项保留 pending，不会全部升级。尚未实现独立 strong-model 二次判断和跨模块风险聚合。
 - [~] D-06 已按 packet 内容 hash + prompt version + provider/model 建立持久缓存；重复执行跳过命中 packet。缓存清理策略、跨版本迁移和并发 lease 仍待补齐。
 - [~] D-07 单批模型失败、schema/引用校验失败时记录 failed/unknown，不阻断 business 流程；当前批次内其它 packet 仍独立记录。
 - [~] D-08 pre-analysis prompt 明确只做静态候选分类，不复述 AST、不重做静态检查、不确认生产事实；Business synthesis 仅压缩有精确引用的 high-confidence supported 调用摘要，原始图 artifact 保留。强模型升级策略仍待实现。
@@ -87,7 +87,7 @@ SEMANTIC_PREANALYSIS_ENABLED=false
 ## E. Token 与模型成本治理
 
 - [~] E-01 semantic pre-analysis 已记录模型、任务、真实 usage（若 provider 返回）、字符/4 估算、repair 次数、缓存命中和 packet cache key；尚未统一覆盖全部模型调用与费用估算。
-- [~] E-02 Business Function 抽取已有按图子集和局部源码上下文；Business 全局 synthesis 现会把 high-confidence supported 且有精确引用的调用点从 AST 摘要压缩为 economy 摘要，原始 AST 不变。尚未对 function-level prompt 做同类压缩，也未比较 token/function。
+- [~] E-02 Business Function 抽取已有按图子集和局部源码上下文；Business 全局 synthesis 会把 high-confidence supported 且有精确引用的调用点从 AST 摘要压缩为 economy 摘要，并记录压缩字符数/4 估算，原始 AST 不变。尚未对 function-level prompt 做同类压缩，也未比较 token/function。
 - [~] E-03 semantic pre-analysis 已按最多 8 个 packet/批和 28k 输入字符预算批处理；单包/总队列预算由 deterministic queue 限制。
 - [ ] E-04 强模型升级必须记录原因：cross-module、low-confidence、conflict、high-risk、unsupported-language 或 reviewer challenge。
 - [ ] E-05 通过相同固定语料进行 A/B：现有流程 vs 静态图+Haiku；比较 Claim precision/recall、未解析率、人工修正量、输入/输出 token、总成本和耗时。
