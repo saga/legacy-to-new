@@ -23,6 +23,8 @@ interface AuditEntry extends JsonRecord {
   disposition: string;
 }
 
+type AuditEntryCandidate = { id: string } & JsonRecord;
+
 function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
@@ -44,7 +46,7 @@ function evidenceFingerprint(value: unknown): string {
 }
 
 function preserveEntry(
-  candidate: Omit<AuditEntry, "history" | "status" | "disposition" | "evidenceFingerprint">,
+  candidate: AuditEntryCandidate,
   previous: AuditEntry | undefined,
 ): AuditEntry {
   const fingerprint = evidenceFingerprint(candidate);
@@ -68,7 +70,7 @@ function preserveEntry(
     sourceNoLongerDetected: false,
     evidenceFingerprint: fingerprint,
     history,
-  };
+  } as AuditEntry;
 }
 
 async function readRegister(root: string, name: string): Promise<Map<string, AuditEntry>> {
@@ -131,7 +133,7 @@ export async function refreshBehaviorAuditRegisters(root: string): Promise<Behav
       id, category, title, description, severity,
       evidence, relatedBusinessItemIds,
       sourceRevision, analysisFingerprint,
-    } as Omit<AuditEntry, "history" | "status" | "disposition" | "evidenceFingerprint">, previousRisks.get(id)));
+    } as AuditEntryCandidate, previousRisks.get(id)));
   };
 
   const uncertainties: AuditEntry[] = [];
@@ -150,7 +152,7 @@ export async function refreshBehaviorAuditRegisters(root: string): Promise<Behav
     uncertainties.push(preserveEntry({
       id, category, title, description,
       evidence, relatedBusinessItemIds, sourceRevision, analysisFingerprint,
-    } as Omit<AuditEntry, "history" | "status" | "disposition" | "evidenceFingerprint">, previousUnknowns.get(id)));
+    } as AuditEntryCandidate, previousUnknowns.get(id)));
   };
 
   const incompleteCoverage = coverage.status === "partial" ||
