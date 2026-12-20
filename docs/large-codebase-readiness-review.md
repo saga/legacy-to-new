@@ -202,3 +202,10 @@ Workflow 中以下重要步骤仍是 disabled：
 - 不能把 AST / SemanticGraph 候选边当作生产调用、数据流或运行时血缘事实。
 
 **最终判断：** 当前版本适合作为大型遗留系统的只读发现与分片静态分析起点；Business Function 增量机制是必要基础，但 planner 复杂度、批量抽取和 Advisor 分片审查是进入百万行生产级现代化工作流前必须解决的门槛。
+
+
+## 2026-12-20 加固实施状态
+
+本轮改动已修复本报告中的部分实现缺口：Business Function 规划改为预建关系索引，超长模块和函数支持按源码行边界切分，分段结果保留精确行范围并强制保持 partial；shard worker 首次失败后等待在途任务收敛；Business Function 并发读取 workspace routing；Specialist Memo 受 schema 与摘要预算约束；Advisor 改为多批次输入并记录每个视角的批次覆盖和服务实际返回模型。
+
+这些改动改善了工程边界，但不构成百万 LOC 容量验证。单行超大源码仍会保留为 skipped-large；分段抽取不代表跨片段控制流还原；Advisor 批次数受硬上限约束；当前仍不是分布式 durable queue。容量结论以[加固记录](large-codebase-hardening.md)和[ADR-0016](adr/0016-large-codebase-bounded-planning-and-review.md)中的验证边界为准。
