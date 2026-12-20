@@ -58,24 +58,22 @@ npm run dev -- shard /path/to/repository
 
 ## 3. 主要发现：影响大型项目的技术瓶颈
 
-### P0 — Business Function 规划阶段存在高成本全图扫描
+### 已修复 — Business Function 规划阶段的全局关系重复扫描
 
-src/modernization/business-function-extraction.ts 的 planUnits() 对每个单元计算依赖指纹时，会在单元循环内执行：
-- 对整个 entities.relations 过滤当前文件的 imports；
-- 对整个 semanticGraph.edges 过滤当前文件的边；
-- 对每条语义边再从 semanticGraph.nodes 查找目标节点。
+原实现曾在每个单元的规划循环中反复扫描全局 EntityGraph relations、SemanticGraph edges，并为每条语义边线性查找目标 node。
 
-这使规划成本接近：
+现在在规划开始时建立以下索引：
+- file path → EntityGraph file entity ID；
+- file entity ID → imported target paths；
+- evidence path → SemanticGraph edges；
+- node ID → SemanticGraph node；
+- file path suffix → inventory path，用于解析 import specifier。
 
-O(U × (E_entity + E_semantic + M_semantic × N_semantic))
+规划阶段通过这些索引查询文件级局部关系，不再对每个单元重新扫描全局关系数组，也不再对每条命中边扫描全局节点数组。复杂度因此从重复全局扫描收敛到一次性索引构建加局部证据查询。
 
-其中 M_semantic 是某个单元命中的语义边数；每条命中边都可能再次线性扫描全局节点数组。
+边界：同一文件本身包含大量边、且该文件有大量函数单元时，当前路径级数组仍可能被多个单元重复过滤；尚未建立区间树或按源码行的二级索引。不能据此推断所有图查询已是 O(1)。
 
-其中 U 为 Business Function / module-context 单元数，E 为全局关系边数，N 为语义节点数。代码已经建立了按 path 的 GraphEvidenceIndex，但依赖指纹计算仍有全局关系扫描路径，没有复用完整的 path/source adjacency index。
-
-**这比把并发从 3 调到 8 更优先。** 对高扇出的大型系统，这部分可能在任何模型请求启动前就变成主要耗时或内存压力。应先对 EntityGraph relation、SemanticGraph edge 和 node 建立一次性索引，再按文件/函数范围做邻接查询。
-
-### P0 — 10,000 单元硬上限与“一单元一次模型请求”不适合无界增长
+### P0 — 10,000 单元硬上限和超长单行未覆盖仍然存在
 
 当前每个发现文件都可能形成 module-context 单元；AST 还会额外提供函数/方法/paragraph 单元。单元数并非文件数，也不等于 LOC。达到 10,000 时会明确停止。
 
@@ -111,7 +109,7 @@ Advisor 输入现在先脱敏，再切成单项最多 18,000 字符、每批最�
 
 客户端只负责传递 profile 和 workerModel；具体 provider、模型家族、模型版本及供应商隔离仍由 Advisor service 实际实现决定。若服务端没有返回实际 model ID，客户端会记录为空，不会把请求模型当成实际模型证据。
 
-### P1 — Specialist 的 maxSummaryChars 当前不能约束结构化 Memo
+### P1 — Specialist 摘要预算仍需按完整 finding 边界裁剪
 
 SpecialistMemoSchema 现在对 summary、findings、risks、evidence 条数、字段长度、unknowns 和 followUpEvidence 都设置了 schema 上限；generateForPurpose() 对结构化和非结构化输出统一应用 maxSummaryChars。这样避免无限长 memo，但当前字符预算是在结构化结果序列化后执行，若预算截断落在 JSON 中间，综合 Agent 看到的是带 truncated 标记的文本片段，而不是可再次解析的完整 JSON。下一步可改成按完整 finding 边界裁剪并显式记录 omitted counts / digest。
 
