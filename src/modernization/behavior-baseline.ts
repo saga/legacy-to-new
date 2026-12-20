@@ -37,6 +37,19 @@ const behaviorRunSchema = z.object({
   }
 });
 
+const storedBaselineSchema = z.object({
+  schemaVersion: z.literal(1), runId: z.string(), phase: z.enum(["phase-a", "phase-b"]),
+  sourceRevision: z.string(), capturedAt: z.string().datetime(), environment: z.string(),
+  runtime: z.string(), datasetFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  redactionVerified: z.literal(true),
+  cases: z.array(z.object({
+    scenarioId: z.string(), caseId: z.string(),
+    inputSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    outputSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    outcome: z.enum(["passed", "failed", "unknown"]), evidenceRefs: z.array(z.string()),
+  }).strict()),
+}).strict();
+
 export type BehaviorRun = z.infer<typeof behaviorRunSchema>;
 export interface BehaviorComparison {
   schemaVersion: 1;
@@ -85,10 +98,21 @@ export async function importBehaviorRun(
   if (parsed.sourceRevision === "unknown" || parsed.sourceRevision === "UNANSWERED") {
     throw new Error("运行记录必须绑定固定源码版本。");
   }
+  const stored = {
+    schemaVersion: 1 as const, runId: parsed.runId, phase: parsed.phase,
+    sourceRevision: parsed.sourceRevision, capturedAt: parsed.capturedAt,
+    environment: parsed.environment, runtime: parsed.runtime,
+    datasetFingerprint: parsed.datasetFingerprint, redactionVerified: true as const,
+    cases: parsed.cases.map((item) => ({
+      scenarioId: item.scenarioId, caseId: item.caseId,
+      inputSha256: digest(item.input), outputSha256: digest(item.output),
+      outcome: item.outcome, evidenceRefs: item.evidenceRefs,
+    })),
+  };
   await withWorkspaceLock(root, async () => {
     const existingRaw = await readArtifact(root, artifactName(phase));
     if (existingRaw) {
-      const existing = behaviorRunSchema.parse(JSON.parse(existingRaw));
+      const existing = storedBaselineSchema.parse(JSON.parse(existingRaw));
       if (existing.datasetFingerprint !== parsed.datasetFingerprint) {
         throw new Error("数据集指纹变化；不能覆盖既有基线。请建立独立基线并记录差异原因。");
       }
@@ -96,7 +120,7 @@ export async function importBehaviorRun(
         throw new Error("源码版本变化；不能覆盖既有基线。请建立新的基线版本。");
       }
     }
-    await writeArtifact(root, artifactName(phase), JSON.stringify(parsed, null, 2) + "\n");
+    await writeArtifact(root, artifactName(phase), JSON.stringify(stored, null, 2) + "\n");
   });
   return parsed;
 }
@@ -107,7 +131,7 @@ export async function compareBehaviorRun(
   const root = resolve(rootPath);
   const baselineRaw = await readArtifact(root, artifactName(phase));
   if (!baselineRaw) throw new Error("缺少 " + phase + " 行为基线；先执行 baseline import。");
-  const baseline = behaviorRunSchema.parse(JSON.parse(baselineRaw));
+  const baseline = storedBaselineSchema.parse(JSON.parse(baselineRaw));
   const candidate = behaviorRunSchema.parse(JSON.parse(await readFile(resolve(candidatePath), "utf8")));
   if (candidate.phase !== phase) throw new Error("候选运行记录 phase 与比较目标不一致。");
   if (candidate.datasetFingerprint !== baseline.datasetFingerprint) {
@@ -119,9 +143,9 @@ export async function compareBehaviorRun(
   const cases: BehaviorComparison["cases"] = keys.map((key) => {
     const before = baselineMap.get(key), after = candidateMap.get(key);
     const sample = before ?? after!;
-    const baseInput = before ? digest(before.input) : undefined;
+    const baseInput = before ? before.inputSha256 : undefined;
     const nextInput = after ? digest(after.input) : undefined;
-    const baseOutput = before ? digest(before.output) : undefined;
+    const baseOutput = before ? before.outputSha256 : undefined;
     const nextOutput = after ? digest(after.output) : undefined;
     const status = !before ? "added" : !after ? "missing"
       : before.outcome === "unknown" || after.outcome === "unknown" ? "unknown"
