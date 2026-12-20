@@ -194,7 +194,7 @@ test("生成五项 AS-IS 业务 artifacts，校验 Enhanced Markdown 和来源�
     );
 
     assert.equal(Object.keys(result.artifacts).length, 5);
-    assert.match(result.artifacts["BUSINESS_CONTEXT.md"], /系统业务上下文/);
+    assert.match(result.artifacts["BUSINESS_CONTEXT.md"], /账户计息系统/);
     assert.match(result.artifacts["BUSINESS_LOGIC.md"], /@logic account-interest/);
     assert.match(result.artifacts["BUSINESS_TRACEABILITY.json"], /CAP-ACCOUNT-INTEREST/);
     assert.match(result.artifacts["BUSINESS_SCENARIOS.md"], /有效账户计息/);
