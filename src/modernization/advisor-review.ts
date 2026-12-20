@@ -206,13 +206,12 @@ function groupCrossBatchDigests(outcomes: AdvisorReviewOutcome[]): AdvisorReview
   for (let offset = 0; offset < outcomes.length; offset += ADVISOR_SYNTHESIS_GROUP_SIZE) {
     const records = outcomes.slice(offset, offset + ADVISOR_SYNTHESIS_GROUP_SIZE)
       .map((outcome, index) => compactChunkReview(outcome, offset + index));
-    groups.push([{
-      path: "advisor-cross-batch/chunk-digests-" + (groups.length + 1),
-      content: JSON.stringify({
-        purpose: "Cross-batch synthesis input. Each record represents one fully reviewed source-evidence batch.",
-        records,
-      }),
-    }]);
+    // Keep every digest as its own evidence item. This preserves both the per-item
+    // 18k budget and the total 50k request budget used for ordinary Advisor calls.
+    groups.push(records.map((record, index) => ({
+      path: "advisor-cross-batch/source-batch-" + (offset + index + 1),
+      content: JSON.stringify(record),
+    })));
   }
   return groups;
 }
