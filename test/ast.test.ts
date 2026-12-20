@@ -134,3 +134,33 @@ test("Tree-sitter records syntax errors instead of silently treating them as val
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("overloaded declarations keep distinct graph identities and calls remain ambiguous", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-ast-overloads-"));
+  try {
+    await mkdir(join(root, "src"), { recursive: true });
+    await writeFile(join(root, "src", "main.ts"), [
+      "export function convert(value: string): string;",
+      "export function convert(value: number): number;",
+      "export function convert(value: string | number) { return value; }",
+      "export function run() { return convert(1); }",
+      "",
+    ].join("\n"));
+    const snapshot = await scanRepository(root);
+    const ast = await analyzeRepositoryAst(root, snapshot);
+    const graph = buildEntityGraph(snapshot, ast);
+    const overloads = graph.entities.filter((entity) =>
+      entity.type === "symbol" && entity.name === "convert");
+    assert.ok(overloads.length >= 2, "each source declaration must retain an independent entity identity");
+    assert.equal(new Set(overloads.map((entity) => entity.id)).size, overloads.length);
+    const run = graph.entities.find((entity) => entity.type === "symbol" && entity.name === "run");
+    assert.ok(run);
+    const call = graph.relations.find((relation) =>
+      relation.type === "calls" && relation.source === run.id);
+    assert.ok(call);
+    assert.equal(call.evidence.resolution, "ambiguous");
+    assert.ok((call.evidence.candidateTargetIds?.length ?? 0) >= 2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

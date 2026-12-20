@@ -197,7 +197,8 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
   const relations = new Map<string, KnowledgeRelation>();
   const aliasIndex: Record<string, string[]> = Object.create(null) as Record<string, string[]>;
   const paths = new Set(resolutionFiles.map((file) => file.path));
-  const fileIds = new Map<string, string>(), symbolIds = new Map<string, string>();
+  const fileIds = new Map<string, string>();
+  const symbolIds = new Map<string, Array<{ id: string; startLine: number; endLine: number }>>();
   const addEntity = (entity: KnowledgeEntity): void => {
     entities.set(entity.id, entity);
     for (const label of [entity.name, ...entity.aliases]) {
@@ -229,9 +230,14 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
     const sourceId = fileIds.get(parsed.path);
     if (!sourceId) continue;
     for (const symbol of parsed.symbols) {
+      // A qualified name is not a unique identity in C++/Java and other overloaded languages.
+      // Keep each declaration by source range; otherwise overloads silently overwrite one another.
       const key = parsed.path + "#" + symbol.qualifiedName;
-      const id = stableId("symbol", key);
-      symbolIds.set(key, id);
+      const id = stableId("symbol", [parsed.path, symbol.qualifiedName, symbol.kind,
+        symbol.startLine, symbol.endLine].join("#"));
+      const declarations = symbolIds.get(key) ?? [];
+      declarations.push({ id, startLine: symbol.startLine, endLine: symbol.endLine });
+      symbolIds.set(key, declarations);
       addEntity({ id, type: "symbol", name: symbol.qualifiedName,
         aliases: symbol.name === symbol.qualifiedName ? [] : [symbol.name],
         description: symbol.kind + " declared in " + parsed.path,
@@ -288,7 +294,10 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
     }
     for (const call of parsed.calls) {
       const sourceKey = call.owner ? parsed.path + "#" + call.owner : undefined;
-      const fromId = (sourceKey ? symbolIds.get(sourceKey) : undefined) ?? sourceId;
+      const ownerCandidates = sourceKey ? symbolIds.get(sourceKey) ?? [] : [];
+      const containingOwners = ownerCandidates.filter((candidate) =>
+        call.line >= candidate.startLine && call.line <= candidate.endLine);
+      const fromId = containingOwners.length === 1 ? containingOwners[0]!.id : sourceId;
       const targetId = stableId("external_reference", call.callee.trim().toUpperCase());
       if (!entities.has(targetId)) addEntity({ id: targetId, type: "external_reference", name: call.callee, aliases: [],
         description: "Syntactic call target; semantic resolution has not been performed.",
