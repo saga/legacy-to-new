@@ -190,18 +190,64 @@ export const ProgramFieldIRSchema = z.object({
   visibility: z.enum(["public", "protected", "private"]).optional(),
   source: SourceLocationSchema,
 });
+export const ProgramExpressionIRSchema = z.object({
+  kind: z.enum(["identifier", "literal", "binary", "unary", "member", "call", "parenthesized", "unsupported"]),
+  value: z.string().optional(),
+  operator: z.string().optional(),
+  children: z.array(z.lazy(() => ProgramExpressionIRSchema)).default([]),
+});
+export type ProgramExpressionIR = z.infer<typeof ProgramExpressionIRSchema>;
+
+export const ProgramStatementIRSchema = z.object({
+  kind: z.enum(["return", "expression", "if", "for", "while", "switch", "throw", "break", "continue", "other"]),
+  expression: ProgramExpressionIRSchema.optional(),
+  source: SourceLocationSchema,
+});
+export type ProgramStatementIR = z.infer<typeof ProgramStatementIRSchema>;
+
+export const ProgramParameterIRSchema = z.object({
+  name: z.string().min(1),
+  sourceType: z.string().min(1),
+  targetType: z.string().min(1),
+});
+export const ProgramMethodIRSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  sourceReturnType: z.string().min(1),
+  targetReturnType: z.string().min(1),
+  visibility: z.enum(["public", "protected", "private"]),
+  parameters: z.array(ProgramParameterIRSchema),
+  hasBody: z.boolean(),
+  bodySupported: z.boolean(),
+  body: z.array(ProgramStatementIRSchema),
+  calls: z.array(z.string()),
+  controlFlow: z.array(z.string()),
+  source: SourceLocationSchema,
+});
+export type ProgramMethodIR = z.infer<typeof ProgramMethodIRSchema>;
+
+export const ProgramDependencyIRSchema = z.object({
+  specifier: z.string().min(1),
+  kind: z.enum(["system", "local"]),
+  targetPath: z.string().optional(),
+  source: SourceLocationSchema,
+});
+export type ProgramDependencyIR = z.infer<typeof ProgramDependencyIRSchema>;
+
 export const ProgramDeclarationIRSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   kind: z.enum(["class", "struct", "record", "interface", "enum"]),
   source: SourceLocationSchema,
   fields: z.array(ProgramFieldIRSchema),
+  methods: z.array(ProgramMethodIRSchema).default([]),
 });
 export const ProgramIRSchema = z.object({
   schemaVersion: z.literal(1),
   programName: z.string().min(1),
   sourceLanguage: z.string().min(1),
   sourceFiles: z.array(z.string().min(1)),
+  dependencies: z.array(ProgramDependencyIRSchema).default([]),
   declarations: z.array(ProgramDeclarationIRSchema),
 });
 export type ProgramIR = z.infer<typeof ProgramIRSchema>;

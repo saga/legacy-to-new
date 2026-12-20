@@ -15,7 +15,7 @@ import { createAssessment, createMigrationPlan } from "./modernization/service.j
 import { loadCapabilitySkill, loadWorkflowSkill } from "./skills/loader.js";
 import { readArtifact, readWorkspaceFile, writeWorkspaceFile } from "./storage/artifacts.js";
 import { generateCobolJavaRecord } from "./transformation/cobol-java.js";
-import { generateCppDataModel } from "./transformation/cpp.js";
+import { generateCppProject } from "./transformation/cpp.js";
 import { validateGeneratedCode } from "./transformation/validate.js";
 import { parseJsonWithSchema, TransformationConfigSchema, TransformationTargetSchema } from "./contracts/index.js";
 import { describeError, RunLogger } from "./observability/run-logger.js";
@@ -83,8 +83,8 @@ function printHelp(): void {
     "  npm run dev -- assess <仓库路径>         生成现代化评估",
     "  npm run dev -- plan <仓库路径>           生成迁移计划",
     "  npm run dev -- transform cobol-java <仓库路径> <相对源码路径> 生成受限 Java 数据记录试点",
-    "  npm run dev -- transform cpp <仓库路径> <相对源码路径> [--target java|python] 转换 C++ 数据类",
-    "  --target 可覆盖 .legacy-modernization/transformation.json 中的 C++ 默认目标；默认 Java。",
+    "  npm run dev -- transform cpp <仓库路径> <源文件路径...> [--target java|python] 转换 C++ 项目",
+    "  C++ 本地 include 依赖必须显式列出；--target 可覆盖 transformation.json 中的默认目标。",
     "  npm run dev -- status <仓库路径>         查看任务状态",
     "",
     "分片参数：--max-files、--max-depth、--shard-size、--concurrency、--force",
@@ -516,7 +516,7 @@ async function runPlan(root: string, providerName?: string, model?: string, time
   } finally { await logger.flush(); }
 }
 async function runTransform(
-  root: string, mode: string, sourceArgument: string, targetOverride?: string,
+  root: string, mode: string, sourceArguments: string[], targetOverride?: string,
 ): Promise<void> {
   const isCobol = mode === "cobol-java";
   const isCpp = mode === "cpp" || mode === "cpp-java" || mode === "cpp-python";
@@ -528,27 +528,34 @@ async function runTransform(
   await assertDiscoveryFresh(root, snapshot);
   await assertApprovalFresh(state, "migration-plan-review", "MODERNIZATION_BRIEF.md");
 
-  const absoluteSource = resolve(root, sourceArgument);
-  const sourcePath = relative(root, absoluteSource);
-  if (isAbsolute(sourcePath) || sourcePath === ".." || sourcePath.startsWith(".." + sep)) {
-    throw new Error("转换源文件必须位于仓库根目录内。");
-  }
-  const normalizedPath = sourcePath.split(sep).join("/");
-  const scanned = snapshot.files.find((file) => file.path === normalizedPath);
-  const cobolExtensions = [".cbl", ".cob", ".cobol"];
+  if (!sourceArguments.length) throw new Error("至少需要指定一个源文件。");
+  if (isCobol && sourceArguments.length !== 1) throw new Error("当前 COBOL 试点一次只接受一个程序文件。");
+  const sourceUnits: Array<{ path: string; source: string }> = [];
   const cppExtensions = [".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"];
-  if (!scanned || !(isCobol ? cobolExtensions : cppExtensions).includes(scanned.extension)) {
-    throw new Error(isCobol
-      ? "转换源文件必须是已清点的 COBOL 程序文件；Copybook 暂不支持单独转换。"
-      : "转换源文件必须是已清点的 C++ 源码文件（.cc/.cpp/.cxx/.hpp/.hh/.hxx）。");
+  const cobolExtensions = [".cbl", ".cob", ".cobol"];
+  for (const sourceArgument of sourceArguments) {
+    const absoluteSource = resolve(root, sourceArgument);
+    const sourcePath = relative(root, absoluteSource);
+    if (isAbsolute(sourcePath) || sourcePath === ".." || sourcePath.startsWith(".." + sep)) {
+      throw new Error("转换源文件必须位于仓库根目录内：" + sourceArgument);
+    }
+    const normalizedPath = sourcePath.split(sep).join("/");
+    const scanned = snapshot.files.find((file) => file.path === normalizedPath);
+    if (!scanned || !(isCobol ? cobolExtensions : cppExtensions).includes(scanned.extension)) {
+      throw new Error(isCobol
+        ? "转换源文件必须是已清点的 COBOL 程序文件；Copybook 暂不支持单独转换。"
+        : "转换源文件必须是已清点的 C++ 源码文件（.cc/.cpp/.cxx/.hpp/.hh/.hxx）：" + normalizedPath);
+    }
+    sourceUnits.push({ path: normalizedPath, source: await readFile(absoluteSource, "utf8") });
   }
-  const source = await readFile(absoluteSource, "utf8");
+  const normalizedPaths = sourceUnits.map((item) => item.path);
+  const normalizedPath = normalizedPaths.join(", ");
 
   let targetLanguage: "java" | "python" = "java";
   let generated: ReturnType<typeof generateCobolJavaRecord> | ReturnType<typeof generateCppDataModel>;
   if (isCobol) {
     if (targetOverride) throw new Error("当前 COBOL 数据记录试点固定生成 Java，不接受 --target。");
-    generated = generateCobolJavaRecord(source, normalizedPath);
+    generated = generateCobolJavaRecord(sourceUnits[0]!.source, normalizedPath);
   } else {
     const configText = await readArtifact(root, "transformation.json");
     const config = configText
@@ -558,7 +565,7 @@ async function runTransform(
     const selectedTarget = targetOverride ?? modeTarget ?? config.defaults.cpp;
     targetLanguage = TransformationTargetSchema.parse(selectedTarget);
     const targetOptions = targetLanguage === "java" ? config.cpp.java : config.cpp.python;
-    generated = generateCppDataModel(source, normalizedPath, targetLanguage, targetOptions);
+    generated = await generateCppProject(sourceUnits, targetLanguage, targetOptions);
   }
 
   for (const file of generated.changes.files) {
@@ -671,8 +678,9 @@ async function main(): Promise<void> {
     const mode = parsed.positionals[0];
     const root = resolve(parsed.positionals[1] ?? process.cwd());
     const sourcePath = parsed.positionals[2];
-    if (!mode || !sourcePath) throw new Error("用法：npm run dev -- transform cobol-java|cpp <仓库路径> <相对源码路径> [--target java|python]");
-    await runTransform(root, mode, sourcePath, parsed.target);
+    const sourcePaths = parsed.positionals.slice(2);
+    if (!mode || !sourcePaths.length) throw new Error("用法：npm run dev -- transform cobol-java|cpp <仓库路径> <源文件路径...> [--target java|python]");
+    await runTransform(root, mode, sourcePaths, parsed.target);
     return;
   }
   const root = resolve(parsed.positionals[0] ?? process.cwd());

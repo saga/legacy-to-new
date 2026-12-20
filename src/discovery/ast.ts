@@ -234,6 +234,27 @@ async function getParserBundle(grammar: string): Promise<ParserBundle> {
   }
 }
 
+
+/** 在已有 C++ Tree-sitter WASM 语法上执行一次 AST 访问，调用方不得在回调外保留节点。 */
+export async function withCppSyntaxTree<T>(
+  source: string,
+  visitor: (root: SyntaxNode) => T,
+): Promise<T> {
+  const bundle = await getParserBundle("cpp");
+  const tree = bundle.parser.parse(source);
+  if (!tree) throw new Error("C++ Tree-sitter 未返回语法树。");
+  try {
+    const root = tree.rootNode;
+    if (root.hasError) {
+      const detail = syntaxDiagnostics(root).slice(0, 12).join("；");
+      throw new Error("C++ 源码存在语法错误，停止转换：" + detail);
+    }
+    return visitor(root);
+  } finally {
+    tree.delete();
+  }
+}
+
 function enclosingOwner(node: SyntaxNode, definitionNode: SyntaxNode, includeSelf: boolean): string | undefined {
   const names: string[] = [];
   let current: SyntaxNode | null = includeSelf ? node : definitionNode.parent;
