@@ -171,7 +171,20 @@ function scopedGraphEvidence(path: string, kind: UnitKind, startLine: number | u
   for (const relation of entityRelations) { entityIds.add(relation.source); entityIds.add(relation.target); }
   const entityIndex = new Map(entities.entities.map((item) => [item.id, item]));
   const linkedEntities = [...entityIds].map((id) => entityIndex.get(id)).filter(Boolean);
-  if (!semanticGraph) return { entityNodes: linkedEntities, entityRelations, semanticSupplied: false };
+  const summarize = (value: Record<string, unknown>): Record<string, unknown> => {
+    const output: Record<string, unknown> = {};
+    const omitted: Record<string, number> = {};
+    for (const [key, item] of Object.entries(value)) {
+      if (Array.isArray(item)) {
+        output[key] = item.slice(0, 40);
+        if (item.length > 40) omitted[key] = item.length - 40;
+      } else output[key] = item;
+    }
+    return { ...output, evidenceFingerprint: sha256(JSON.stringify(value)), omitted };
+  };
+  if (!semanticGraph) return summarize({
+    entityNodes: linkedEntities, entityRelations, semanticSupplied: false,
+  });
   const semanticNodes = semanticGraph.nodes.filter((node) => node.source?.path === path &&
     (kind === "module" || inRange(node.source.line)));
   const semanticEdges = semanticGraph.edges.filter((edge) => edge.evidence.path === path &&
@@ -180,14 +193,14 @@ function scopedGraphEvidence(path: string, kind: UnitKind, startLine: number | u
   for (const edge of semanticEdges) { semanticIds.add(edge.source); semanticIds.add(edge.target); }
   const semanticIndex = new Map(semanticGraph.nodes.map((item) => [item.id, item]));
   const linkedSemanticNodes = [...semanticIds].map((id) => semanticIndex.get(id)).filter(Boolean);
-  return {
+  return summarize({
     entityNodes: linkedEntities, entityRelations, semanticNodes: linkedSemanticNodes, semanticEdges,
     cobolFindings: semanticGraph.cobolFindings.filter((item) => item.source.path === path &&
       (kind === "module" || inRange(item.source.line))),
     unresolved: semanticGraph.unresolved.filter((item) => item.path === path &&
       (kind === "module" || inRange(item.line))),
     semanticSupplied: true,
-  };
+  });
 }
 
 function getAstFileMap(ast: AstSnapshot): Map<string, AstFileResult> {
@@ -388,7 +401,9 @@ function normalizeExtraction(
   });
   const normalized = items.map((item) => ({
     ...item,
-    relatedIds: item.relatedIds.map((id) => idMap.get(id) ?? id),
+    relatedIds: item.relatedIds.map((id) => idMap.get(id)).filter((id): id is string => Boolean(id)),
+    openQuestions: [...item.openQuestions, ...item.relatedIds.filter((id) => !idMap.has(id))
+      .map((id) => "当前单元无法解析内部关联项 " + id + "；未将该 ID 合并为跨单元关系。")],
     sourceRefs: item.sourceRefs.map((reference) => ({ ...reference })),
   }));
   for (const item of normalized) {
