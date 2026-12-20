@@ -439,8 +439,8 @@ export function boundedStructuredSummary(value: string, limit: number): { text: 
 
   const metadata = (): Record<string, unknown> => ({
     truncated: true,
-    omittedItems: { ...omittedItems },
-    omittedStringChars: { ...omittedStringChars },
+    omittedItemsByField: { ...omittedItems },
+    omittedStringCharsByField: { ...omittedStringChars },
   });
   const serialize = (): string => JSON.stringify({ ...document, _summaryBudget: metadata() });
   let output = JSON.stringify(document);
@@ -455,7 +455,7 @@ export function boundedStructuredSummary(value: string, limit: number): { text: 
     const candidate = arrays.find((item) => item.value.length > 0);
     if (!candidate) break;
     candidate.value.pop();
-    omittedItems[candidate.path] = (omittedItems[candidate.path] ?? 0) + 1;
+    omittedItems[candidate.key || "(root)"] = (omittedItems[candidate.key || "(root)"] ?? 0) + 1;
   }
 
   // If field values alone exceed the budget, shorten the longest strings at field boundaries.
@@ -468,7 +468,7 @@ export function boundedStructuredSummary(value: string, limit: number): { text: 
     if (!candidate) break;
     const nextLength = Math.max(32, Math.floor(candidate.value.length * 0.65));
     candidate.parent[candidate.key] = candidate.value.slice(0, nextLength) + "…[truncated]";
-    omittedStringChars[candidate.path] = (omittedStringChars[candidate.path] ?? 0) +
+    omittedStringChars[candidate.key] = (omittedStringChars[candidate.key] ?? 0) +
       candidate.value.length - nextLength;
   }
 
