@@ -1193,8 +1193,10 @@ async function executeCommand(command: string, parsed: ParsedArgs): Promise<void
     }
     if (action === "compare") {
       const comparison = await compareBehaviorRun(root, phaseValue, runPath);
+      const audit = await refreshBehaviorAuditRegisters(root);
       console.log("行为比较：" + phaseValue);
       console.log(JSON.stringify(comparison.summary, null, 2));
+      console.log("风险登记：" + audit.risks + " 项；不确定性登记：" + audit.uncertainties + " 项。");
       console.log("完整报告：.legacy-modernization/" +
         (phaseValue === "phase-a" ? "BEHAVIOR_COMPARISON_PHASE_A.json" : "BEHAVIOR_COMPARISON_PHASE_B.json"));
       if (comparison.summary.changed || comparison.summary.missing || comparison.summary.unknown) {
