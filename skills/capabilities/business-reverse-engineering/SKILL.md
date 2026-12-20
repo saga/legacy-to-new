@@ -17,6 +17,7 @@ metadata:
 
 ## 执行顺序
 
+0. 在模型抽取前运行 deterministic legacy hazard audit，检查死代码候选、宏/条件编译、文档漂移、重复源码、共享数据与图关系热点。把 `LEGACY_HAZARDS.json` 当作候选证据，不能把它当作删除许可或业务事实。
 1. 固定仓库 / 系统版本、分析范围、模块边界和证据快照；记录未纳入的源码、外部系统和运行环境。
 2. 阅读 INTENT、PREFLIGHT、系统文档、接口契约、数据字典、运维资料和已有测试，形成初始业务上下文；文档陈述不得直接当作当前实现事实。
 3. 结合 discovery、AST、EntityGraph、SemanticGraph、ProgramIR 及可用的编译器 / LSP / 运行时证据定位入口、调用链、数据读写、作业、消息、文件交换和外部副作用。
