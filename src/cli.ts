@@ -794,7 +794,9 @@ async function main(): Promise<void> {
   if (command === "cpp-semantic") {
     const root = resolve(parsed.positionals[0] ?? process.cwd());
     await runCppSemantic(root, parsed.positionals.slice(1), {
-      compilationDatabase: parsed.compilationDatabase, clang: parsed.clang, commandIndex: parsed.commandIndex,
+      ...(parsed.compilationDatabase ? { compilationDatabase: parsed.compilationDatabase } : {}),
+      ...(parsed.clang ? { clang: parsed.clang } : {}),
+      ...(parsed.commandIndex !== undefined ? { commandIndex: parsed.commandIndex } : {}),
     });
     return;
   }
@@ -805,7 +807,9 @@ async function main(): Promise<void> {
     const sourcePaths = parsed.positionals.slice(2);
     if (!mode || !sourcePaths.length) throw new Error("用法：npm run dev -- transform cobol-java|cpp <仓库路径> <源文件路径...> [--target java|python]");
     await runTransform(root, mode, sourcePaths, parsed.target, {
-      compilationDatabase: parsed.compilationDatabase, clang: parsed.clang, commandIndex: parsed.commandIndex,
+      ...(parsed.compilationDatabase ? { compilationDatabase: parsed.compilationDatabase } : {}),
+      ...(parsed.clang ? { clang: parsed.clang } : {}),
+      ...(parsed.commandIndex !== undefined ? { commandIndex: parsed.commandIndex } : {}),
     });
     return;
   }
