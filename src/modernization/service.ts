@@ -908,7 +908,6 @@ export async function createAssessment(
       modelSource: item.modelSource, summaryChars: item.summaryChars, rawChars: item.rawChars,
       truncated: item.truncated, attempts: item.attempts,
       suppliedSections: item.suppliedSections, suppliedChars: item.suppliedChars,
-      suppliedSections: item.suppliedSections, suppliedChars: item.suppliedChars,
       summarySha256: item.summarySha256,
     })),
   });
