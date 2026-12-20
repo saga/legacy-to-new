@@ -65,13 +65,14 @@ npm run dev -- shard /path/to/repository
 现在在规划开始时建立以下索引：
 - file path → EntityGraph file entity ID；
 - file entity ID → imported target paths；
-- evidence path → SemanticGraph edges；
+- evidence path + source line → EntityGraph relations / SemanticGraph edges；
+- evidence path + symbol line range → EntityGraph symbol interval index；
 - node ID → SemanticGraph node；
 - file path suffix → inventory path，用于解析 import specifier。
 
-规划阶段通过这些索引查询文件级局部关系，不再对每个单元重新扫描全局关系数组，也不再对每条命中边扫描全局节点数组。复杂度因此从重复全局扫描收敛到一次性索引构建加局部证据查询。
+函数单元按源码行范围通过二分边界查询边和语义节点；EntityGraph 符号采用区间重叠查询，保留覆盖函数范围的父级符号。规划阶段不再逐单元扫描全局关系数组，也不再对每条命中边线性扫描全局节点数组。查询成本与该函数范围实际命中的局部证据量相关，而不是每次都遍历同一文件的全部证据。
 
-边界：同一文件本身包含大量边、且该文件有大量函数单元时，当前路径级数组仍可能被多个单元重复过滤；尚未建立区间树或按源码行的二级索引。不能据此推断所有图查询已是 O(1)。
+边界：一个函数范围自身命中大量关系时，仍需要处理这些结果；全局 EntityGraph 仍在内存中完整构建，索引没有把整体图驻留内存的问题消除。不能据此推断所有图查询都是 O(1)。
 
 ### P0 — 10,000 单元硬上限和超长单行未覆盖仍然存在
 
@@ -129,7 +130,7 @@ Workflow 中以下重要步骤仍是 disabled：
 
 ### P2 — 测试数量不是容量测试
 
-截至本次加固提交，CI 的 118 个测试通过；覆盖类型、单元、workspace 并发、COBOL 语料、分段来源行范围、批量 Business Function checkpoint、Advisor 分批 / 429 retry / profile 模型选择和硬上限 fail-closed。虽然仓库已增加 100k / 500k / 1M LOC 合成基准工具，但尚未执行并归档这些容量结果；仍没有百万函数单元性能测试、千万关系边内存测试、长时间 Provider 限流/恢复测试或真实 Advisor 大输入覆盖率测试。当前没有测得的 throughput / peak RSS / cost-per-function 指标，不能根据 118 个单测通过推断百万行吞吐能力。
+截至本次加固提交，CI 的 121 个测试通过；覆盖类型、单元、workspace 并发、COBOL 语料、分段来源行范围、批量 Business Function checkpoint、Advisor 分批 / 429 retry / profile 模型选择和硬上限 fail-closed。虽然仓库已增加 100k / 500k / 1M LOC 合成基准工具，但尚未执行并归档这些容量结果；仍没有百万函数单元性能测试、千万关系边内存测试、长时间 Provider 限流/恢复测试或真实 Advisor 大输入覆盖率测试。当前没有测得的 throughput / peak RSS / cost-per-function 指标，不能根据 121 个单测通过推断百万行吞吐能力。
 
 ## 4. Sub-agent 与 Advisor 的能力判断
 
