@@ -124,3 +124,9 @@ C++ 工程如有 compile_commands.json，可先运行 npm run dev -- cpp-semanti
 business、assessment、plan、transform 会尝试通过 `@saga/advisor-service` 执行多视角独立审查。配置 `ADVISOR_SERVICE_URL`、`ADVISOR_SERVICE_TOKEN`、`ADVISOR_WORKER_MODEL` 和 `ADVISOR_REVIEW_MODE=auto|required|off`。默认 auto：三个角色 profile 以独立请求并行审查（客户端使用同一 `ADVISOR_WORKER_MODEL`；不同模型/供应方需要在 Advisor 服务端按 profile 配置）。若服务未配置、审查不可用、存在 critical/high findings、结论不是 accept、存在未决问题、置信度不足或上下文被裁剪，必须通过 `approve advisor` 记录人工处置，然后才能执行对应的业务 / 评估 / 计划审批。Advisor 不能替代人工批准或行为等价测试。
 
 风险和不确定性状态通过 `decision risk|uncertainty` 更新，每次决策追加到 history。当前 CLI actor 是自报值，不是经过身份认证的企业身份。
+
+
+## 大仓库分析加固
+
+- [大仓库加固记录](docs/large-codebase-hardening.md)
+- [ADR-0016：大仓库有界规划和审查批次](docs/adr/0016-large-codebase-bounded-planning-and-review.md)
