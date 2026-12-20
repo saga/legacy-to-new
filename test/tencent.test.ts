@@ -52,7 +52,8 @@ test("本地 WorkBuddy 代理请求携带鉴权头并拼接流式文本", async 
     };
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     const chunks = [
-      "data: " + JSON.stringify({ id: "chatcmpl-local-1", choices: [{ delta: { reasoning_content: "思考" } }] }) + "\n\n",
+      "id: chatcmpl-local-1\r\n" + "event: message\r\n" +
+        "data: " + JSON.stringify({ choices: [{ delta: { reasoning_content: "思考" } }] }) + "\r\n\r\n",
       "data: " + JSON.stringify({ choices: [{ delta: { content: "可" } }] }) + "\n\n",
       "data: " + JSON.stringify({ choices: [{ delta: { content: "用" } }] }) + "\n\n",
       "data: " + JSON.stringify({
