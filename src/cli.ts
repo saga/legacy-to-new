@@ -556,6 +556,7 @@ async function runBusinessReverseEngineering(
       "业务反向工程产物重新生成；必须重新审核并重新评估现代化路径。",
       ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
         "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_ARTIFACTS.json",
+        "LEGACY_HAZARDS.json", "LEGACY_HAZARDS.md",
         "RISK_REGISTER.json", "UNCERTAINTY_REGISTER.json", "PRESERVATION_EXCEPTIONS.json", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
     await startTask(state, step.id);
     const hazards = await analyzeLegacyHazards(root, snapshot, ast, entities, semanticGraph);
