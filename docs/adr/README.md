@@ -21,6 +21,6 @@
 | [ADR-0012](0012-concurrency-audit-and-advisor-review.md) | 单工作区 single-writer、长任务 lease、风险与不确定性登记、Advisor multiple-eyes review | 已接受 |
 | [ADR-0013](0013-versioned-behavior-baselines.md) | 版本化、不可覆盖的行为基线与哈希差异比较 | 已接受 |
 | [ADR-0014](0014-legacy-hazard-archaeology.md) | 遗留风险考古：死代码、条件编译、文档漂移和证据化审核 | 已接受 |
-| [ADR-0015](0015-business-function-incremental-extraction.md) | Business Function 级增量提取、checkpoint 和确定性合并 | 已接受 |
+| [ADR-0015](0015-business-function-incremental-extraction.md) | Business Function 级增量提取、checkpoint 和确定性合并 | 已接受 |\n| [ADR-0017](0017-module-stratified-business-review.md) | 按模块分层汇总与 Advisor 审查、风险聚合和可重放的 transform review | 已接受 |
 
 - [ADR-0016：大仓库分析的有界规划和审查批次](0016-large-codebase-bounded-planning-and-review.md)

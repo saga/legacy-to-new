@@ -2,7 +2,7 @@
 
 ## 默认快速回归
 
-`npm test` 运行 `test/*.test.ts`，当前固定为 61 项。它覆盖最重要的业务与工程不变量：
+`npm test` 运行 `test/*.test.ts`。测试数量由测试运行器报告，不在文档中固定写死；它覆盖最重要的业务与工程不变量：
 
 - Advisor 输入预算、HTTP 重试、profile 路由、跨批综合和人工处置门禁；
 - Business Function 增量缓存、依赖图证据失效、批量 checkpoint、来源范围校验和 10,000 单元硬上限；
@@ -22,7 +22,7 @@ npm run test:all
 npm run verify:all
 ```
 
-`test:all` 执行默认 61 项加扩展 60 项。GitHub Actions 的 **Extended Regression Tests** workflow 也可以手动触发完整回归。
+`test:all` 执行默认与扩展目录中的全部用例。GitHub Actions 的 **Extended Regression Tests** workflow 也可以手动触发完整回归。
 
 ## 明确删除的慢测试
 

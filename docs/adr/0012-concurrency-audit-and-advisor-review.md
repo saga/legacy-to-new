@@ -38,7 +38,7 @@
 - 条目包含稳定 ID、来源证据、source revision、analysis fingerprint、严重性 / 类别、状态、处置意见和 history。
 - 重新分析时保留人工 disposition 和历史；旧条目若未被新分析再次检出，不得自动删除或改成 resolved，而是标记需要人工核验。
 - critical/high 风险在业务理解审批前必须显式接受、进入 mitigation 或解决。decision 命令要求责任人和理由。
-- AUDIT_TRAIL.jsonl 追加记录人工风险处置事件。
+- AUDIT_TRAIL.jsonl 追加记录人工风险处置事件。批量处置必须先验证全部 ID，再一次性提交；每个 ID 单独更新 history 并追加审计事件，不能发生半批成功。\n- 缺少运行时 / 测试证据属于覆盖缺口，按模块聚合为风险；旧版逐 Claim 风险记录迁移到 archivedEntries，保留原始状态、责任人、决定和 history，不再重复进入活动风险计数。
 
 当前 CLI actor 是自报值，除非接入宿主 IAM，否则不声称身份已经认证。
 
@@ -55,7 +55,7 @@ business、assessment、plan、transform 阶段调用独立 Advisor 服务，并
 
 以下任一条件会将 decisionRequired 置为 true：建议不是 accept；出现 critical/high findings；存在未解决问题；置信度低于约定阈值；某个 Advisor 不可用；上下文被裁剪；不同视角结论不一致；或 Advisor 被显式关闭。
 
-此时必须执行 approve advisor <stage>，由人工记录处置理由。Advisor 的 accept 也不构成业务批准或代码发布授权。若人工先变更了风险 / 不确定性登记，原 Advisor 报告因输入摘要变化失效，可使用 review advisor <stage> 基于新证据重新审查。
+此时必须执行 approve advisor <stage>，由人工记录处置理由。Transform 阶段保存只含路径与 SHA-256 的输入快照，可按转换任务 ID 重新执行 review；重审前逐项校验原始输入没有变化。Advisor 的 accept 也不构成业务批准或代码发布授权。若人工先变更了风险 / 不确定性登记，原 Advisor 报告因输入摘要变化失效，可使用 review advisor <stage> 基于新证据重新审查。
 
 默认 ADVISOR_REVIEW_MODE=auto。服务没有配置时生成 unavailable 记录，并阻断对应审批，除非人工明确记录处置。required 模式在服务不可用或部分失败时直接阻断当前阶段。off 模式会写入 disabled 报告，但仍要求人工明确批准关闭 Advisor 的例外。
 

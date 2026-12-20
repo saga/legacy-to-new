@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +11,7 @@ import {
   recordAdvisorReviewDisposition,
   chunkAdvisorInputs,
   workerModelForProfile,
+  loadAdvisorReviewSnapshot,
 } from "../src/modernization/advisor-review.js";
 
 test("Advisor disabled mode requires explicit human disposition and enforces input freshness", async () => {
@@ -310,6 +312,35 @@ test("Advisor 全部源批次完成后执行跨批综合，并保留局部高风
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
+test("transform Advisor 可以读取原输入快照重审，但拒绝已经变化的产物", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-advisor-transform-snapshot-"));
+  try {
+    await initializeArtifactLayout(root);
+    const taskId = "transform-cobol-java-0123456789";
+    const runKey = taskId.slice("transform-".length);
+    const inputPath = ".legacy-modernization/transformation/runs/" + runKey + "/spec.json";
+    const snapshotPath = "transformation/runs/" + runKey + "/advisor-review-inputs.json";
+    const content = JSON.stringify({ targetLanguage: "java", sourceLanguage: "cobol" }, null, 2) + "\\n";
+    await writeWorkspaceFile(root, "transformation/runs/" + runKey + "/spec.json", content);
+    await writeWorkspaceFile(root, snapshotPath, JSON.stringify({
+      schemaVersion: 1,
+      taskId,
+      sourceDigests: {
+        [inputPath]: createHash("sha256").update(content).digest("hex"),
+      },
+    }, null, 2) + "\\n");
+    const inputs = await loadAdvisorReviewSnapshot(root, snapshotPath, taskId);
+    assert.equal(inputs.length, 1);
+    assert.equal(inputs[0]?.content, content);
+
+    await writeWorkspaceFile(root, "transformation/runs/" + runKey + "/spec.json", content + "changed");
+    await assert.rejects(loadAdvisorReviewSnapshot(root, snapshotPath, taskId), /输入已变化/);
+  } finally {
     await rm(root, { recursive: true, force: true });
   }
 });

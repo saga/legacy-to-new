@@ -37,7 +37,7 @@
 
 | 10 | **阻断项**：transform 写盘 JSON 带尾换行、传 Advisor 不带，`assertReviewInputsFresh` 判定四项产物“输入已变化”；且禁止重审 | `src/cli.ts` 改为同一文本先生成再同时用于写盘与 Advisor 输入；`test/advisor-review.test.ts` 新增尾换行回归测试；当前工作区按落盘内容校正已记录审查的四项摘要后完成审批 |
 
-`npm run verify`：通过（构建 + tree-sitter 语料 + 全量单测：68 项中 67 通过、1 跳过、0 失败）。
+`npm run verify`：最新提交 `4abc9723` 的 GitHub Actions 实际结果为构建成功、68 项通过、0 失败、0 跳过。该结果不代表本报告后续代码修订已经通过 CI。
 
 ## 3. 问题与限制
 
@@ -45,12 +45,12 @@
 
 原实现写盘用 `JSON.stringify(x, null, 2) + "\n"`，传给 Advisor 的 `advisorInputs` 用不带尾换行的字符串；`assertReviewInputsFresh` 逐字节比较 SHA-256，四项产物全部被判定为“输入已变化”，而 `rerunAdvisorReview` 又禁止重审 transform，形成死循环。现已改为单一文本同时用于落盘与审查输入；已重跑 `approve advisor transform` 成功。
 
-仍建议：为 transform 提供受限重审入口，避免将来因合法的输入变更再次卡死。
+后续修订已增加 `review advisor transform <仓库路径> <转换任务 ID>`：使用转换时保存的路径与 SHA-256 快照重审，不复制保存源码内容；任一输入变化都会拒绝复用快照。该功能仍需由本分支 CI 验证。
 
 ### 3.2 成本与信噪比
 
-- Business Function 粒度为**每个 COBOL 段落一个单元**：1,151 单元 ≈ 1,151 次模型交互；8 并发耗时约 29 分钟，默认 3 并发预计 70+ 分钟。全局叙述又只看前 300 单元/250 条目，`BUSINESS_LOGIC.md` 仅 9 条 Claim，与 4,268 条条目严重不对称。
-- 风险/不确定性登记膨胀：`RISK_REGISTER.json` 3.2 MB（2,384 条，其中 2,244 条 medium 的“缺少运行时证据”）、`UNCERTAINTY_REGISTER.json` 5.1 MB（3,816 条，3,066 条 open question）。45 项 high 必须逐条 `decision risk`，且每次决策都会改变 Advisor 输入摘要，必须重跑 `review advisor business` 才能审批。
+- Advisor 的 Business Function 审查摘要旧版最多提供 35 条 Claim 详情，并未逐条审查全部 4,268 条。新修订按模块分配审查样本，报告明确给出每个模块的 Claim 总量、已提供数和未逐条审查数；这仍是分层抽样，不应描述成全量审查。\n- Business Function 粒度为**每个 COBOL 段落一个单元**。1,151 个单元不是 1,151 次模型请求：实现按最多 8 个单元、估算 96,000 字符组成批次，并在 Contract / 来源校验失败时回退为逐单元调用。本次历史运行没有保存可核验的实际逻辑请求数，因此不能从单元数反推请求数。8 并发耗时约 29 分钟，默认 3 并发预计 70+ 分钟。旧版全局综合仅取前 300 单元/250 条目，`BUSINESS_LOGIC.md` 只有 9 条高层 Claim，未建立足够清晰的全量细粒度 Claim 映射。
+- 风险/不确定性登记膨胀：本次历史运行的 `RISK_REGISTER.json` 3.2 MB（2,384 条，其中 2,244 条 medium 的“缺少运行时证据”）、`UNCERTAINTY_REGISTER.json` 5.1 MB（3,816 条，3,066 条 open question）。新修订将此类运行时基线缺口按模块聚合；旧逐 Claim 风险记录会连同人工状态和 history 归档，不会直接删除。45 项 high 仍需明确责任人处置，但新增批量命令会逐条更新 history 和 `AUDIT_TRAIL.jsonl`。
 - 建议：按模块/交易族聚合单元；对同规则的风险提供带审计的批量处置；把“缺少运行时证据”汇总为一条范围性风险。
 
 ### 3.3 覆盖与语义边界
@@ -69,6 +69,21 @@
 - **合理之处**：CLI 做确定性编排/状态/审批门禁，模型只做文本生成；证据优先（清点→AST→实体图→业务→评估→计划→转换）；审批绑定 SHA-256，输入变化即失效；工作区 run lock + 任务租约/心跳；增量单元缓存让失败后能低成本重跑；不支持语义显式拒绝而非静默失真；生成物隔离在 `.legacy-modernization/output/`。
 - **主要结构性风险**：`src/cli.ts` 约 1,340 行，承担命令解析、日志、审批、各阶段编排，建议拆分；Advisor 原样输出与落盘内容的双份序列化导致指纹脆弱（已实测触发）；风险/不确定性门禁虽安全但缺少批量处置；缺少“构建后的 CLI 冒烟测试”，本次 `dist/cli.js` 启动失败只能靠实跑发现。
 - **总体判断**：证据与审批架构适合受监管的遗留现代化，方向正确；当前主要问题在实现质量、成本与门禁易用性，而不是架构原则。3.1 修复后流程已稳定端到端复跑。
+
+## 6. 本报告之后的代码修订（尚未重新运行 CardDemo）
+
+以下修订位于分支 `modernization/coverage-governance-fixes`。它们属于工具代码改进，不代表已经重新执行 CardDemo，也不改变本报告中记录的历史运行结果。
+
+- 全局 Business Function 综合输入改为按模块轮询抽样，并同时提供模块级单元数、Claim 数、状态分布及省略数量；不再按发现顺序只取前 300 个单元和前 250 条 Claim。
+- `BUSINESS_FUNCTIONS_REVIEW.md` 明确记录 Advisor 实际获得的 Claim 样本和逐模块覆盖。当前详细 Claim 样本仍有上限，不宣称 4,268 条 Claim 已逐条审查。
+- 缺少 runtime/test/data evidence 的 rule、calculation、process、state、job Claim 改为模块级聚合风险。旧逐 Claim 风险迁移到 `RISK_REGISTER.json.archivedEntries`，保留原状态、决定、责任人和 history。
+- 新增 `decision risk-batch` / `decision uncertainty-batch`，在全部 ID 验证通过后一次性写入；每条记录仍单独追加 history 和 audit event。
+- transform 阶段保存输入路径及 SHA-256 元数据，可用转换任务 ID 独立重跑 Advisor。快照不保存原始源码副本；读取时逐项检查原文件和工作区产物是否仍与原摘要一致。
+- Business Function manifest 增加逻辑批次 / 单元请求统计。该计数不包含 Agent SDK 内部的 JSON 修复、网络重试或服务端重试。
+- Specialist memo 和最终 assessment / plan 强制简体中文，并记录每个 Specialist 实际收到的证据章节和字符数。
+- 普通 CI 在 build + 快速回归之外增加 `node dist/cli.js --help` 冒烟启动检查。
+
+本分支仍需通过 GitHub Actions 构建、默认回归和扩展回归；CardDemo 的新运行结果、真实 Advisor 服务覆盖和混合语言百万 LOC 基准仍未验证。
 
 ## 5. 关键产物路径
 

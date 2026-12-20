@@ -533,6 +533,72 @@ export async function createBusinessReverseEngineeringArtifacts(
     truncated: file.truncated,
     content: numberedLines(redactSensitiveValues(file.content)),
   }));
+  const moduleKeyForPath = (path: string): string => {
+    const parts = path.split("/").filter(Boolean);
+    return parts.length > 1 ? parts.slice(0, 2).join("/") : parts[0] ?? "(root)";
+  };
+  const stratifiedSelection = <T>(items: T[], keyOf: (item: T) => string, limit: number): T[] => {
+    const groups = new Map<string, T[]>();
+    for (const item of items) {
+      const key = keyOf(item) || "(unknown)";
+      const group = groups.get(key) ?? [];
+      group.push(item);
+      groups.set(key, group);
+    }
+    const keys = [...groups.keys()].sort((a, b) => a.localeCompare(b));
+    const offsets = new Map<string, number>();
+    const selected: T[] = [];
+    while (selected.length < limit) {
+      let added = false;
+      for (const key of keys) {
+        const values = groups.get(key)!;
+        const offset = offsets.get(key) ?? 0;
+        if (offset >= values.length) continue;
+        selected.push(values[offset]!);
+        offsets.set(key, offset + 1);
+        added = true;
+        if (selected.length >= limit) break;
+      }
+      if (!added) break;
+    }
+    return selected;
+  };
+  const selectedUnits = stratifiedSelection(
+    functionExtraction.synthesisEvidence,
+    (unit) => moduleKeyForPath(unit.path),
+    300,
+  );
+  const priorityItems = [...functionExtraction.items].sort((left, right) => {
+    const rank = (status: string): number => status === "conflict" ? 4
+      : status === "unknown" ? 3 : status === "inferred" ? 2 : status === "documented" ? 1 : 0;
+    return rank(right.status) - rank(left.status) ||
+      (left.sourceRefs[0]?.path ?? "").localeCompare(right.sourceRefs[0]?.path ?? "") ||
+      left.id.localeCompare(right.id);
+  });
+  const selectedBusinessItems = stratifiedSelection(
+    priorityItems,
+    (item) => moduleKeyForPath(item.sourceRefs[0]?.path ?? "(unmapped)"),
+    250,
+  );
+  const moduleKeys = [...new Set([
+    ...functionExtraction.synthesisEvidence.map((unit) => moduleKeyForPath(unit.path)),
+    ...functionExtraction.items.map((item) => moduleKeyForPath(item.sourceRefs[0]?.path ?? "(unmapped)")),
+  ])].sort((a, b) => a.localeCompare(b));
+  const businessFunctionModuleCoverage = moduleKeys.map((module) => {
+    const units = functionExtraction.synthesisEvidence.filter((unit) => moduleKeyForPath(unit.path) === module);
+    const items = functionExtraction.items.filter((item) =>
+      moduleKeyForPath(item.sourceRefs[0]?.path ?? "(unmapped)") === module);
+    return {
+      module,
+      units: units.length,
+      unitsSupplied: selectedUnits.filter((unit) => moduleKeyForPath(unit.path) === module).length,
+      businessItems: items.length,
+      businessItemsSupplied: selectedBusinessItems.filter((item) =>
+        moduleKeyForPath(item.sourceRefs[0]?.path ?? "(unmapped)") === module).length,
+      byStatus: Object.fromEntries(["observed", "documented", "inferred", "conflict", "unknown"].map((status) =>
+        [status, items.filter((item) => item.status === status).length])),
+    };
+  });
   const evidencePack = {
     sourceRevision,
     intent: redactSensitiveValues(intent ?? "INTENT.md 未提供。"),
@@ -557,22 +623,33 @@ export async function createBusinessReverseEngineeringArtifacts(
     sourceFileDigests,
     businessFunctionExtraction: {
       stats: functionExtraction.manifest.stats,
-      units: functionExtraction.synthesisEvidence.slice(0, 300).map((unit) => ({
+      moduleCoverage: businessFunctionModuleCoverage,
+      unitSelection: {
+        strategy: "按模块轮询，每个模块按排序后顺序提供代表单元；不是全量审查。",
+        total: functionExtraction.synthesisEvidence.length,
+        supplied: selectedUnits.length,
+        omitted: Math.max(0, functionExtraction.synthesisEvidence.length - selectedUnits.length),
+      },
+      units: selectedUnits.map((unit) => ({
         unitId: unit.unitId, path: unit.path, kind: unit.kind, symbol: unit.symbol,
         summary: unit.summary.slice(0, 240), itemIds: unit.itemIds.slice(0, 12), status: unit.status,
       })),
-      omittedUnits: Math.max(0, functionExtraction.synthesisEvidence.length - 300),
-      businessItems: functionExtraction.items.slice(0, 250).map((item) => ({
+      businessItemSelection: {
+        strategy: "先按 conflict/unknown/inferred/documented 排序，再按模块轮询；不是全量审查。",
+        total: functionExtraction.items.length,
+        supplied: selectedBusinessItems.length,
+        omitted: Math.max(0, functionExtraction.items.length - selectedBusinessItems.length),
+      },
+      businessItems: selectedBusinessItems.map((item) => ({
         id: item.id, kind: item.kind, title: item.title, description: item.description.slice(0, 240),
         status: item.status, sourceRefs: item.sourceRefs.slice(0, 2), openQuestions: item.openQuestions.slice(0, 3),
       })),
-      omittedBusinessItems: Math.max(0, functionExtraction.items.length - 250),
       removedUnits: functionExtraction.manifest.removedUnits.slice(0, 200),
       omittedRemovedUnits: Math.max(0, functionExtraction.manifest.removedUnits.length - 200),
       unresolvedPreviousUnits: functionExtraction.manifest.unresolvedPreviousUnits.slice(0, 200),
       omittedUnresolvedPreviousUnits: Math.max(0, functionExtraction.manifest.unresolvedPreviousUnits.length - 200),
       limitations: functionExtraction.manifest.limitations,
-      note: "完整函数级 Claim 和每个单元摘要保存在 BUSINESS_FUNCTIONS.json；这里是全局叙述阶段的有限摘要，不能将未提供项解释为不存在。",
+      note: "全局叙述输入按模块分层抽样；完整函数级 Claim 和单元索引保存在 BUSINESS_FUNCTIONS.json。未提供项是 unknown，不是不存在。",
     },
     sourceExcerpts: excerpts,
     coverageWarning: "上下文摘录和图数据均有上限。未提供的条目是 unknown，不是不存在；不得声称完整读取了仓库。",

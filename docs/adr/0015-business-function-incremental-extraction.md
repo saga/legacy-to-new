@@ -20,9 +20,9 @@ AST 分析已经具有文件分片缓存，但它的 checkpoint 不能代替业�
 4. 单元 ID 由仓库相对路径、限定符号名、符号类型和同名序号确定。单元输入指纹覆盖函数源码、文件级残余上下文、导入关系、可解析调用依赖，以及该函数范围内的 EntityGraph / SemanticGraph 证据。
 5. 每个单元独立执行结构化抽取，并把结果写入工作区 checkpoint。模型调用使用有限并发；成功单元在后续单元失败时仍可复用。缓存只在输入指纹和结果摘要均匹配时命中。
 6. 抽取结果统一由确定性逻辑分配稳定 ID（`BF-...` 前缀），按单元排序、校验重复 ID 和来源范围，再合并到 `BUSINESS_FUNCTIONS.json`。此文件是函数级明细与单元状态索引，不替代原有五项业务 artifacts。
-7. 全局业务综合阶段只负责系统上下文、场景和缺口叙述；不再重新生成或覆盖函数级 businessItems。为了控制上下文大小，综合阶段看到的是有上限的单元摘要，完整函数明细以 `BUSINESS_FUNCTIONS.json` 和 `BUSINESS_TRACEABILITY.json` 为准。
+7. 全局业务综合阶段只负责系统上下文、场景和缺口叙述；不再重新生成或覆盖函数级 businessItems。为了控制上下文大小，综合阶段看到的是按模块轮询的有界单元 / Claim 样本，同时提供每个模块的总量、纳入量、遗漏量和状态分布；不能按文件发现顺序只取前 N 项。完整函数明细以 `BUSINESS_FUNCTIONS.json` 和 `BUSINESS_TRACEABILITY.json` 为准。
 8. 删除、重命名和扫描范围变化形成 removed candidate；当前 AST 无法解析的旧单元进入 unresolvedPrevious。旧业务结论不自动带入新基线，也不自动认定为 dead code。超长单元、删除/重命名和未解析旧单元必须进入 `RISK_REGISTER.json` 与 `UNCERTAINTY_REGISTER.json`；后续分析不再提及时由登记机制保留历史记录，直到责任人处置。
-9. 业务 artifacts manifest 绑定 `BUSINESS_FUNCTIONS.json` 和 `BUSINESS_FUNCTIONS_REVIEW.md` 的 SHA-256。Advisor business review 读取有界的 review brief，brief 包含完整索引的 SHA-256、状态统计和优先审查 Claim；traceability check 和人工 business approval 也绑定完整索引。任一支持性产物变化都会使旧审批失效。
+9. 业务 artifacts manifest 绑定 `BUSINESS_FUNCTIONS.json` 和 `BUSINESS_FUNCTIONS_REVIEW.md` 的 SHA-256。Advisor review brief 按模块分配有限的优先 Claim 样本，并明确记录每个模块的总 Claim、已提供审查数和未逐条审查数；哈希绑定完整索引不等于 Advisor 读过完整索引。Advisor business review 读取有界的 review brief，brief 包含完整索引的 SHA-256、状态统计和优先审查 Claim；traceability check 和人工 business approval 也绑定完整索引。任一支持性产物变化都会使旧审批失效。
 10. Business Function checkpoints 和上一轮单元清单保存在 `.legacy-modernization/shards/business-functions/`。重新生成顶层 artifacts 不删除缓存依据；源码、AST 或依赖变化由指纹检测处理。
 
 ## 指纹和失效范围
