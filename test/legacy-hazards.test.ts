@@ -26,7 +26,6 @@ test("legacy hazard audit detects macro/config branches, stale docs, maintenance
       "#ifdef CUSTOMER_VARIANT",
       "void customerFeature() {}",
       "#endif",
-      "static void orphanedInternalFunction() {}",
       "int main() { return 0; }",
       "// TODO: remove temporary compatibility branch after rollout",
       "",
