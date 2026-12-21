@@ -39,6 +39,7 @@
 
 - 只将静态候选队列中的未解析关系、语法调用、推断关系和 unknown 节点交给 economy model。
 - 每个 evidence packet 包含有界局部子图、来源路径/行号、脱敏源码摘录和待确认问题。
+- COBOL 的数据声明层级与简单字段读写候选保留在 SemanticGraph 中；只有同文件唯一声明可生成 data_flow，复杂/动态/跨程序语义仍留在 unresolved，不允许由 Economy model 将候选关系升级为已确认事实。
 - 单 packet、总字符数、源文件读取数、批大小和每轮处理数量均有上限。
 - 通过 semantic.pre-analysis 路由到独立 economy profile。必须显式配置 provider model；未配置时默认跳过，不自动使用 Business 主模型。
 - 使用严格结构化输出；所有节点、边和源码引用必须属于当前 packet。引用无效、输出缺失或调用失败时记录 failed/unknown，不阻断 Business 流程。

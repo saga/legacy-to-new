@@ -40,11 +40,13 @@ SQL 表引用只从 `.sql` / `.ddl` 文件和 COBOL `EXEC SQL` 块提取，不�
 
 COBOL 规则候选只保留 88 条件名、01/77 记录级数据项、条件分支，以及算术与持久化写操作（`COMPUTE` / `ADD` / `SUBTRACT` / `MULTIPLY` / `DIVIDE` / `WRITE` / `REWRITE` / `DELETE` / `SORT` / `MERGE`）；纯 `MOVE` / `SET` 赋值不再作为候选，避免数千条逐行赋值淹没规则线索。
 
-这些模式不是完整语言解析器。动态分派、宏、存储过程内部、注入资源名称、JCL PROC 展开、调度日历、COPY REPLACING、COBOL 数据流和业务规则真值均无法据此确认。
+这些模式不是完整语言解析器。动态分派、宏、存储过程内部、注入资源名称、JCL PROC 展开、调度日历、COPY REPLACING、COBOL 复杂/跨程序数据流和业务规则真值均无法据此确认。
 
 当前 Tree-sitter 语法包不包含 COBOL / JCL / BMS / DDL 等主机语言，AST 分片覆盖为 0 时，`shards/portfolio.json` 的 `coverage.unparsedSourceFiles` 会记录未解析源码数量与扩展名；主机仓库应执行 `semantic` 获取静态线索。
 
-COBOL 规则候选置信度较低，必须结合 Copybook、数据布局、事务边界和负责人复核，不能直接认定为业务规则。
+COBOL 静态数据层现在会建立 01/02–49/77/78/88 声明层级，并对同一源码文件中唯一可绑定的简单 `MOVE`、`COMPUTE`、`ADD`、`SUBTRACT`、`MULTIPLY`、`DIVIDE` 与简单 IF/EVALUATE 条件生成字段读写和 `data_flow` 候选。每条边保留操作行；置信度不高于 medium；操作数无声明或有重名时记录 unresolved。该能力不处理 COPY 展开、COPY REPLACING、qualified name/alias、REDEFINES 存储重叠、OCCURS DEPENDING ON、复杂表达式/多行续接、跨段落别名、CALL 参数/返回值和跨程序字段传播。它是同文件语法候选，不是 runtime lineage 或完整程序切片。
+
+COBOL 规则候选置信度较低，必须结合 Copybook、完整数据布局、事务边界和负责人复核，不能直接认定为业务规则。
 
 ## 5. 运行时证据
 

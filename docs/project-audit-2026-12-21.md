@@ -36,6 +36,8 @@
 | P2 | Copilot/Tencent/WorkBuddy Provider 缺少统一公共响应上限 | Contract 统一限制 4 Mi 字符；Tencent 流式累积时提前拒绝，Copilot 在结果返回前拒绝，WorkBuddy 使用同一上限 | Provider cap 代码 CI #677 成功；默认 Contract 回归待新 CI 验收 |
 | P2 | 分片缓存只区分源码、parser 和 resolution，图构建规则升级可能误用旧图缓存 | 新增独立 EntityGraph builder fingerprint；图规则变化时重用 AST、重建 EntityGraph 并刷新 checkpoint | 跨 shard 解析变化和 builder 版本回归；CI #673 成功 |
 | P1 | Coverage Ledger 将不支持 AST 的 JCL/COBOL 源码误标为普通非源码 | 按 unsupported extension 分类为 `unparsed_source`，真正文档/配置才为 `not_ast_source`；加入 `coverage --files`，semantic 命令同步账本 | Coverage Ledger regression；CI #686/#687 成功 |
+| P1 | SemanticGraph 的部分源码读取再次使用原路径，存在 symlink/TOCTOU 与大文件读取边界不一致 | 新增 safe-read helper：canonical root/realpath 检查、拒绝 symlink、regular-file 校验、大小预检/后验、O_NOFOLLOW（平台支持）；统一 SemanticGraph / Queue / Business Function / Advisor 源码读入 | safe-read path/symlink/size regression；CI #690/#691 成功 |
+| P1 | COBOL 字段声明和 MOVE/COMPUTE 缺少可追踪的字段数据流候选 | 生成数据项层级、简单语句 read/write/data_flow 边；多候选或未声明操作数显式 unresolved；限制置信度 | COBOL data-flow regression；CI #692 成功 |
 | P1 | Scanner 忽略 `.cxx/.hh/.hxx`、C++ 模板/模块扩展和大写 `.C/.H`，可能漏掉 C++ 文件 | 扩展 scanner 白名单、Language Adapter registry、AST unparsed fallback 与 parser fingerprint；`.C/.H` 归一化为 C++ `.cpp/.hpp` | scanner regression；CI #688 成功 |
 | P2 | CLI、架构图、时序图、工作流说明和测试策略没有及时反映统一图、Economy queue、C++ 试点和扩展测试边界 | 更新 README、架构图、时序图、现代化流程、ADR-0003/0004/0008、ADR-0018、测试策略、Action List 和第三方说明 | 文档提交 CI #674/#675 成功 |
 
@@ -50,7 +52,7 @@
 ### 3.1 代码语义覆盖
 
 1. B-06 仍缺 namespace/module alias、import/export 可见性、模板实例化、宏预处理、C++ overload resolution、函数指针、虚派发、动态注册、反射和运行时入口。现有解析只做保守候选绑定。
-2. B-07 尚未实现变量/字段定义-使用、参数/返回值跨过程传播、SQL column lineage、Copybook 字段级映射、消息/文件/队列端到端读写和控制流路径条件。当前 reads_data/writes_data 不能代表字段级 lineage。
+2. B-07 目前有受限 COBOL 局部字段数据流：01/02–49/77/78/88 声明层级和同文件唯一绑定的简单 MOVE/COMPUTE/ADD/SUBTRACT/MULTIPLY/DIVIDE 与 IF/EVALUATE 读取；操作数无声明或重名时保留 unresolved。仍未实现 COPY 展开/REPLACING、REDEFINES/OCCURS DEPENDING ON、复杂/多行语句、qualified names、CALL 参数/返回值跨过程传播、SQL column lineage、Copybook 字段映射、消息/文件/队列端到端读写和控制流路径条件。这些候选边不能被解释为真实值传播或完整 lineage。
 3. COBOL/JCL 仍有重要缺口：COPY REPLACING、动态 CALL、PERFORM THRU、JCL PROC/符号参数、DB2/CICS/VSAM/MQ 与调度器关系需要真实 parser / compiler / scheduler evidence。
 4. C/C++ 的一个 `compile_commands.json` 只代表一个构建数据库，不代表所有平台、宏 profile、客户配置或链接入口。当前 Clang 前端是显式调用的单翻译单元语义快照，不是自动构建矩阵。
 5. C/C++ 插件参数现在 fail-closed，但仍信任显式配置的 `CLANGXX` 可执行文件及其所在环境；若该二进制不可信，参数过滤不能建立工具链信任。
@@ -73,6 +75,7 @@
 4. 运行时 baseline capture、controlled execution 和 independent verification 仍在 workflow 中 disabled；目前不采集生产数据库/文件/消息副作用，也不自动执行新旧系统差分等价验证。
 5. CLI actor 仍是自报值，未通过企业 IAM 认证。生产环境需要宿主注入受信任身份；当前不能将审计记录中的 actor 视为已认证员工身份。
 6. 当前保真策略、风险登记和 approval invalidation 的设计边界是合理的；但源修订、规则版本、CLI/build、parser、graph schema、外部证据窗口和所有 artifact 尚未收敛为单一完整 analysis manifest。
+7. safe-read helper 对 canonical path、普通文件、最终路径 O_NOFOLLOW（平台支持）和大小边界提供统一保护；它不能完全消除操作系统层面父目录在 realpath 后被并发替换的极窄窗口，若需要抵御恶意本地并发写入，应进一步采用原生 openat/目录句柄相对打开。
 
 ### 3.4 供应链、Provider 与测试
 
@@ -122,6 +125,8 @@
 - #681/#682：审计报告与 Action List 更新的 CI 成功。
 - #686/#687：Coverage Ledger 实现、逐文件未解析状态分类和回归测试成功。
 - #688：C++ 文件 inventory 扩展与回归测试成功。
+- #690/#691：安全源码读取 helper 与 semantic queue 调用清理成功。
+- #692：COBOL 局部数据流候选与回归测试成功。
 
 ## 7. 审计结论
 

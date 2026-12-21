@@ -36,7 +36,7 @@
 - [~] B-04 CodeEvidenceGraph 已为节点/边保存来源、解析器/证据类型、路径/行号、置信度及 EXTRACTED/RESOLVED/INFERRED/RUNTIME_OBSERVED/UNKNOWN 分类；unresolved 和 ambiguous 已显式标记 UNKNOWN，缺失 include / Copybook 不再伪装为 resolved。源码 revision/hash 的完整绑定和运行时观察窗口元数据仍待补齐。
 - [~] B-05 已提供邻居遍历、最短有界路径和入向影响范围查询；查询有 maxDepth/maxNodes/maxEdges/maxVisitedNodes/maxVisitedEdges/maxPaths 预算，返回 truncated 与访问计数，避免高扇出图无界展开。模块级子图、持久化查询索引和真实大图性能验证仍待补齐。
 - [~] B-06 已实现同文件、词法作用域兼容且唯一的保守 call binding；直接导入文件中的唯一同名顶层符号标记 inferred；多候选标记 ambiguous 并携带候选 ID；无法确定的保留 unresolved。重载声明现在按源码位置保留独立节点，不再同限定名覆盖；调用仍保留 ambiguous，未实现基于参数类型的重载选择。已支持 C/C++ 双引号 include 本地文件解析，Copybook 唯一名称匹配仍为 inferred。尚未实现导入 alias/export 可见性绑定、namespace / template / macro、函数指针、虚派发、动态注册和外部入口；当前不是完整语言级调用图。
-- [ ] B-07 改进数据流关系：变量定义-使用、参数/返回值传播、SQL 读写表字段、Copybook 数据结构、文件/消息/队列读写；无法确定时保留 unresolved。
+- [~] B-07 已为 COBOL 增加 01/02–49/77/78/88 数据声明节点与 contains 层级；对同文件唯一声明的简单 MOVE/COMPUTE/ADD/SUBTRACT/MULTIPLY/DIVIDE 和简单 IF/EVALUATE 条件生成字段级 reads_data/writes_data/data_flow 候选，边携带操作行，置信度不高于 medium；未声明/重名字段进入 unresolved。尚未实现 COPY 展开/REPLACING、qualified names/alias、REDEFINES/OCCURS DEPENDING ON、复杂/多行表达式、参数/返回值传播、SQL column lineage、跨段落/跨程序传播及消息/文件端到端 lineage。
 - [x] B-08 已生成稳定排序、schema version 固定的 `.legacy-modernization/code-evidence-graph.json`，导出邻居/路径/影响范围查询 API，并提供 `graph neighbors|impact|path` CLI 查询命令。
 - [~] B-09 分片缓存持久化并复用每个 shard 的 AST/EntityGraph。现已拆分 AST/parser、EntityGraph builder、repository resolution 三种 fingerprint；builder 规则变更需同步 bump `ENTITY_GRAPH_FINGERPRINT_BASE`。源码或 AST 解析规则变化才重解析 AST；图规则或全仓库路径清单变化时复用 AST、刷新 EntityGraph 与 checkpoint。已覆盖新增跨分片 import 目标、graph builder 版本变化的回归测试。仍未做到单文件级关系增量与模块边界变化下的最小重分片。
 - [~] B-10 已按 shard 持久化 AST 与 EntityGraph，并在运行时合并缓存图；但最终兼容 artifact 和全局索引仍需在内存物化完整图，尚未达到百万级节点/千万级边的流式查询与持久化验收。
@@ -121,9 +121,11 @@ SEMANTIC_PREANALYSIS_ENABLED=false
 - [x] H-05 检查 main CI run 50628755106：build 成功，测试 71 项中 69 项通过、2 项失败；失败为 Advisor transform snapshot 测试 JSON fixture 换行错误，以及 batch audit 测试把字面反斜杠-n 当作换行分隔符。
 - [x] H-06 修复上述两个测试 fixture（仅修正测试中的换行字面量，不改变生产逻辑）。
 - [x] H-07 本 Action List 与测试修复提交到 main（commit `eeeaef081a5466e2d52e174d147b345a0dc4819a`）。
-- [~] H-08 统一图路径/CLI、分片图合并、语义队列、economy pre-analysis、Advisor handoff 和上下文压缩通过 CI #644–#675；缓存指纹分离和图缓存刷新通过 #673；架构文档/Action List/测试策略/审计报告通过 #674–#682；Coverage Ledger 源码与 `unparsed_source` 分类及默认回归通过 #686/#687；C++ template/module/uppercase extension inventory 通过 #688；Skill symlink hardening 通过 #676；统一 Provider 响应上限通过 #677；重载符号独立身份与 ambiguous call regression 通过 #678；统一响应 Contract 默认测试通过 #679。此前 #669–#685 的部分失败均已由后续 main 修复；旧失败 commit 不代表当前 main 失败。
+- [~] H-08 统一图路径/CLI、分片图合并、语义队列、economy pre-analysis、Advisor handoff 和上下文压缩通过 CI #644–#675；缓存指纹分离和图缓存刷新通过 #673；架构文档/Action List/测试策略/审计报告通过 #674–#682；Coverage Ledger 源码与 `unparsed_source` 分类及默认回归通过 #686/#687；C++ template/module/uppercase extension inventory 通过 #688；源码安全读取 helper 通过 #690/#691；COBOL 局部数据流候选与回归通过 #692；Skill symlink hardening 通过 #676；统一 Provider 响应上限通过 #677；重载符号独立身份与 ambiguous call regression 通过 #678；统一响应 Contract 默认测试通过 #679。此前 #669–#685 的部分失败均已由后续 main 修复；旧失败 commit 不代表当前 main 失败。
 - [ ] H-09 真实仓库运行静态分析+Haiku 前置分析 A/B，量化 token/成本与业务识别质量。
 - [x] H-15 修复 C++ inventory 对 `.cxx/.hh/.hxx/.ipp/.tpp/.inl/.cppm/.ixx` 与大写 `.C/.H` 后缀的遗漏；同步注册 C++ parser adapter、unparsed-source fallback 与 AST parser fingerprint，避免将未发现的文件误判为仓库中不存在。回归与完整 CI 由 #688 通过。
+- [x] H-16 新增统一 safe-read helper，限制源码读取在 canonical workspace root 内，拒绝 symlink/非普通文件，预检与读取后校验大小，并在平台支持时用 O_NOFOLLOW 打开最终文件；用于 SemanticGraph、Semantic Queue、Business Function 和 Advisor review。包含路径越界、文件/目录 symlink、大小上限回归；CI #690/#691 通过。
+- [~] H-17 为 COBOL 添加同文件数据声明层级和受限字段读写/data_flow 候选：简单 MOVE/COMPUTE/算术语句与条件读取；未解析/重名字段保留 unresolved。默认回归 CI #692 通过；跨过程、COPY/REPLACING、REDEFINES、OCCURS DEPENDING ON、SQL 列血缘和参数/返回传播仍未完成。
 - [x] H-11 已完成全仓库文件清单、第一方主代码路径、默认/扩展测试、CI、Skills、架构/运行手册和主要 ADR 一致性审计；发现项与未完成项见 `docs/project-audit-2026-12-21.md`。第三方研究材料与上游参考镜像按源快照保留，未当作本项目实现代码改写；完整 npm license inventory/SBOM 仍作为后续供应链任务。
 - [x] H-10 已实现 AST / parser、EntityGraph builder、repository resolution 三层缓存指纹，并新增跨 shard unresolved→resolved 与 graph builder version refresh 回归测试；代码与回归测试由 CI #673 验证通过。
 - [~] H-12 已为 Copilot/Tencent/WorkBuddy 建立 4 Mi 字符公共响应上限；Tencent 在流式累积时提前拒绝，Copilot 在返回前拒绝，公共 Zod Contract 最终兜底。公共 Contract 默认测试由 CI #679 通过；WorkBuddy SSE 超限回归位于扩展测试目录，尚未执行完整扩展套件；Copilot SDK 在 `sendAndWait` 返回前仍会物化其响应，不能称为传输层增量截断。
