@@ -1,4 +1,5 @@
-import { mkdir, lstat, readFile, rename, writeFile, appendFile, unlink, stat, rm } from "node:fs/promises";
+import { mkdir, lstat, rename, writeFile, appendFile, unlink, stat, rm } from "node:fs/promises";
+import { readFileWithinRoot } from "./safe-read.js";
 import { randomUUID } from "node:crypto";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -145,7 +146,7 @@ export async function readArtifact(rootPath: string, name: string): Promise<stri
   const path = await safeFilePath(rootPath, ARTIFACT_DIRECTORY + "/" + name, false);
   if (!path) return undefined;
   try {
-    return await readFile(path, "utf8");
+    return (await readFileWithinRoot(rootPath, ARTIFACT_DIRECTORY + "/" + name, 1024 * 1024 * 1024)).toString("utf8");
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") return undefined;
     throw error;
@@ -182,7 +183,7 @@ export async function readWorkspaceFile(rootPath: string, relativePath: string):
   const path = await safeFilePath(rootPath, ARTIFACT_DIRECTORY + "/" + relativePath, false);
   if (!path) return undefined;
   try {
-    return await readFile(path, "utf8");
+    return (await readFileWithinRoot(rootPath, ARTIFACT_DIRECTORY + "/" + relativePath, 1024 * 1024 * 1024)).toString("utf8");
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") return undefined;
     throw error;
