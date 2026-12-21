@@ -14,7 +14,7 @@ export type SemanticNodeKind =
 export type SemanticRelationType =
   | "contains" | "calls" | "references" | "inherits" | "implements" | "depends_on"
   | "reads_data" | "writes_data" | "reads_file" | "writes_file" | "publishes"
-  | "subscribes" | "invokes" | "copies" | "performs" | "schedules" | "triggers";
+  | "subscribes" | "invokes" | "copies" | "performs" | "schedules" | "triggers" | "data_flow";
 
 export type SemanticEvidenceKind =
   | "tree-sitter-syntax" | "compiler" | "lsp" | "runtime" | "static-pattern"
@@ -327,6 +327,52 @@ function expandJclSymbols(value: string, symbols: Map<string, string>): string {
     symbols.get(name.toUpperCase()) ?? whole);
 }
 
+interface CobolDataDeclaration {
+  level: number;
+  name: string;
+  line: number;
+  picture?: string;
+  usage?: string;
+  redefines?: string;
+  occurs?: string;
+}
+
+/**
+ * Extract physical-line COBOL data declarations for evidence navigation.
+ * Continuations, COPY REPLACING, level-66 RENAMES and compiler storage layout
+ * are deliberately not expanded by this lightweight pass.
+ */
+function parseCobolDataDeclarations(content: string): CobolDataDeclaration[] {
+  const result: CobolDataDeclaration[] = [];
+  for (const [index, raw] of content.split(/\r?\n/).entries()) {
+    const statement = stripCobolLine(raw);
+    if (!statement) continue;
+    const match = /^\s*(01|0[2-9]|[1-4][0-9]|66|77|78|88)\s+([A-Z0-9-]+)\b(.*)$/i.exec(statement);
+    if (!match?.[1] || !match[2]) continue;
+    const level = Number(match[1]);
+    const name = match[2].toUpperCase();
+    const clause = (match[3] ?? "").trim();
+    const picture = /\bPIC(?:TURE)?\s+(?:IS\s+)?([A-Z0-9()VSPX,+-]+)/i.exec(clause)?.[1];
+    const usage = /\bUSAGE\s+(?:IS\s+)?(COMP-3|COMP-5|COMP|BINARY|DISPLAY|PACKED-DECIMAL|INDEX|POINTER)/i.exec(clause)?.[1];
+    const redefines = /\bREDEFINES\s+([A-Z0-9-]+)/i.exec(clause)?.[1];
+    const occurs = /\bOCCURS\s+([0-9]+(?:\s+TO\s+[0-9]+)?)/i.exec(clause)?.[1];
+    result.push({
+      level, name, line: index + 1,
+      ...(picture ? { picture: picture.toUpperCase() } : {}),
+      ...(usage ? { usage: usage.toUpperCase() } : {}),
+      ...(redefines ? { redefines: redefines.toUpperCase() } : {}),
+      ...(occurs ? { occurs: occurs.toUpperCase() } : {}),
+    });
+  }
+  return result;
+}
+
+const COBOL_LITERAL_WORDS = new Set([
+  "ZERO", "ZEROS", "ZEROES", "SPACE", "SPACES", "QUOTE", "QUOTES",
+  "HIGH-VALUE", "HIGH-VALUES", "LOW-VALUE", "LOW-VALUES",
+  "TRUE", "FALSE", "NULL", "NULLS",
+]);
+
 function parseCobolSelects(content: string): Array<{ name: string; target: string; line: number }> {
   const results: Array<{ name: string; target: string; line: number }> = [];
   let active: { text: string; line: number } | undefined;
@@ -577,14 +623,99 @@ export async function buildSemanticGraph(
       const isCopybook = extension === ".cpy";
       const programId = addNamedNode(isCopybook ? "copybook" : "program", programName, { path: file.path,
         ...(programMatch ? { line: lineAt(content, programMatch.index) } : {}) }, undefined, true);
+
+      const dataItemIdsByName = new Map<string, string[]>();
+      const dataStack: Array<{ level: number; id?: string; qualifiedName: string }> = [];
+      for (const declaration of parseCobolDataDeclarations(content)) {
+        const { level, name, line } = declaration;
+        if (level === 66) {
+          unresolved.push({
+            category: "cobol-data-layout", source: programName,
+            detail: "66-level RENAMES data layout is not expanded into field lineage.",
+            path: file.path, line,
+          });
+          continue;
+        }
+        if (level >= 1 && level <= 49) {
+          while (dataStack.length && dataStack[dataStack.length - 1]!.level >= level) dataStack.pop();
+        }
+        const parent = [...dataStack].reverse().find((entry) => Boolean(entry.id));
+        const standalone = level === 77 || level === 78;
+        const qualifiedParent = standalone ? undefined : parent;
+        const parentId = level === 88 ? parent?.id : standalone ? undefined : parent?.id;
+        if (level === 88 && !parentId) {
+          unresolved.push({
+            category: "cobol-data-layout", source: programName,
+            detail: "88-level condition name has no unambiguous preceding data item.",
+            path: file.path, line,
+          });
+        }
+        const qualifiedName = [qualifiedParent?.qualifiedName ?? programName, name].join("::");
+        let itemId: string | undefined;
+        if (name !== "FILLER") {
+          const symbolKind = level === 88 ? "condition-name" : level === 78 ? "constant" : "data-item";
+          itemId = addNamedNode("symbol", qualifiedName, { path: file.path, line }, {
+            language: "COBOL", symbolKind, dataLevel: level,
+            ...(declaration.picture ? { picture: declaration.picture } : {}),
+            ...(declaration.usage ? { usage: declaration.usage } : {}),
+            ...(declaration.redefines ? { redefines: declaration.redefines } : {}),
+            ...(declaration.occurs ? { occurs: declaration.occurs } : {}),
+          }, true);
+          const ids = dataItemIdsByName.get(name) ?? [];
+          ids.push(itemId);
+          dataItemIdsByName.set(name, ids);
+          addEdge(parentId ?? programId, itemId, "contains", {
+            kind: "cobol", path: file.path, line,
+            detail: level === 88
+              ? "COBOL 88-level condition name belongs to the preceding data item."
+              : "COBOL data declaration hierarchy; syntactic declaration only, not runtime storage proof.",
+          }, "medium");
+        }
+        if (level >= 1 && level <= 49) {
+          dataStack.push({ level, ...(itemId ? { id: itemId } : {}), qualifiedName });
+        } else if (level === 77 || level === 78) {
+          dataStack.length = 0;
+        }
+      }
+
+      const resolveCobolDataItem = (name: string, line: number, role: string): string | undefined => {
+        const candidates = dataItemIdsByName.get(name.toUpperCase()) ?? [];
+        if (candidates.length === 1) return candidates[0];
+        unresolved.push({
+          category: "cobol-data-reference", source: programName,
+          detail: candidates.length
+            ? role + " '" + name + "' matches multiple declarations; no scope-qualified binding was attempted."
+            : role + " '" + name + "' has no declaration in this source file; COPY/alias/runtime resolution is required.",
+          path: file.path, line,
+        });
+        return undefined;
+      };
+      const emitCobolRead = (id: string, line: number, detail: string): void => {
+        addEdge(programId, id, "reads_data", { kind: "cobol", path: file.path, line, detail }, "medium");
+      };
+      const emitCobolWrite = (id: string, line: number, detail: string): void => {
+        addEdge(programId, id, "writes_data", { kind: "cobol", path: file.path, line, detail }, "medium");
+      };
+      const emitCobolFlow = (sourceId: string, targetId: string, line: number, operation: string): void => {
+        addEdge(sourceId, targetId, "data_flow", {
+          kind: "cobol", path: file.path, line,
+          detail: operation + " data-flow candidate; unique same-file identifier binding only, no runtime value or cross-procedure propagation.",
+        }, "medium");
+      };
+
       const lines = content.split(/\r?\n/);
       let inExecSql = false;
       let execSql = "";
       let execSqlLine = 0;
+      let inProcedureDivision = false;
       for (let index = 0; index < lines.length; index += 1) {
         const statement = stripCobolLine(lines[index] ?? "");
         if (!statement) continue;
         const lineNumber = index + 1;
+        if (/^\s*PROCEDURE\s+DIVISION\b/i.test(statement)) {
+          inProcedureDivision = true;
+          continue;
+        }
         const findingBase = {
           program: programName, source: { path: file.path, line: lineNumber },
           confidence: "low" as const, reviewStatus: "candidate" as const,
@@ -599,6 +730,74 @@ export async function buildSemanticGraph(
           inExecSql = false; execSql = "";
         }
         const insideExecBlock = wasInExecSql || startsExecBlock;
+        if (!insideExecBlock && inProcedureDivision) {
+          const move = /^\s*MOVE\s+(.+?)\s+TO\s+(.+?)\s*\.?\s*$/i.exec(statement);
+          if (move?.[1] && move[2]) {
+            const sourceOperand = move[1].trim();
+            const sourceName = /^([A-Z][A-Z0-9-]*)$/i.exec(sourceOperand)?.[1];
+            const targetNames = move[2].replace(/\.$/, "").trim().split(/\s+/);
+            const validTargets = targetNames.length > 0 && targetNames.every((item) => /^[A-Z][A-Z0-9-]*$/i.test(item));
+            if (validTargets) {
+              let sourceId: string | undefined;
+              if (sourceName && !COBOL_LITERAL_WORDS.has(sourceName.toUpperCase())) {
+                sourceId = resolveCobolDataItem(sourceName, lineNumber, "MOVE source");
+              } else if (!sourceName && !/^['"].*['"]$/.test(sourceOperand) &&
+                  !/^[-+]?\d+(?:\.\d+)?$/.test(sourceOperand)) {
+                unresolved.push({
+                  category: "cobol-data-expression", source: programName,
+                  detail: "MOVE source is a compound expression or reference modification and was not expanded.",
+                  path: file.path, line: lineNumber,
+                });
+              }
+              if (sourceId) emitCobolRead(sourceId, lineNumber, "COBOL MOVE source operand read.");
+              for (const targetName of targetNames) {
+                const targetId = resolveCobolDataItem(targetName, lineNumber, "MOVE target");
+                if (!targetId) continue;
+                emitCobolWrite(targetId, lineNumber, "COBOL MOVE target operand write.");
+                if (sourceId) emitCobolFlow(sourceId, targetId, lineNumber, "COBOL MOVE");
+              }
+            } else {
+              unresolved.push({
+                category: "cobol-data-expression", source: programName,
+                detail: "MOVE has multiple or qualified receivers outside the supported simple-identifier subset.",
+                path: file.path, line: lineNumber,
+              });
+            }
+          }
+
+          const compute = /^\s*COMPUTE\s+([A-Z][A-Z0-9-]*)\s*=\s*(.+?)\s*\.?\s*$/i.exec(statement);
+          if (compute?.[1] && compute[2]) {
+            const targetId = resolveCobolDataItem(compute[1], lineNumber, "COMPUTE target");
+            if (targetId) emitCobolWrite(targetId, lineNumber, "COBOL COMPUTE target write.");
+            const operands = [...new Set(compute[2].match(/[A-Z][A-Z0-9-]*/gi) ?? [])]
+              .filter((name) => !COBOL_LITERAL_WORDS.has(name.toUpperCase()));
+            for (const operand of operands) {
+              const sourceId = resolveCobolDataItem(operand, lineNumber, "COMPUTE operand");
+              if (!sourceId) continue;
+              emitCobolRead(sourceId, lineNumber, "COBOL COMPUTE source operand read.");
+              if (targetId) emitCobolFlow(sourceId, targetId, lineNumber, "COBOL COMPUTE");
+            }
+          }
+
+          const arithmetic = /^\s*(ADD|SUBTRACT|MULTIPLY|DIVIDE)\s+([A-Z][A-Z0-9-]*)\s+(TO|FROM|BY|INTO)\s+([A-Z][A-Z0-9-]*)\s*\.?\s*$/i.exec(statement);
+          if (arithmetic?.[1] && arithmetic[2] && arithmetic[3] && arithmetic[4]) {
+            const operation = arithmetic[1]!.toUpperCase();
+            const sourceId = resolveCobolDataItem(arithmetic[2]!, lineNumber, operation + " source");
+            const targetId = resolveCobolDataItem(arithmetic[4]!, lineNumber, operation + " target");
+            if (sourceId) emitCobolRead(sourceId, lineNumber, "COBOL " + operation + " source operand read.");
+            if (targetId) {
+              emitCobolRead(targetId, lineNumber, "COBOL " + operation + " target prior-value read.");
+              emitCobolWrite(targetId, lineNumber, "COBOL " + operation + " target write.");
+            }
+            if (sourceId && targetId) emitCobolFlow(sourceId, targetId, lineNumber, "COBOL " + operation);
+          }
+
+          const conditional = /^\s*(?:IF|EVALUATE)\s+([A-Z][A-Z0-9-]*)\b/i.exec(statement);
+          if (conditional?.[1]) {
+            const conditionId = resolveCobolDataItem(conditional[1], lineNumber, "condition");
+            if (conditionId) emitCobolRead(conditionId, lineNumber, "COBOL condition operand read.");
+          }
+        }
         if (!insideExecBlock) {
           const conditionName = /^\s*88\s+([A-Z0-9-]+)\s+(?:VALUE|VALUES)\s+(.+)$/i.exec(statement);
           if (conditionName?.[1] && conditionName[2]) {
