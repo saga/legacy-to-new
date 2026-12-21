@@ -55,3 +55,40 @@ test("COBOL data declarations produce a sourced hierarchy and simple local data-
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+test("COBOL data-flow resolver never guesses among duplicate unqualified field names", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-cobol-ambiguous-fields-"));
+  try {
+    await writeFile(join(root, "AMBIG.cbl"), [
+      "       IDENTIFICATION DIVISION.",
+      "       PROGRAM-ID. AMBIG.",
+      "       DATA DIVISION.",
+      "       WORKING-STORAGE SECTION.",
+      "       01 RECORD-A.",
+      "          05 WS-AMOUNT PIC 9(5).",
+      "       01 RECORD-B.",
+      "          05 WS-AMOUNT PIC 9(5).",
+      "       01 RECORD-OUT.",
+      "          05 WS-TOTAL PIC 9(7).",
+      "       PROCEDURE DIVISION.",
+      "           MOVE WS-AMOUNT TO WS-TOTAL.",
+      "",
+    ].join("\n"));
+    const snapshot = await scanRepository(root);
+    const graph = await buildSemanticGraph(root, snapshot, emptyAst);
+    const duplicateSources = graph.nodes.filter((node) =>
+      node.kind === "symbol" && node.name.endsWith("::WS-AMOUNT"));
+    const total = graph.nodes.find((node) =>
+      node.kind === "symbol" && node.name === "AMBIG::RECORD-OUT::WS-TOTAL");
+    assert.equal(duplicateSources.length, 2);
+    assert.ok(total);
+    assert.ok(graph.unresolved.some((item) =>
+      item.category === "cobol-data-reference" && item.detail.includes("multiple declarations")));
+    assert.equal(graph.edges.some((edge) =>
+      edge.type === "data_flow" && edge.target === total.id &&
+      duplicateSources.some((source) => source.id === edge.source)), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
