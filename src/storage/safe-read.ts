@@ -1,6 +1,6 @@
 import { constants as fsConstants } from "node:fs";
 import { lstat, open, realpath, stat } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export type SafeRootFileReader = (relativePath: string, maxBytes: number) => Promise<Buffer>;
 
@@ -31,10 +31,24 @@ export async function createSafeRootFileReader(rootPath: string): Promise<SafeRo
     }
     const absolute = resolve(root, ...segments);
     assertInsideRoot(root, absolute, "源码");
-    const initialInfo = await lstat(absolute);
-    if (initialInfo.isSymbolicLink() || !initialInfo.isFile()) {
-      throw new Error("源码必须是普通文件，不能是符号链接：" + relativePath);
+    let current = root;
+    let initialInfo;
+    for (let index = 0; index < segments.length; index += 1) {
+      current = join(current, segments[index]!);
+      const info = await lstat(current);
+      if (info.isSymbolicLink()) {
+        throw new Error("源码路径的文件或目录组件不能是符号链接：" + relativePath);
+      }
+      const isLast = index === segments.length - 1;
+      if (!isLast && !info.isDirectory()) {
+        throw new Error("源码路径的中间组件必须是目录：" + relativePath);
+      }
+      if (isLast && !info.isFile()) {
+        throw new Error("源码必须是普通文件：" + relativePath);
+      }
+      if (isLast) initialInfo = info;
     }
+    if (!initialInfo) throw new Error("源码路径缺少文件组件：" + relativePath);
     if (initialInfo.size > maxBytes) {
       throw new Error("源码文件超过读取大小上限：" + relativePath);
     }

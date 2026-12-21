@@ -24,6 +24,9 @@ test("safe root reader rejects a file symlink and a directory symlink escaping r
   const outside = await mkdtemp(join(tmpdir(), "legacy-safe-read-outside-"));
   try {
     await mkdir(join(root, "src"), { recursive: true });
+    await mkdir(join(root, "internal-target"), { recursive: true });
+    await writeFile(join(root, "internal-target", "internal.cbl"), "INTERNAL DATA\n");
+    await symlink(join(root, "internal-target"), join(root, "internal-link"), "dir");
     await mkdir(join(outside, "private"), { recursive: true });
     await writeFile(join(outside, "private", "secret.cbl"), "SECRET DATA\n");
     await symlink(join(outside, "private", "secret.cbl"), join(root, "src", "linked.cbl"));
@@ -32,6 +35,7 @@ test("safe root reader rejects a file symlink and a directory symlink escaping r
     const read = await createSafeRootFileReader(root);
     await assert.rejects(read("src/linked.cbl", 1024), /普通文件|符号链接|ELOOP/);
     await assert.rejects(read("linked-dir/secret.cbl", 1024), /越过仓库根目录|普通文件|符号链接|ELOOP/);
+    await assert.rejects(read("internal-link/internal.cbl", 1024), /路径的文件或目录组件不能是符号链接/);
   } finally {
     await rm(root, { recursive: true, force: true });
     await rm(outside, { recursive: true, force: true });
