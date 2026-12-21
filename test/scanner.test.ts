@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -111,5 +111,31 @@ test("scanner inventories common C++ source, header, template, module and upperc
     }
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+
+test("collectContextFiles does not follow a symlink path injected into a stale snapshot", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-context-symlink-"));
+  const outside = await mkdtemp(join(tmpdir(), "legacy-context-outside-"));
+  try {
+    await writeFile(join(root, "main.cbl"), "       PROGRAM-ID. MAIN.\n");
+    await writeFile(join(outside, "secret.cbl"), "       PROGRAM-ID. SECRET.\n");
+    await symlink(join(outside, "secret.cbl"), join(root, "linked.cbl"));
+    const snapshot = await scanRepository(root);
+    const forgedSnapshot = {
+      ...snapshot,
+      totalFiles: snapshot.totalFiles + 1,
+      files: [...snapshot.files, {
+        path: "linked.cbl", extension: ".cbl", language: "COBOL",
+        sizeBytes: 32, modifiedAtMs: Date.now(),
+      }],
+    };
+    const contexts = await collectContextFiles(root, forgedSnapshot);
+    assert.equal(contexts.some((item) => item.path === "linked.cbl"), false);
+    assert.equal(contexts.some((item) => item.content.includes("SECRET")), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(outside, { recursive: true, force: true });
   }
 });

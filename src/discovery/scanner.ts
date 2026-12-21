@@ -1,4 +1,5 @@
-import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { lstat, readdir, realpath, stat } from "node:fs/promises";
+import { createSafeRootFileReader } from "../storage/safe-read.js";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const DEFAULT_MAX_FILES = 3_000;
@@ -405,14 +406,13 @@ export async function collectContextFiles(
   rootPath: string,
   snapshot: DiscoverySnapshot,
 ): Promise<ContextFile[]> {
-  const root = resolve(rootPath);
+  const readSource = await createSafeRootFileReader(rootPath);
   const ranked = [...snapshot.files]
     .sort((left, right) => contextScore(right) - contextScore(left) || left.path.localeCompare(right.path));
   const selected: ContextFile[] = [];
   const selectedByModule = new Map<string, number>();
   let remaining = MAX_CONTEXT_CHARS;
 
-  const canonicalRoot = await realpath(root);
   for (const file of ranked) {
     if (selected.length >= MAX_CONTEXT_FILES || remaining <= 0) break;
     if (file.sizeBytes === 0 || file.sizeBytes > 256 * 1024) continue;
@@ -420,19 +420,9 @@ export async function collectContextFiles(
     const module = contextModule(file.path);
     if ((selectedByModule.get(module) ?? 0) >= MAX_CONTEXT_FILES_PER_MODULE) continue;
 
-    const absolutePath = resolve(root, file.path);
-    const relativePath = relative(root, absolutePath);
-    if (isAbsolute(relativePath) || relativePath === ".." || relativePath.startsWith(".." + sep)) continue;
-
     let content: string;
     try {
-      const info = await lstat(absolutePath);
-      if (info.isSymbolicLink() || !info.isFile()) continue;
-      const canonicalPath = await realpath(absolutePath);
-      const canonicalRelative = relative(canonicalRoot, canonicalPath);
-      if (isAbsolute(canonicalRelative) || canonicalRelative === ".." ||
-          canonicalRelative.startsWith(".." + sep)) continue;
-      const bytes = await readFile(absolutePath);
+      const bytes = await readSource(file.path, 256 * 1024);
       if (bytes.includes(0)) continue;
       content = bytes.toString("utf8");
     } catch {
