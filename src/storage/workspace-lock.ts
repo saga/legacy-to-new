@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
-import { mkdir, open, lstat, readFile, unlink, utimes, type FileHandle } from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
+import { mkdir, open, lstat, unlink, type FileHandle } from "node:fs/promises";
 
 interface LockOwner {
   token: string;
@@ -15,6 +16,30 @@ export interface WorkspaceLockOptions {
   waitMs?: number;
   /** A lock with no readable owner may be reclaimed after this interval. */
   abandonedLockMs?: number;
+}
+
+async function readLockOwner(path: string): Promise<LockOwner | undefined> {
+  const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
+  let handle: FileHandle;
+  try {
+    handle = await open(path, fsConstants.O_RDONLY | noFollow);
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error &&
+        (error.code === "ENOENT" || error.code === "ELOOP")) return undefined;
+    throw error;
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > 64 * 1024) return undefined;
+    let parsed: Partial<LockOwner>;
+    try { parsed = JSON.parse(await handle.readFile("utf8")) as Partial<LockOwner>; }
+    catch { return undefined; }
+    if (typeof parsed.token !== "string" || typeof parsed.pid !== "number" ||
+        typeof parsed.host !== "string" || typeof parsed.acquiredAt !== "string") return undefined;
+    return parsed as LockOwner;
+  } finally {
+    await handle.close();
+  }
 }
 
 function isProcessAlive(pid: number): boolean {
@@ -39,12 +64,9 @@ async function removeAbandonedReaper(
   if (info.isSymbolicLink() || !info.isFile()) {
     throw new Error("工作区 reaper 锁必须是普通文件：" + path);
   }
-  let owner: Partial<LockOwner> | undefined;
-  try {
-    const parsed = JSON.parse(await readFile(path, "utf8")) as Partial<LockOwner>;
-    if (typeof parsed.token === "string" && typeof parsed.pid === "number" &&
-        typeof parsed.host === "string") owner = parsed;
-  } catch { /* a reaper can die after exclusive create but before writing its owner record */ }
+  let owner: LockOwner | undefined;
+  try { owner = await readLockOwner(path); }
+  catch { /* unreadable reaper state remains unknown and is governed by its age */ }
   const abandoned = owner && typeof owner.pid === "number" && typeof owner.host === "string"
     ? owner.host === host && !isProcessAlive(owner.pid)
     : !owner && Date.now() - info.mtimeMs > abandonedLockMs;
@@ -126,11 +148,8 @@ async function withNamedWorkspaceLock<T>(
 
       let owner: LockOwner | undefined;
       if (info) {
-        try {
-          const parsed = JSON.parse(await readFile(lockPath, "utf8")) as Partial<LockOwner>;
-          if (typeof parsed.token === "string" && typeof parsed.pid === "number" &&
-              typeof parsed.host === "string") owner = parsed as LockOwner;
-        } catch { /* an empty/partial lock file is handled by its age below */ }
+        try { owner = await readLockOwner(lockPath); }
+        catch { /* an empty or unreadable lock is handled as an unknown owner below */ }
       }
 
       let reclaimable = false;
@@ -155,11 +174,8 @@ async function withNamedWorkspaceLock<T>(
           const latestInfo = await lstat(lockPath).catch(() => undefined);
           if (latestInfo && latestInfo.dev === info?.dev && latestInfo.ino === info?.ino) {
             let latestOwner: LockOwner | undefined;
-            try {
-              const parsed = JSON.parse(await readFile(lockPath, "utf8")) as Partial<LockOwner>;
-              if (typeof parsed.token === "string" && typeof parsed.pid === "number" &&
-                  typeof parsed.host === "string") latestOwner = parsed as LockOwner;
-            } catch { /* an abandoned partial file can be removed after the age check */ }
+            try { latestOwner = await readLockOwner(lockPath); }
+            catch { /* an abandoned partial file can be removed after the age check */ }
             const sameOwner = owner ? latestOwner?.token === owner.token : !latestOwner;
             const stillAbandoned = latestOwner
               ? latestOwner.host === host && !isProcessAlive(latestOwner.pid)
@@ -176,8 +192,8 @@ async function withNamedWorkspaceLock<T>(
           await reaper?.close().catch(() => undefined);
           if (reaperOwner) {
             try {
-              const currentReaper = JSON.parse(await readFile(reclaimPath, "utf8")) as Partial<LockOwner>;
-              if (currentReaper.token === reaperOwner.token) await unlink(reclaimPath);
+              const currentReaper = await readLockOwner(reclaimPath);
+              if (currentReaper?.token === reaperOwner.token) await unlink(reclaimPath);
             } catch { /* this reaper was already reclaimed or removed */ }
           }
         }
@@ -194,7 +210,7 @@ async function withNamedWorkspaceLock<T>(
 
   const refresh = setInterval(() => {
     const at = new Date();
-    void utimes(lockPath, at, at).catch(() => undefined);
+    void handle?.utimes(at, at).catch(() => undefined);
   }, 10_000);
   refresh.unref();
 
@@ -204,8 +220,8 @@ async function withNamedWorkspaceLock<T>(
     clearInterval(refresh);
     await handle?.close().catch(() => undefined);
     try {
-      const current = JSON.parse(await readFile(lockPath, "utf8")) as Partial<LockOwner>;
-      if (current.token === token) await unlink(lockPath);
+      const current = await readLockOwner(lockPath);
+      if (current?.token === token) await unlink(lockPath);
     } catch { /* another process may already have reclaimed a dead-owner lock */ }
   }
 }

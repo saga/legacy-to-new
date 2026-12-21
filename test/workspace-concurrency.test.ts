@@ -97,3 +97,24 @@ test("dead reaper lease left by a terminated process can be recovered", async ()
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("workspace lock owner files reject symlinks rather than reading external metadata", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-lock-symlink-"));
+  const outside = await mkdtemp(join(tmpdir(), "legacy-lock-outside-"));
+  try {
+    const lockDirectory = join(root, ".legacy-modernization", "locks");
+    await (await import("node:fs/promises")).mkdir(lockDirectory, { recursive: true });
+    const external = join(outside, "foreign-lock.json");
+    await (await import("node:fs/promises")).writeFile(external, JSON.stringify({
+      token: "foreign", pid: 1, host: "elsewhere", acquiredAt: new Date().toISOString(),
+    }));
+    await (await import("node:fs/promises")).symlink(external, join(lockDirectory, "run.lock"));
+    await assert.rejects(
+      withWorkspaceRunLock(root, async () => undefined),
+      /符号链接|工作区锁必须是普通文件/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(outside, { recursive: true, force: true });
+  }
+});
