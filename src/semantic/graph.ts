@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { createSafeRootFileReader } from "../storage/safe-read.js";
+import { createSafeRootFileReader, readFileWithinRoot } from "../storage/safe-read.js";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { AstSnapshot } from "../discovery/ast.js";
 import type { DiscoverySnapshot, ScannedFile } from "../discovery/scanner.js";
@@ -1180,9 +1179,9 @@ export async function buildSemanticGraph(
     { name: "repositories.json", kind: "cross-repository" },
   ];
   for (const spec of evidenceSpecs) {
-    const path = join(root, evidenceDirectory, spec.name);
+    const evidencePath = join(evidenceDirectory, spec.name);
     let text: string;
-    try { text = await readFile(path, "utf8"); }
+    try { text = (await readFileWithinRoot(root, evidencePath, 64 * 1024 * 1024)).toString("utf8"); }
     catch { externalEvidence[spec.name] = { loaded: false, edges: 0 }; continue; }
     try {
       if (Buffer.byteLength(text, "utf8") > 64 * 1024 * 1024) {
@@ -1244,9 +1243,9 @@ export async function buildSemanticGraph(
   }
 
   // 支持 OpenTelemetry JSON 导出（resourceSpans/scopeSpans）或精简 spans 数组。
-  const runtimePath = join(root, evidenceDirectory, "runtime.json");
+  const runtimeEvidencePath = join(evidenceDirectory, "runtime.json");
   try {
-    const text = await readFile(runtimePath, "utf8");
+    const text = (await readFileWithinRoot(root, runtimeEvidencePath, 64 * 1024 * 1024)).toString("utf8");
     if (Buffer.byteLength(text, "utf8") > 64 * 1024 * 1024) {
       throw new Error("Runtime evidence file exceeds the 64 MiB import limit.");
     }
