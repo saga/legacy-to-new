@@ -20,6 +20,9 @@ export type SmartFuncContextItem =
   | { type: "image"; path: string; name?: string }
   | { type: "image"; data: Uint8Array; mimeType: SmartFuncImageMimeType; name?: string };
 
+/** AppConfig 与 AgentSelection 具有同样的 Provider / Model / Timeout 字段。 */
+export type SmartFuncConfig = Pick<AppConfig, "provider" | "model" | "timeoutMs">;
+
 export interface SmartFuncInput<T> {
   /** 这次函数调用要完成的具体任务。 */
   prompt: string;
@@ -162,7 +165,7 @@ export async function prepareSmartFuncRequest<T>(input: SmartFuncInput<T>): Prom
 }
 
 /** 将 SmartFunc 绑定到应用已经选定的配置；不提供独立 Provider / Model 设置。 */
-export function createSmartFunc(config: AppConfig): <T>(input: SmartFuncInput<T>) => Promise<T> {
+export function createSmartFunc(config: SmartFuncConfig): <T>(input: SmartFuncInput<T>) => Promise<T> {
   const provider = createAgentProvider(config.provider);
   return async <T>(input: SmartFuncInput<T>): Promise<T> => {
     const request = await prepareSmartFuncRequest(input);

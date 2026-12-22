@@ -190,7 +190,7 @@ const result = await extract({
 console.log(result.rules);
 ```
 
-也可以直接调用 `smartFunc({ prompt, context, schema })`，它会在调用时读取当前 `loadConfig()`。已有流程若已经加载了配置，建议使用 `createSmartFunc(appConfig)`，让同一个配置对象同时驱动普通 Agent 和 SmartFunc。
+也可以直接调用 `smartFunc({ prompt, context, schema })`，它会在调用时读取当前 `loadConfig()`。已有流程若已经加载了配置，建议使用 `createSmartFunc(appConfig)`。如果当前任务经过 `createAgentResolver()` 选出了 profile，则将该任务的 `AgentSelection` 传给 `createSmartFunc(selection)`，即可复用该任务实际使用的 Provider、Model 和 Timeout，而不是重新回到全局默认路由。
 
 Provider、模型和超时完全沿用项目配置：`AI_PROVIDER`、`AI_MODEL`、`COPILOT_MODEL`、`TENCENT_MODEL`、`AI_TIMEOUT_MS`。SmartFunc 不接受 provider/model 覆盖参数，也没有 `SMART_FUNC_PROVIDER` 等独立环境变量，不会因为图片输入而切换 Provider。
 

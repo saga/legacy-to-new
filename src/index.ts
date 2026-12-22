@@ -6,6 +6,7 @@ export type {
   SmartFuncContextItem,
   SmartFuncImageMimeType,
   SmartFuncInput,
+  SmartFuncConfig,
 } from "./agents/smart-function.js";
 export type { AgentProvider, ProviderId, TextGenerationRequest, TextGenerationResult } from "./agents/types.js";
 export { loadConfig } from "./config.js";

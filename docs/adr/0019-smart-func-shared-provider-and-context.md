@@ -12,7 +12,7 @@
 ## 决策
 
 1. SmartFunc 的输入只包含 Prompt、Context、Zod Schema 及本次调用所需的可选上下文信息；返回值是通过 Zod 校验的对象。
-2. SmartFunc 使用调用方传入的现有 `AppConfig`，或通过 `loadConfig()` 读取项目当前配置。Provider、模型和超时必须与项目配置一致；SmartFunc 不增加独立的 Provider / Model 环境变量或覆盖选项。
+2. SmartFunc 使用调用方传入的现有 `AppConfig` / `AgentSelection`，或通过 `loadConfig()` 读取项目当前配置。Provider、模型和超时必须与当前任务实际配置一致；SmartFunc 不增加独立的 Provider / Model 环境变量或覆盖选项。
 3. 文本文件在应用进程内读取并作为上下文文本传入。读取路径必须相对于显式安全根目录，拒绝路径穿越、符号链接、非 UTF-8 文本和超出预算的文件。
 4. 图片以二进制附件传递，不把图片路径误当成图片内容。Copilot 使用原生 blob attachment；WorkBuddy 本地代理使用 OpenAI 兼容的 image URL 数据块；CodeBuddy 将图片放入请求专属临时目录，只开放受精确路径检查约束的只读 `ViewImage` 工具。
 5. 无图片请求保持全部模型工具关闭。图片请求不得扩大为通用文件读取、Shell、MCP 或 Skill 能力；临时图片在请求结束后清理。
@@ -20,7 +20,7 @@
 
 ## 后果
 
-- 普通 Agent 与 SmartFunc 使用同一 Provider 实现、认证上下文、模型和超时配置，不会产生第二套模型路由。
+- 普通 Agent 与 SmartFunc 使用同一 Provider 实现、认证上下文、模型和超时配置，不会产生第二套模型路由；带 profile 路由的任务可将同一个 `AgentSelection` 交给 SmartFunc。
 - 小型模型任务不需要启动业务 Agent 工作流，调用方只管理输入与输出 Contract。
 - 图片是否可理解仍取决于当前模型 / Provider 的视觉能力；本 ADR 不引入跨 Provider 的隐式视觉回退。
 - 文件和图片上下文具有明确的大小与路径边界。结构化输出校验不能证明模型结论真实，业务事实仍须保留证据并经过原有审核流程。
