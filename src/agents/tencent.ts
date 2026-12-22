@@ -55,7 +55,6 @@ const IMAGE_EXTENSION: Record<string, string> = {
 };
 
 interface StagedImages {
-  directory?: string;
   paths: Set<string>;
   cleanup(): Promise<void>;
 }
@@ -76,7 +75,6 @@ async function stageRequestImages(images: NonNullable<TextGenerationRequest["ima
     throw error;
   }
   return {
-    directory,
     paths,
     cleanup: async () => { await rm(directory, { recursive: true, force: true }).catch(() => undefined); },
   };
@@ -130,6 +128,10 @@ export class TencentProvider implements AgentProvider {
     const abortController = new AbortController();
     const sessionEnv = managedSessionEnvironment();
     const stagedImages = await stageRequestImages(request.images ?? []);
+    if (request.signal?.aborted) {
+      await stagedImages.cleanup();
+      throw new Error("Tencent request was aborted while preparing screenshot files");
+    }
     const imagePaths = [...stagedImages.paths];
     const prompt = imagePaths.length
       ? [
@@ -236,7 +238,7 @@ export class TencentProvider implements AgentProvider {
     } finally {
       if (timeout) clearTimeout(timeout);
       request.signal?.removeEventListener("abort", onAbort);
-      if (iterator.return) void Promise.resolve(iterator.return()).catch(() => undefined);
+      if (iterator.return) await Promise.resolve(iterator.return()).catch(() => undefined);
       await stagedImages.cleanup();
     }
   }
