@@ -54,7 +54,13 @@ async function buildCppGrammar(): Promise<void> {
   if (!existsSync(cppWasmFile)) throw new Error("未生成 C++ WASM 语法文件。");
 }
 
-async function main(): Promise<void> {
+async function buildCobolGrammar(): Promise<void> {
+  const [grammarInfo, metadataInfo, wasmInfo] = await Promise.all([
+    stat(grammarSource), stat(metadataFile), existsSync(wasmFile) ? stat(wasmFile) : Promise.resolve(undefined),
+  ]);
+  const needsBuild = !existsSync(generatedParser) || !wasmInfo ||
+    grammarInfo.mtimeMs > wasmInfo.mtimeMs || metadataInfo.mtimeMs > wasmInfo.mtimeMs;
+  if (!needsBuild) return;
   const source = await readFile(grammarSource, "utf8");
   using api = new API();
   const transpiled = api.transpileModule(source, {
@@ -66,20 +72,19 @@ async function main(): Promise<void> {
   await writeFile(grammarFile, transpiled.outputText, "utf8");
   await writeFile(grammarPackageFile, JSON.stringify({ private: true, type: "commonjs" }, null, 2) + "\n", "utf8");
   try {
-    const [grammarInfo, metadataInfo, wasmInfo] = await Promise.all([
-      stat(grammarSource), stat(metadataFile), existsSync(wasmFile) ? stat(wasmFile) : Promise.resolve(undefined),
-    ]);
-    const needsBuild = !existsSync(generatedParser) || !wasmInfo ||
-      grammarInfo.mtimeMs > wasmInfo.mtimeMs || metadataInfo.mtimeMs > wasmInfo.mtimeMs;
     runTreeSitter(["generate"]);
     runTreeSitter(["test"]);
-    if (needsBuild) runTreeSitter(["build", "--wasm"]);
+    runTreeSitter(["build", "--wasm"]);
     if (!existsSync(wasmFile)) throw new Error("未生成 COBOL WASM 语法文件。");
-    await buildCppGrammar();
   } finally {
     await unlink(grammarFile).catch(() => undefined);
     await unlink(grammarPackageFile).catch(() => undefined);
   }
+}
+
+async function main(): Promise<void> {
+  await buildCobolGrammar();
+  await buildCppGrammar();
 }
 
 main().catch((error: unknown) => {

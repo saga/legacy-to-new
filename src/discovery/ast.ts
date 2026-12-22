@@ -416,19 +416,27 @@ function parseImports(root: SyntaxNode, grammar: string): AstImport[] {
   return imports;
 }
 
-/** COBOL 段落符号只覆盖标题行；业务单元需要覆盖到下一个段落/文件末尾的实际语句体。 */
-function extendCobolParagraphRanges(symbols: AstSymbol[], source: string): AstSymbol[] {
-  const paragraphs = symbols
-    .map((symbol, index) => ({ symbol, index }))
-    .filter((item) => item.symbol.kind === "function")
-    .sort((left, right) => left.symbol.startLine - right.symbol.startLine);
-  if (!paragraphs.length) return symbols;
+/** 为 COBOL SECTION 和 paragraph 计算独立的源码范围。 */
+function extendCobolSymbolRanges(symbols: AstSymbol[], source: string): AstSymbol[] {
   const totalLines = source.split(/\r?\n/).length;
   const result = symbols.map((symbol) => ({ ...symbol }));
+  const sections = symbols.map((symbol, index) => ({ symbol, index }))
+    .filter((item) => item.symbol.kind === "section")
+    .sort((left, right) => left.symbol.startLine - right.symbol.startLine);
+  const paragraphs = symbols.map((symbol, index) => ({ symbol, index }))
+    .filter((item) => item.symbol.kind === "function")
+    .sort((left, right) => left.symbol.startLine - right.symbol.startLine);
+  for (let index = 0; index < sections.length; index += 1) {
+    const current = result[sections[index]!.index]!;
+    const nextStart = sections[index + 1]?.symbol.startLine ?? totalLines + 1;
+    current.endLine = Math.max(current.startLine, nextStart - 1);
+  }
   for (let index = 0; index < paragraphs.length; index += 1) {
     const current = result[paragraphs[index]!.index]!;
-    const nextStart = paragraphs[index + 1]?.symbol.startLine;
-    current.endLine = Math.max(current.startLine, (nextStart ? nextStart - 1 : totalLines));
+    const nextParagraphStart = paragraphs[index + 1]?.symbol.startLine ?? totalLines + 1;
+    const nextSectionStart = sections.find((item) => item.symbol.startLine > current.startLine)?.symbol.startLine ??
+      totalLines + 1;
+    current.endLine = Math.max(current.startLine, Math.min(nextParagraphStart, nextSectionStart) - 1);
   }
   return result;
 }
@@ -457,7 +465,7 @@ function parseFile(filePath: string, grammar: string, source: string, bundle: Pa
       ...(bundle.queryWarning ? [bundle.queryWarning] : []),
       ...tags.diagnostics,
     ].slice(0, MAX_DIAGNOSTICS_PER_FILE);
-    const symbols = grammar === "cobol" ? extendCobolParagraphRanges(tags.symbols, source) : tags.symbols;
+    const symbols = grammar === "cobol" ? extendCobolSymbolRanges(tags.symbols, source) : tags.symbols;
     return {
       path: filePath,
       parser: "tree-sitter",

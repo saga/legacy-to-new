@@ -44,6 +44,7 @@ test("自有 COBOL WASM 可由当前 web-tree-sitter 加载并解析样例", {
     try {
       const captures = query.matches(tree.rootNode).flatMap((match) => match.captures.map((capture) => capture.name));
       assert.ok(captures.includes("definition.function"), "应识别段落定义");
+      assert.ok(captures.includes("definition.section"), "应识别业务 SECTION");
       assert.ok(captures.includes("definition.variable"), "应识别数据项定义");
       assert.ok(captures.includes("reference.call"), "应识别 CALL 引用");
     } finally {
@@ -114,7 +115,9 @@ test("重写后的 COBOL 语法可解析 PERFORM THRU、EVALUATE、引用修饰�
     "           05  WS-NAME     PIC X(10) VALUE ALL '*'.",
     "           05  WS-AMT      PIC S9(7)V99 COMP-3.",
     "       PROCEDURE DIVISION.",
+    "       MAIN-SECTION SECTION.",
     "       MAIN-PARA.",
+    "           PERFORM GET-ME-OUT-OF-HERE",
     "           PERFORM SUB-PARA THRU SUB-PARA-END",
     "           EVALUATE WS-NAME",
     "               WHEN 'A'",
@@ -131,6 +134,9 @@ test("重写后的 COBOL 语法可解析 PERFORM THRU、EVALUATE、引用修饰�
     "           EXIT.",
     "       SUB-PARA-END.",
     "           EXIT.",
+    "       GET-ME-OUT-OF-HERE SECTION.",
+    "       GMOOH010.",
+    "           GOBACK.",
     "",
   ].join("\n");
   try {
@@ -142,7 +148,12 @@ test("重写后的 COBOL 语法可解析 PERFORM THRU、EVALUATE、引用修饰�
         .flatMap((match) => match.captures)
         .filter((capture) => capture.name === "definition.function")
         .map((capture) => capture.node.text.replace(/^[~^]\s*/, "").trim());
-      assert.deepEqual(functions, ["MAIN-PARA", "SUB-PARA", "SUB-PARA-END"]);
+      assert.deepEqual(functions, ["MAIN-PARA", "SUB-PARA", "SUB-PARA-END", "GMOOH010"]);
+      const sectionNames = query.matches(tree.rootNode)
+        .flatMap((match) => match.captures)
+        .filter((capture) => capture.name === "definition.section")
+        .map((capture) => capture.node.text.replace(/^[~^]\s*/, "").trim());
+      assert.deepEqual(sectionNames, ["MAIN-SECTION", "GET-ME-OUT-OF-HERE"]);
       const captures = query.matches(tree.rootNode).flatMap((match) => match.captures.map((capture) => capture.name));
       assert.ok(captures.includes("reference.call"), "应识别 CALL 引用");
     } finally {

@@ -121,6 +121,38 @@ test("Tree-sitter parses multiple languages and builds a provenance-backed entit
   }
 });
 
+test("COBOL SECTION 成为业务符号，paragraph 范围不越过下一 SECTION", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-ast-cobol-section-"));
+  try {
+    await writeFile(join(root, "UPDACC.cbl"), [
+      "       IDENTIFICATION DIVISION.",
+      "       PROGRAM-ID. UPDACC.",
+      "       PROCEDURE DIVISION.",
+      "       INIT-SECTION SECTION.",
+      "       INIT-PARA.",
+      "           PERFORM GET-ME-OUT-OF-HERE",
+      "           GOBACK.",
+      "       GET-ME-OUT-OF-HERE SECTION.",
+      "       GMOOH010.",
+      "           GOBACK.",
+    ].join("\n"));
+    const snapshot = await scanRepository(root);
+    const ast = await analyzeRepositoryAst(root, snapshot);
+    const file = ast.files.find((item) => item.path === "UPDACC.cbl");
+    assert.equal(file?.status, "parsed");
+    const section = file?.symbols.find((item) => item.kind === "section" && item.name === "GET-ME-OUT-OF-HERE");
+    const firstSection = file?.symbols.find((item) => item.kind === "section" && item.name === "INIT-SECTION");
+    const paragraph = file?.symbols.find((item) => item.kind === "function" && item.name === "INIT-PARA");
+    const sectionParagraph = file?.symbols.find((item) => item.kind === "function" && item.name === "GMOOH010");
+    assert.deepEqual([firstSection?.startLine, firstSection?.endLine, paragraph?.startLine, paragraph?.endLine],
+      [4, 7, 5, 7]);
+    assert.deepEqual([section?.startLine, section?.endLine, sectionParagraph?.startLine, sectionParagraph?.endLine],
+      [8, 10, 9, 10]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("Tree-sitter records syntax errors instead of silently treating them as valid", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-ast-invalid-"));
   try {
