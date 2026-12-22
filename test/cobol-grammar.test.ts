@@ -159,8 +159,10 @@ test("重写后的 COBOL 语法可解析 PERFORM THRU、EVALUATE、引用修饰�
       const matches = query.matches(tree.rootNode);
       const captures = matches.flatMap((match) => match.captures.map((capture) => capture.name));
       assert.ok(captures.includes("reference.call"), "应识别 CALL / PERFORM 引用");
-      const performedTargets = matches.flatMap((match) => match.captures)
-        .filter((capture) => capture.name === "reference.call")
+      const performedTargets = matches
+        .filter((match) => match.captures.some((capture) => capture.name === "reference.call"))
+        .flatMap((match) => match.captures)
+        .filter((capture) => capture.name === "name")
         .map((capture) => capture.node.text.replace(/^['"]|['"]$/g, ""));
       assert.ok(performedTargets.includes("GET-ME-OUT-OF-HERE"),
         "PERFORM SECTION 必须进入调用引用：" + performedTargets.join(", "));
