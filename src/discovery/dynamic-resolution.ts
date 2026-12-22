@@ -118,8 +118,9 @@ export function analyzeDynamicRelations(
           targets.length > 1);
         continue;
       }
+      const caller = findOwner(astFile.symbols, line);
       relations.push({
-        path, line, caller: findOwner(astFile.symbols, line), target: targets[0]!,
+        path, line, ...(caller ? { caller } : {}), target: targets[0]!,
         relation: "calls", strategy: "function-pointer", confidence: "medium",
         detail: "函数指针存在唯一的文件内静态赋值候选；仍需检查别名、控制流和运行时重绑定。",
       });
@@ -142,8 +143,9 @@ export function analyzeDynamicRelations(
         targets.length > 1);
       continue;
     }
+    const caller = findOwner(astFile.symbols, line);
     relations.push({
-      path, line, caller: findOwner(astFile.symbols, line), target: targets[0]!,
+      path, line, ...(caller ? { caller } : {}), target: targets[0]!,
       relation: "invokes", strategy: "callback-registration", confidence: "low",
       detail: "识别到回调注册参数；仅表示注册候选，不证明事件触发或回调实际执行。",
     });
