@@ -4,6 +4,9 @@ import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { AstSnapshot } from "../discovery/ast.js";
 import type { DiscoverySnapshot, ScannedFile } from "../discovery/scanner.js";
 import { detectPlatformCandidates, type PlatformDetection } from "../platforms/registry.js";
+import { adaptScipJsonIndex } from "./scip-adapter.js";
+import { adaptClangAnalysisReport } from "./clang-adapter.js";
+import { analyzeDynamicRelations } from "../discovery/dynamic-resolution.js";
 
 export type SemanticNodeKind =
   | "repository" | "file" | "symbol" | "service" | "package" | "table" | "database"
@@ -57,7 +60,11 @@ export interface SemanticGraph {
     inspectedFiles: number;
     skippedOversizeFiles: number;
     inventoryTruncated: boolean;
-    externalEvidence: Record<string, { loaded: boolean; edges: number; error?: string }>;
+    externalEvidence: Record<string, {
+      loaded: boolean; edges: number; error?: string; documents?: number; coveredFiles?: number; coveredPaths?: string[];
+      files?: number; declarations?: number;
+      occurrences?: number; boundReferences?: number; unresolvedReferences?: number;
+    }>;
     runtimeSpans: number;
     compilerLspEdges: number;
     evidenceCounts: Record<string, number>;
@@ -1173,13 +1180,49 @@ export async function buildSemanticGraph(
     }
   }
 
+  // 单文件函数指针与回调注册分析：仅生成静态候选，绝不标记为 runtime observed。
+  const dynamicLanguages = new Set(["c", "cpp", "c++", "typescript", "javascript", "ts", "js"]);
+  for (const astFile of ast.files) {
+    if (astFile.status !== "parsed" || !dynamicLanguages.has(astFile.language.toLowerCase())) continue;
+    const content = await readLocalFile(astFile.path);
+    if (content === undefined) continue;
+    const result = analyzeDynamicRelations(astFile.path, content, astFile);
+    for (const candidate of result.relations) {
+      const sourceId = candidate.caller
+        ? addNamedNode("symbol", candidate.caller.qualifiedName, {
+            path: astFile.path, line: candidate.line,
+          })
+        : addFile(astFile.path);
+      const targetId = addNamedNode("symbol", candidate.target.qualifiedName, {
+        path: astFile.path, line: candidate.target.startLine,
+      }, { dynamicCandidate: true });
+      addEdge(sourceId, targetId, candidate.relation, {
+        kind: "static-pattern", path: astFile.path, line: candidate.line,
+        detail: candidate.detail + " 该关系仍需人工或更强语义证据确认。",
+      }, candidate.confidence);
+    }
+    for (const issue of result.unresolved) {
+      unresolved.push({
+        category: issue.category, source: astFile.path, path: issue.path, line: issue.line,
+        detail: issue.detail,
+      });
+    }
+  }
+
   // 导入规范化编译器 / LSP 导出文件。这些文件只作为数据读取，不会执行。
-  const evidenceSpecs: Array<{ name: string; kind: "compiler" | "lsp" | "cross-repository" }> = [
+  const evidenceSpecs: Array<{
+    name: string; kind: "compiler" | "lsp" | "cross-repository";
+    scip?: boolean; clang?: boolean; path?: string; artifact?: string;
+  }> = [
     { name: "compiler.json", kind: "compiler" }, { name: "lsp.json", kind: "lsp" },
+    { name: "scip.json", kind: "compiler", scip: true },
+    { name: "cpp-clang-semantic.json", kind: "compiler", clang: true,
+      path: ".legacy-modernization/evidence/ast/cpp-clang-semantic.json",
+      artifact: ".legacy-modernization/evidence/ast/cpp-clang-semantic.json" },
     { name: "repositories.json", kind: "cross-repository" },
   ];
   for (const spec of evidenceSpecs) {
-    const evidencePath = join(evidenceDirectory, spec.name);
+    const evidencePath = spec.path ?? join(evidenceDirectory, spec.name);
     let text: string;
     try { text = (await readFileWithinRoot(root, evidencePath, 64 * 1024 * 1024)).toString("utf8"); }
     catch { externalEvidence[spec.name] = { loaded: false, edges: 0 }; continue; }
@@ -1187,7 +1230,15 @@ export async function buildSemanticGraph(
       if (Buffer.byteLength(text, "utf8") > 64 * 1024 * 1024) {
         throw new Error("Evidence file exceeds the 64 MiB import limit.");
       }
-      const payload = JSON.parse(text) as ImportedEvidence;
+      const rawPayload = JSON.parse(text) as unknown;
+      const inventoryPaths = new Set(snapshot.files.map((file) => file.path));
+      const scipResult = spec.scip ? adaptScipJsonIndex(rawPayload, ast, inventoryPaths) : undefined;
+      const clangResult = spec.clang ? adaptClangAnalysisReport(rawPayload, inventoryPaths) : undefined;
+      const payload = (scipResult
+        ? { schemaVersion: 1, producer: scipResult.producer, revision: scipResult.revision, edges: scipResult.edges }
+        : clangResult
+          ? { schemaVersion: 1, producer: clangResult.compiler, edges: clangResult.edges }
+          : rawPayload) as ImportedEvidence;
       if (payload.schemaVersion !== 1 || !Array.isArray(payload.edges)) {
         throw new Error("Expected schemaVersion 1 and an edges array.");
       }
@@ -1226,13 +1277,32 @@ export async function buildSemanticGraph(
           kind: spec.kind,
           ...(evidencePath ? { path: evidencePath } : {}),
           ...(typeof (location?.line ?? edge.line) === "number" ? { line: location?.line ?? edge.line } : {}),
-          artifact: ".legacy-modernization/semantic-evidence/" + spec.name,
+          artifact: spec.artifact ?? (".legacy-modernization/semantic-evidence/" + spec.name),
           ...(payload.revision ? { revision: payload.revision } : {}),
           detail: edge.detail ?? payload.producer ?? spec.kind,
         }, edge.confidence ?? "high");
         accepted += 1;
       }
-      externalEvidence[spec.name] = { loaded: true, edges: accepted };
+      externalEvidence[spec.name] = {
+        loaded: true, edges: accepted,
+        ...(scipResult ? {
+          documents: scipResult.documents, coveredFiles: scipResult.coveredFiles,
+          coveredPaths: scipResult.coveredPaths,
+          occurrences: scipResult.occurrences, boundReferences: scipResult.boundReferences,
+          unresolvedReferences: scipResult.unresolvedReferences,
+        } : {}),
+        ...(clangResult ? {
+          files: clangResult.files, coveredFiles: clangResult.coveredFiles,
+          coveredPaths: clangResult.coveredPaths, declarations: clangResult.declarations,
+          unresolvedReferences: clangResult.issues.length,
+        } : {}),
+      };
+      for (const issue of [...(scipResult?.issues ?? []), ...(clangResult?.issues ?? [])]) {
+        unresolved.push({
+          category: issue.category, ...(issue.path ? { path: issue.path, source: issue.path } : {}),
+          ...("line" in issue && issue.line ? { line: issue.line } : {}), detail: issue.detail,
+        });
+      }
       if (spec.kind === "compiler" || spec.kind === "lsp") compilerLspEdges += accepted;
     } catch (error) {
       externalEvidence[spec.name] = { loaded: false, edges: 0,

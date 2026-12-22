@@ -32,3 +32,10 @@
 - 本地路径：`docs/reference/common-agent-lib/markdown-business-logic/`
 - 来源仓库与固定提交见该目录的 `SOURCE.md`。
 - 该目录保存内部设计参考文档；当前项目实现位于 `src/business-logic/`，没有安装原 package 或建立运行时依赖。
+
+
+## SCIP JSON 与 Clang AST 互操作
+
+- 本项目只读取 `scip print --json` 的公开 JSON 输出，不复制 SCIP 源码，也不引入 SCIP Protobuf 运行时依赖。
+- Clang 语义关系适配只读取项目自身 `cpp-semantic` 命令生成的 AST 摘要，不复制 Clang 或 LLVM 实现。
+- 用户如需生成 SCIP 文件，应自行安装并运行相应语言的 SCIP indexer；相关第三方工具按其各自发行许可管理。本仓库不分发这些工具。

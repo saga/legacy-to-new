@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import test from "node:test";
+import { analyzeDynamicRelations } from "../src/discovery/dynamic-resolution.js";
+import type { AstFileResult } from "../src/discovery/ast.js";
+
+const fixtures = join(import.meta.dirname, "fixtures", "p0-p1");
+
+function parsedFile(path: string, symbols: AstFileResult["symbols"]): AstFileResult {
+  return {
+    path, parser: "tree-sitter", language: path.endsWith(".cpp") ? "cpp" : "typescript",
+    status: "parsed", symbols, imports: [], calls: [], diagnostics: [],
+  };
+}
+
+test("函数指针唯一赋值只产生 inferred 候选", async () => {
+  const source = await readFile(join(fixtures, "dynamic-resolution.cpp"), "utf8");
+  const ast = parsedFile("dynamic-resolution.cpp", [
+    { name: "persist", kind: "function", qualifiedName: "persist", startLine: 1, endLine: 1 },
+    { name: "dispatch", kind: "function", qualifiedName: "dispatch", startLine: 2, endLine: 5 },
+  ]);
+  const result = analyzeDynamicRelations("dynamic-resolution.cpp", source, ast);
+  assert.equal(result.relations.length, 1);
+  assert.equal(result.relations[0]?.caller?.name, "dispatch");
+  assert.equal(result.relations[0]?.target.name, "persist");
+  assert.equal(result.relations[0]?.relation, "calls");
+  assert.equal(result.relations[0]?.confidence, "medium");
+  assert.equal(result.unresolved.length, 0);
+});
+
+test("回调注册作为低置信度 invokes 候选，不当作运行时观察", async () => {
+  const source = await readFile(join(fixtures, "callbacks.ts"), "utf8");
+  const ast = parsedFile("callbacks.ts", [
+    { name: "onSaved", kind: "function", qualifiedName: "onSaved", startLine: 1, endLine: 1 },
+    { name: "bind", kind: "function", qualifiedName: "bind", startLine: 2, endLine: 4 },
+  ]);
+  const result = analyzeDynamicRelations("callbacks.ts", source, ast);
+  assert.equal(result.relations.length, 1);
+  assert.equal(result.relations[0]?.target.name, "onSaved");
+  assert.equal(result.relations[0]?.relation, "invokes");
+  assert.equal(result.relations[0]?.confidence, "low");
+  assert.match(result.relations[0]?.detail ?? "", /不证明事件触发/);
+});
+
+test("函数指针有多个赋值目标时保留 ambiguous，不生成单一调用边", () => {
+  const source = [
+    "void persist(int value) {}",
+    "void archive(int value) {}",
+    "void dispatch() {",
+    "  void (*handler)(int) = &persist;",
+    "  handler = &archive;",
+    "  handler(1);",
+    "}",
+  ].join("\n");
+  const ast = parsedFile("ambiguous.cpp", [
+    { name: "persist", kind: "function", qualifiedName: "persist", startLine: 1, endLine: 1 },
+    { name: "archive", kind: "function", qualifiedName: "archive", startLine: 2, endLine: 2 },
+    { name: "dispatch", kind: "function", qualifiedName: "dispatch", startLine: 3, endLine: 7 },
+  ]);
+  const result = analyzeDynamicRelations("ambiguous.cpp", source, ast);
+  assert.equal(result.relations.length, 0);
+  assert.equal(result.unresolved.length, 1);
+  assert.equal(result.unresolved[0]?.category, "ambiguous-dynamic-target");
+});

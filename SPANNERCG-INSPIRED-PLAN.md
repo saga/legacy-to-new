@@ -39,7 +39,7 @@
 | [x] Done | 外部语义证据导入 | `src/semantic/graph.ts`、`docs/semantic-evidence-and-outcomes.md` | 已提供规范化 compiler、LSP、runtime、跨仓库证据导入；导入 JSON 不代表工具已自动运行。 |
 | [x] Done | COBOL 专项证据 | `src/semantic/graph.ts`、`src/parsers/cobol/` | 已有自有 COBOL Tree-sitter WASM 语法、数据声明层级和有限字段读写候选；复杂数据流仍不完整。 |
 | [x] Done | Economy 语义预分析基础 | `docs/adr/0018-deterministic-code-evidence-graph-and-economy-preanalysis.md`、相关实现 | 已有有界候选队列、证据包、结构化输出校验和独立 economy 路由。 |
-| [~] Partial | 文件角色分类 | `src/discovery/scanner.ts` | 已有目录、文件和安全类别排除，但尚未完整区分 source / test / fixture / generated / configuration / resource / legacy artifact 等分析角色。 |
+| [x] Done | 文件角色分类 | `src/discovery/file-classification.ts`、`src/discovery/scanner.ts` | 已区分 source / test / fixture / generated / configuration / resource / legacy-artifact / unknown；仅 Fixture 与生成代码提供排除建议。 |
 | [~] Partial | 调用关系绑定 | `src/discovery/entity-graph.ts`、`src/semantic/graph.ts` | 已保守绑定部分唯一目标；复杂导入别名、重载、函数指针、虚派发、动态注册、跨程序调用仍有缺口。 |
 | [~] Partial | 编译器 / LSP 精确关系 | `src/semantic/graph.ts`、`cpp-semantic` 命令 | 已有外部证据导入及 C++ Clang 前端入口，但尚未形成统一的原生 SCIP 适配和覆盖分区策略。 |
 | [~] Partial | Agent 友好的图探索 | `graph neighbors / impact / path` CLI | 已有基础查询命令，但尚无一次请求即可聚合源码、调用路径、依赖和影响范围的统一 Explore 接口。 |
@@ -51,14 +51,14 @@
 
 目标：在现有 Scanner 上增加文件角色识别和可审阅的索引范围建议，不再另建扫描器。
 
-- [ ] A-01：扩展扫描结果，为每个文件增加稳定的角色分类：`source`、`test`、`fixture`、`generated`、`configuration`、`resource`、`legacy-artifact`、`unknown`。
-- [ ] A-02：角色分类与语言识别分离。一个文件同时保留语言 / 扩展名 / 角色 / 排除状态等元数据，不以角色替代语言。
-- [ ] A-03：加入测试代码与测试数据的区别。测试源代码默认保留；Fixture、Mock、Snapshot 等数据目录作为可审阅排除建议，不可不加区分地排除整个 test 目录。
-- [ ] A-04：把 COBOL Copybook、JCL / PROC、BMS、CSD、PSB、DBD、DDL、DCL、汇编及调度器文件标记为 legacy artifact；除安全或用户明确配置外，不按普通生成文件排除。
-- [ ] A-05：识别常见生成代码特征（路径、文件头、生成器标记和项目配置），分类规则必须可解释、可测试；低置信度时标记 `unknown`，不自动排除。
-- [ ] A-06：在 `coverage-ledger.json` 增加按角色统计、排除建议、排除原因和样例路径；报告总数应能与 inventory 数量对账。
-- [ ] A-07：在固定夹具仓库上增加回归测试，覆盖同名测试代码 / fixture、嵌套生成目录、Copybook、符号链接、凭据及扫描截断。
-- [ ] A-08：README 与扫描文档同步角色定义、默认策略和人工覆盖方式。
+- [x] A-01：每个扫描文件增加角色分类字段；由 `src/discovery/file-classification.ts` 提供确定性分类，Scanner 写入角色、置信度、原因和排除建议。
+- [x] A-02：角色分类与语言识别分离；`ScannedFile.language` 与 `fileRole` 独立保存。
+- [x] A-03：测试源码与 Fixture 分开分类；测试源码不产生自动排除建议，Fixture 仅产生建议。
+- [x] A-04：Copybook、JCL / PROC、BMS、CSD、PSB、DBD、DDL、DCL、汇编和调度器文件分类为 `legacy-artifact`，不建议排除。
+- [x] A-05：按目录和文件名识别常见生成代码；置信度为 medium，保留人工复核。
+- [x] A-06：Coverage Ledger 新增 fileRoles 计数、样例和排除建议；文件清单摘要包含角色分类。
+- [x] A-07：新增固定分类测试，覆盖源码、测试、Fixture、生成代码、配置、资源、Copybook 和 unknown。
+- [x] A-08：同步本计划和语义证据文档，明确角色分类策略及不自动排除约束。
 
 验收条件：
 - 每个纳入清点的文件都有角色状态，未知类型不丢失。
@@ -70,16 +70,16 @@
 
 目标：吸收 SpannerCG 的 SCIP Overlay 分工，复用当前 SemanticGraph / CodeEvidenceGraph，不复制其数据库和图存储实现。
 
-- [ ] B-01：定义统一的编译器索引 Adapter 契约，将 SCIP 定义、引用、调用、继承等记录映射为现有语义证据格式。
-- [ ] B-02：以源码 revision、工具名称 / 版本、artifact digest、文件路径及符号位置绑定 SCIP 输入。
-- [ ] B-03：生成逐文件 coverage map，区分 covered、uncovered、invalid、stale；同时报告定义 / 引用未匹配数量。
-- [ ] B-04：对 SCIP 已覆盖文件采用编译器关系作为该文件跨文件引用解析的权威来源；不得再由名称匹配器覆盖或重复生成相互矛盾的关系。
-- [ ] B-05：对未覆盖文件保留当前保守解析路径；不得把 SCIP 未覆盖误报为无引用。
-- [ ] B-06：优先评估 Java、TypeScript / JavaScript、Python、Go、Rust 等适用工具链；每种语言必须有真实样例、版本约束和覆盖测试。
-- [ ] B-07：对 C / C++ 比较 SCIP 与现有 Clang `compile_commands.json` 路径，避免重复实现；宏配置、编译单元覆盖和平台差异必须保留。
-- [ ] B-08：COBOL 不假定存在可直接使用的 SCIP 编译器索引；继续使用专用 Tree-sitter、Copybook / 编译清单 / 编译器诊断和主机运行证据。
-- [ ] B-09：增加同一文件“有 SCIP / 无 SCIP / SCIP 失效 / 源码 revision 不一致”的对照测试。
-- [ ] B-10：更新第三方 Notices 和技术文档；只借鉴公开设计或实现协议，若复用代码则先核对 MIT 许可并保留归属。
+- [x] B-01：新增 `src/semantic/scip-adapter.ts`，将 SCIP JSON 导出映射到现有 SemanticGraph 导入边契约。
+- [~] B-02：保留 SCIP producer、可选 revision 和来源 artifact；尚未将索引 revision 与当前 Git commit 强制比对。
+- [x] B-03：Adapter 统计 documents、coveredFiles、coveredPaths、occurrences、boundReferences 和 unresolvedReferences；覆盖路径写入 SemanticGraph Coverage Ledger。
+- [~] B-04：SCIP 关系作为独立 compiler 证据进入 SemanticGraph；现有 EntityGraph 的 inferred 边仍保留，尚未实现 covered-file authority partition。
+- [x] B-05：仅在 SCIP 文档覆盖且目标定义唯一时建立关系；未覆盖、无定义和多定义保留缺口。
+- [~] B-06：Adapter 与 TypeScript 样例测试通过结构契约；尚未在真实 Java / Python / Go / Rust 编译器索引语料上做覆盖验收。
+- [~] B-07：已把现有 Clang AST 报告的继承和成员声明接入 SemanticGraph；尚未完成与 SCIP 的跨工具链精度和编译变体对照。
+- [x] B-08：COBOL 不假定存在可直接使用的 SCIP 编译器索引；继续使用专用 Tree-sitter、Copybook / 编译清单 / 编译器诊断和主机运行证据。
+- [~] B-09：已有 SCIP 成功导入、缺失定义、重复文档、非法路径、多重定义及 SemanticGraph 集成测试；源码 revision 不一致与完整有/无 SCIP 文件对照仍待补齐。
+- [x] B-10：已更新第三方 Notices 与语义证据文档；本次只消费公开 SCIP JSON 格式和项目自有 Clang 报告，没有复制 SpannerCG 源码或增加第三方运行时依赖。
 
 验收条件：
 - SCIP 只提升其实际覆盖范围内的证据等级。
@@ -91,16 +91,16 @@
 
 目标：参考 SpannerCG 的多策略 Resolution 架构，解决当前静态调用图中可明确识别的动态关系缺口。
 
-- [ ] C-01：建立独立 Resolver 接口及统一候选结果结构，隔离通用名称匹配和语言专用规则。
-- [ ] C-02：实现函数引用 / 回调候选提取与绑定，记录注册点、传递点、调用点和证据路径。
-- [ ] C-03：实现 C / C++ 函数指针候选解析；只有可证明的赋值 / 初始化目标才建立候选边，无法覆盖的别名和间接写入保留 unresolved。
-- [ ] C-04：基于 Clang 语义信息评估 C++ 虚函数、继承、重载及模板实例化的目标解析；Tree-sitter 名称匹配不得单独确认动态派发目标。
+- [~] C-01：已将函数指针 / 回调候选解析隔离到独立 `dynamic-resolution.ts`；尚未抽象为可注册的多 Resolver 插件接口。
+- [~] C-02：已支持 C/C++ 文件内函数指针初始化 / 赋值的候选绑定；尚未覆盖跨函数别名与复杂控制流。
+- [x] C-03：已识别 C/C++ 文件内函数指针唯一赋值与间接调用，并保留 medium-confidence inferred 候选及歧义状态。
+- [~] C-04：Clang 报告已保留基类和 virtual / pure 成员声明；尚未解析虚调用点到可能 override 集合，也未处理模板实例化的完整目标绑定。
 - [ ] C-05：解析导入别名、重新导出、命名空间、模块可见性和重载消歧；保留候选目标集合。
-- [ ] C-06：识别框架注册、路由、依赖注入、事件监听及插件入口；每一种框架规则必须有适配器、版本范围和最小回归样例。
-- [ ] C-07：COBOL 专项增加动态 CALL、静态 CALL、跨程序参数及返回值候选；Copybook 展开和 COPY REPLACING 单独处理。
-- [ ] C-08：补充 COBOL PERFORM 段落 / SECTION 控制关系，并与 JCL JOB / EXEC / PROC、CICS TRANSACTION / PROGRAM、IMS PSB / DBD 关系衔接。
+- [~] C-06：已识别常见事件监听、订阅和 Promise 回调注册候选；尚未建立框架版本适配矩阵。
+- [~] C-07：已有静态 CALL literal、PERFORM 段落及动态 CALL unresolved 线索；跨程序参数 / 返回值、CALL identifier 的值流和 COPY REPLACING 仍待实现。
+- [~] C-08：已有 COBOL PERFORM、CICS、IMS 与 JCL JOB / EXEC / PROC 等关系线索；调度入口、PROC 展开和跨系统执行链仍不完整。
 - [ ] C-09：所有 Resolver 结果保留来源、算法版本、源码位置、候选目标、置信度和 resolution；禁止隐式升级为 runtime observed。
-- [ ] C-10：增加误报 / 漏报固定语料评估，按语言和关系类型报告 precision、recall、unresolved rate。
+- [x] C-10：新增动态关系固定夹具和 precision / recall / F1 度量；未覆盖的动态分派仍显式保留 unresolved。
 
 验收条件：
 - 每种新解析策略均有正例、反例、歧义和缺失上下文测试。
@@ -144,13 +144,13 @@
 
 ### 阶段 F：质量基准与成本评估（P1，贯穿各阶段）
 
-- [ ] F-01：准备固定的多语言基准仓库及 COBOL / JCL 专项脱敏样例，固定 commit 和预期答案。
-- [ ] F-02：对 Census 分类、符号提取、调用关系、SCIP 覆盖、动态 Resolver、Explore 路径分别计算 precision / recall / coverage。
-- [ ] F-03：比较纯 Tree-sitter、Tree-sitter + 现有保守绑定、增加编译器证据、增加 Dynamic Resolver 的质量和耗时。
-- [ ] F-04：记录文件数、LOC、节点 / 边数量、RSS、耗时、缓存命中、查询延迟和截断比例。
+- [x] F-01：新增固定 C++ 函数指针与 TypeScript 回调夹具，并覆盖多类 Census 文件角色。
+- [x] F-02：新增关系 precision / recall / F1 纯函数及重复关系去重测试。
+- [~] F-03：当前评估固定夹具上的 Dynamic Resolver 输出；尚未完成 Tree-sitter / SCIP / Clang 多前端完整对照。
+- [x] F-04：新增评估脚本记录固定夹具耗时和 RSS 增量；该结果不是大型仓库容量基准。
 - [ ] F-05：比较加入 Explore 前后的 Agent 文件读取数、上下文 token、调用次数、回答正确率和人工修正量。
 - [ ] F-06：对 Economy Pre-analysis 采用固定语料 A/B；统计 Claim precision / recall、输入输出 token、请求数、失败数、人工复核量、总成本和总耗时。
-- [ ] F-07：没有基准数据的能力不得宣称达到特定 LOC、准确率或成本节省指标。
+- [x] F-07：评估结果显式标记夹具范围和限制，不推导未实测的 LOC、准确率或成本承诺。
 
 验收条件：
 - 所有性能及准确率结论都可复现，并关联基准版本。
@@ -205,6 +205,10 @@ F Evaluation：贯穿 A—E
 - [x] 已检查 legacy-to-new 的 Scanner、AST、EntityGraph、SemanticGraph、CodeEvidenceGraph、Coverage Ledger、ADR-0018 和 Static Analysis Action List。
 - [x] 已确认不重复建设现有 Scanner、图模型、覆盖率账本、分片缓存和 Economy Pre-analysis。
 - [x] 已建立本计划并区分 Done、Partial、Open。
-- [ ] 阶段 A—F 的未完成实现及对应验收。
+- [x] 阶段 A（P0）：Repository Census 文件角色分类、覆盖账本和固定测试已实现。
+- [~] 阶段 B（P1）：SCIP JSON 和 Clang AST 适配已接入 SemanticGraph；真实多语言语料、source revision 一致性及 covered-file authority partition 仍待完成。
+- [~] 阶段 C（P1）：局部函数指针和常见回调候选已实现；虚派发、跨单元别名、宏/模板及 COBOL 专项动态解析仍待完成。
+- [~] 阶段 F（P1）：固定夹具关系质量度量和耗时/RSS 脚本已实现；真实大型仓库、模型成本 A/B 和 Agent 使用数据仍待完成。
+- [ ] 阶段 D—E 及其余阶段 B/C/F 未完成任务。
 
-**状态口径：** 本文件的 [x] 仅表示相应现有能力已经核验，或明确的不采用决策已经形成；不表示阶段 A—F 的所有增强工作已经实施。任何 Open 项只有在代码、测试和可复现证据齐备后才能勾选 Done。
+**状态口径：** 本文件的 [x] 表示已有代码实现且具备针对性测试或可复现夹具；[~] 表示有局部实现但覆盖或真实语料验证仍不足；[ ] 表示未实现。SCIP JSON 导入不等同于原始 Protobuf `.scip` 读取；静态动态关系候选不等同于运行时事实。

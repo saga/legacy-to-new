@@ -33,6 +33,10 @@ test("scanner discovers project structure while excluding generated and secret f
     assert.ok(snapshot.directories.some((directory) => directory.path === "."));
     assert.ok(!snapshot.files.some((file) => file.path.includes(".env")));
     assert.ok(!snapshot.files.some((file) => file.path.includes("private-key")));
+    const discovered = new Map(snapshot.files.map((file) => [file.path, file]));
+    assert.equal(discovered.get("README.md")?.fileRole, "resource");
+    assert.equal(discovered.get("package.json")?.fileRole, "configuration");
+    assert.equal(discovered.get("src/main.ts")?.fileRole, "source");
 
     const context = await collectContextFiles(root, snapshot);
     assert.ok(context.some((file) => file.path === "README.md"));
@@ -61,7 +65,7 @@ test("scanner respects its file limit and reports truncation", async () => {
 test("扫描快照记录排除项、大文件并检测仓库变化", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-to-new-coverage-"));
   try {
-    await writeFile(join(root, "app.ts"), "export const app = 1;\\n");
+    await writeFile(join(root, "app.ts"), "export const app = 1;\n");
     await writeFile(join(root, "large.ts"), Buffer.alloc(5 * 1024 * 1024 + 1));
     await writeFile(join(root, "image.png"), Buffer.from([1, 2, 3]));
     const snapshot = await scanRepository(root);
@@ -70,7 +74,7 @@ test("扫描快照记录排除项、大文件并检测仓库变化", async () =>
     assert.ok(snapshot.exclusions.byReason["非文本或不在清单内的文件类型"] >= 1);
     await assertDiscoveryFresh(root, snapshot);
 
-    await writeFile(join(root, "app.ts"), "export const app = 'changed';\\n");
+    await writeFile(join(root, "app.ts"), "export const app = 'changed';\n");
     await assert.rejects(assertDiscoveryFresh(root, snapshot), /旧分析和审批不能继续使用/);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -137,5 +141,34 @@ test("collectContextFiles does not follow a symlink path injected into a stale s
   } finally {
     await rm(root, { recursive: true, force: true });
     await rm(outside, { recursive: true, force: true });
+  }
+});
+
+
+test("scanner writes test, fixture, generated and legacy asset roles without automatically excluding them", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-census-roles-"));
+  try {
+    await mkdir(join(root, "src"), { recursive: true });
+    await mkdir(join(root, "test", "fixtures"), { recursive: true });
+    await mkdir(join(root, "generated"), { recursive: true });
+    await mkdir(join(root, "copybooks"), { recursive: true });
+    await writeFile(join(root, "src", "app.ts"), "export const app = 1;\n");
+    await writeFile(join(root, "test", "app.test.ts"), "import { app } from '../src/app';\n");
+    await writeFile(join(root, "test", "fixtures", "input.json"), "{}\n");
+    await writeFile(join(root, "generated", "client.ts"), "export const client = 1;\n");
+    await writeFile(join(root, "copybooks", "ACCOUNT.cpy"), "       01 ACCOUNT-REC.\n");
+
+    const snapshot = await scanRepository(root);
+    const files = new Map(snapshot.files.map((file) => [file.path, file]));
+    assert.equal(files.get("src/app.ts")?.fileRole, "source");
+    assert.equal(files.get("test/app.test.ts")?.fileRole, "test");
+    assert.equal(files.get("test/fixtures/input.json")?.fileRole, "fixture");
+    assert.equal(files.get("generated/client.ts")?.fileRole, "generated");
+    assert.equal(files.get("copybooks/ACCOUNT.cpy")?.fileRole, "legacy-artifact");
+    assert.equal(files.get("test/app.test.ts")?.recommendedExclude, false);
+    assert.equal(files.get("test/fixtures/input.json")?.recommendedExclude, true);
+    assert.equal(files.get("generated/client.ts")?.recommendedExclude, true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });

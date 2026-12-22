@@ -87,6 +87,10 @@ const entities: EntityGraph = {
 test("coverage ledger records per-file parser states and unresolved graph relations", () => {
   const ledger = buildCoverageLedger(snapshot, ast, entities);
   assert.equal(ledger.inventory.totalFiles, 4);
+  assert.equal(ledger.inventory.fileRoles.counts.source, 2);
+  assert.equal(ledger.inventory.fileRoles.counts["legacy-artifact"], 1);
+  assert.equal(ledger.inventory.fileRoles.counts.resource, 1);
+  assert.equal(ledger.inventory.fileRoles.recommendedExclusions.length, 0);
   assert.equal(ledger.ast.parsedFiles, 1);
   assert.equal(ledger.ast.syntaxErrorFiles, 1);
   assert.equal(ledger.ast.notAnalyzedFiles, 0);

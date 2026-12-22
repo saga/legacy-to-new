@@ -3,6 +3,7 @@ import { isAstSourceFile, summarizeUnparsedSourceFiles, type AstSnapshot } from 
 import type { EntityGraph } from "./entity-graph.js";
 import type { SemanticGraph } from "../semantic/graph.js";
 import type { DiscoverySnapshot } from "./scanner.js";
+import { classifyRepositoryFile, FILE_ROLES, type FileRole, type FileRoleConfidence } from "./file-classification.js";
 
 export type CoverageFileStatus =
   | "parsed" | "syntax_error" | "parser_error" | "not_analyzed"
@@ -20,6 +21,11 @@ export interface CoverageLedger {
     exclusions: DiscoverySnapshot["exclusions"];
     byLanguage: Record<string, number>;
     byExtension: Record<string, number>;
+    fileRoles: {
+      counts: Record<FileRole, number>;
+      samples: Partial<Record<FileRole, string[]>>;
+      recommendedExclusions: Array<{ path: string; role: FileRole; confidence: FileRoleConfidence; reason: string }>;
+    };
   };
   ast: {
     candidateFiles: number;
@@ -51,6 +57,7 @@ export interface CoverageLedger {
     runtimeSpans: number;
     byEvidence: Record<string, number>;
     byRelationType: Record<string, number>;
+    externalEvidence: SemanticGraph["coverage"]["externalEvidence"];
   };
   gaps: Array<{ code: string; severity: "info" | "warning"; count: number; detail: string }>;
 }
@@ -67,6 +74,9 @@ export function buildCoverageLedger(
 ): CoverageLedger {
   const inventoryByLanguage: Record<string, number> = Object.create(null) as Record<string, number>;
   const inventoryByExtension: Record<string, number> = Object.create(null) as Record<string, number>;
+  const fileRoleCounts = Object.fromEntries(FILE_ROLES.map((role) => [role, 0])) as Record<FileRole, number>;
+  const fileRoleSamples: Partial<Record<FileRole, string[]>> = {};
+  const recommendedExclusions: CoverageLedger["inventory"]["fileRoles"]["recommendedExclusions"] = [];
   const astByPath = new Map(ast.files.map((file) => [file.path, file]));
   const unparsedSourceFiles = summarizeUnparsedSourceFiles(snapshot);
   const unparsedExtensions = new Set(Object.keys(unparsedSourceFiles.byExtension));
@@ -77,6 +87,7 @@ export function buildCoverageLedger(
   const fileStatuses: CoverageLedger["ast"]["fileStatuses"] = [];
   const pathInventory = snapshot.files.map((file) => ({
     path: file.path, extension: file.extension, language: file.language, sizeBytes: file.sizeBytes,
+    fileRole: file.fileRole ?? classifyRepositoryFile(file.path, file.extension, file.language).fileRole,
   })).sort((a, b) => a.path.localeCompare(b.path));
   const sourceInventoryDigest = createHash("sha256").update(JSON.stringify(pathInventory)).digest("hex");
   let notAnalyzedFiles = 0;
@@ -85,6 +96,18 @@ export function buildCoverageLedger(
   for (const file of snapshot.files) {
     inventoryByLanguage[file.language] = (inventoryByLanguage[file.language] ?? 0) + 1;
     inventoryByExtension[file.extension] = (inventoryByExtension[file.extension] ?? 0) + 1;
+    const classification = file.fileRole
+      ? { fileRole: file.fileRole, fileRoleConfidence: file.fileRoleConfidence ?? "low",
+          fileRoleReason: file.fileRoleReason ?? "由兼容旧版扫描快照推导。", recommendedExclude: file.recommendedExclude ?? false }
+      : classifyRepositoryFile(file.path, file.extension, file.language);
+    fileRoleCounts[classification.fileRole] += 1;
+    const samples = fileRoleSamples[classification.fileRole] ?? [];
+    if (samples.length < 8) samples.push(file.path);
+    fileRoleSamples[classification.fileRole] = samples;
+    if (classification.recommendedExclude) recommendedExclusions.push({
+      path: file.path, role: classification.fileRole, confidence: classification.fileRoleConfidence,
+      reason: classification.fileRoleReason,
+    });
     const parsed = astByPath.get(file.path);
     let status: CoverageFileStatus;
     if (parsed) status = parsed.status;
@@ -155,6 +178,11 @@ export function buildCoverageLedger(
       totalFiles: snapshot.totalFiles, truncated: snapshot.truncated,
       truncationReasons: [...snapshot.truncationReasons].sort(), exclusions: snapshot.exclusions,
       byLanguage: sortedCounts(inventoryByLanguage), byExtension: sortedCounts(inventoryByExtension),
+      fileRoles: {
+        counts: Object.fromEntries(FILE_ROLES.map((role) => [role, fileRoleCounts[role]])) as Record<FileRole, number>,
+        samples: Object.fromEntries(Object.entries(fileRoleSamples).sort(([a], [b]) => a.localeCompare(b))),
+        recommendedExclusions: recommendedExclusions.sort((a, b) => a.path.localeCompare(b.path)),
+      },
     },
     ast: {
       candidateFiles: ast.candidateFiles, analyzedFiles: ast.analyzedFiles, parsedFiles: ast.parsedFiles,
@@ -174,6 +202,7 @@ export function buildCoverageLedger(
         nodes: semantic.stats.nodes, edges: semantic.stats.edges, unresolved: semantic.unresolved.length,
         compilerLspEdges: semantic.coverage.compilerLspEdges, runtimeSpans: semantic.coverage.runtimeSpans,
         byEvidence: sortedCounts(semanticEvidence), byRelationType: sortedCounts(semanticRelations),
+        externalEvidence: semantic.coverage.externalEvidence,
       },
     } : {}),
     gaps,

@@ -1,5 +1,6 @@
 import { lstat, readdir, realpath, stat } from "node:fs/promises";
 import { createSafeRootFileReader } from "../storage/safe-read.js";
+import { classifyRepositoryFile, type FileRole, type FileRoleConfidence } from "./file-classification.js";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const DEFAULT_MAX_FILES = 3_000;
@@ -83,6 +84,10 @@ export interface ScannedFile {
   language: string;
   sizeBytes: number;
   modifiedAtMs: number;
+  fileRole?: FileRole;
+  fileRoleConfidence?: FileRoleConfidence;
+  fileRoleReason?: string;
+  recommendedExclude?: boolean;
 }
 
 export interface DiscoverySnapshot {
@@ -277,12 +282,13 @@ export async function scanRepository(
         recordExclusion(relativePath, "超过单文件大小上限", "file");
         continue;
       }
+      const extension = normalizedExtension(entry.name);
+      const language = languageFor(entry.name);
+      const classification = classifyRepositoryFile(relativePath, extension, language);
       files.push({
-        path: relativePath,
-        extension: normalizedExtension(entry.name),
-        language: languageFor(entry.name),
-        sizeBytes: fileInfo.size,
-        modifiedAtMs: fileInfo.mtimeMs,
+        path: relativePath, extension, language,
+        sizeBytes: fileInfo.size, modifiedAtMs: fileInfo.mtimeMs,
+        ...classification,
       });
     }
   };

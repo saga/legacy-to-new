@@ -84,6 +84,18 @@ SEMANTIC_PREANALYSIS_ENABLED=false
 
 也可以在 `.legacy-modernization/agent-routing.json` 的 `profiles.economy` 中指定 provider/model。模型 ID 由当前 provider 支持情况决定；不在代码中硬编码某个 Haiku/Luna 版本。
 
+## F. SpannerCG 方法吸收（2026-12-23）
+
+- [x] F-01 Repository Census 已在现有 Scanner 上增加 source / test / fixture / generated / configuration / resource / legacy-artifact / unknown 角色分类；仅 Fixture 和生成代码提供排除建议，不自动跳过。
+- [x] F-02 Coverage Ledger 记录角色计数、路径样例和排除建议；inventory digest 纳入角色分类，分类变化会改变清单摘要。
+- [x] F-03 已增加 SCIP JSON Adapter，消费 `scip print --json`；对 SCIP 覆盖文件中的引用，仅在唯一仓库定义位置成立时建立 compiler 边。
+- [~] F-04 SCIP Adapter 尚未在真实 Java / Python / Go / Rust / C++ 多语言索引样例上完成准确率和完整覆盖验收；不读取原始 Protobuf `.scip`。
+- [~] F-05 已增加受限 Dynamic Resolution：C/C++ 文件内函数指针候选、TypeScript / JavaScript 常见回调注册候选；跨文件别名和控制流尚未覆盖。
+- [ ] F-06 C++ 虚函数派发、模板实例化、宏展开、跨翻译单元及 COBOL 动态 CALL 的完整解析仍待专门语义前端和基准语料。
+- [x] F-07 已新增固定夹具的关系 precision / recall / F1 计算、耗时和 RSS 记录；这些小型夹具指标不代表大型仓库容量或模型成本收益。
+- [x] F-08 不引入 SpannerCG / Graphify 运行时依赖、Spanner 数据库或远程代码图服务；复用现有 SemanticGraph 与 CodeEvidenceGraph。
+- [~] F-09 已把 Clang AST 报告中的继承与成员结构导入 SemanticGraph，并记录翻译单元覆盖；尚未导出编译器精确调用边或虚函数最终派发目标。
+
 ## E. Token 与模型成本治理
 
 - [~] E-01 semantic pre-analysis 已记录模型、任务、真实 usage（若 provider 返回）、字符/4 估算、repair 次数、缓存命中和 packet cache key；尚未统一覆盖全部模型调用与费用估算。
