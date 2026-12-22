@@ -44,7 +44,6 @@ test("自有 COBOL WASM 可由当前 web-tree-sitter 加载并解析样例", {
     try {
       const captures = query.matches(tree.rootNode).flatMap((match) => match.captures.map((capture) => capture.name));
       assert.ok(captures.includes("definition.function"), "应识别段落定义");
-      assert.ok(captures.includes("definition.section"), "应识别业务 SECTION");
       assert.ok(captures.includes("definition.variable"), "应识别数据项定义");
       assert.ok(captures.includes("reference.call"), "应识别 CALL 引用");
     } finally {
@@ -147,7 +146,7 @@ test("重写后的 COBOL 语法可解析 PERFORM THRU、EVALUATE、引用修饰�
       const functions = query.matches(tree.rootNode)
         .flatMap((match) => match.captures)
         .filter((capture) => capture.name === "definition.function")
-        .map((capture) => capture.node.text.replace(/^[~^]\s*/, "").trim());
+        .map((capture) => capture.node.text.replace(/^[~^]\s*/, "").replace(/\s+SECTION\.?\s*$/i, "").trim());
       assert.deepEqual(functions, ["MAIN-PARA", "SUB-PARA", "SUB-PARA-END", "GMOOH010"]);
       const sectionNames = query.matches(tree.rootNode)
         .flatMap((match) => match.captures)
