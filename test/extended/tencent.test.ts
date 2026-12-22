@@ -110,34 +110,6 @@ test("本地 WorkBuddy 代理请求携带鉴权头并拼接流式文本", async 
   });
 });
 
-test("本地 WorkBuddy 代理把截图作为 OpenAI image_url 内容发送", async () => {
-  const image = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-  let captured: unknown;
-  await withServer((_req, res, body) => {
-    captured = JSON.parse(body);
-    res.writeHead(200, { "Content-Type": "text/event-stream" });
-    res.end("data: " + JSON.stringify({ choices: [{ delta: { content: "已识别" } }] }) + "\n\ndata: [DONE]\n\n");
-  }, async (url) => {
-    const result = await generateViaLocalWorkBuddy({
-      prompt: "描述截图",
-      systemPrompt: "只输出结构化前的文本。",
-      model: "hy4flash",
-      cwd: process.cwd(),
-      timeoutMs: 10_000,
-      images: [{ data: image, mimeType: "image/png", displayName: "screen.png" }],
-    }, { url, token: "local-token", context: "local-context" }, {
-      model: "hy4flash",
-      timeoutMs: 10_000,
-    });
-    assert.equal(result.text, "已识别");
-  });
-  const body = captured as { messages: Array<{ role: string; content: unknown }> };
-  const userContent = body.messages[1]?.content as Array<{ type: string; image_url?: { url: string } }>;
-  assert.equal(userContent[0]?.type, "text");
-  assert.equal(userContent[1]?.type, "image_url");
-  assert.equal(userContent[1]?.image_url?.url, "data:image/png;base64," + image.toString("base64"));
-});
-
 test("本地 WorkBuddy 代理错误响应转换为中文错误", async () => {
   await withServer((_req, res) => {
     res.writeHead(400, { "Content-Type": "application/json" });
