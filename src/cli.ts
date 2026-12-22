@@ -174,7 +174,8 @@ function printHelp(): void {
     "  npm run dev -- baseline compare <仓库> phase-a|phase-b <candidate.json> 执行新旧行为差异比较",
     "  npm run dev -- review advisor business|assessment|plan <仓库路径> 基于当前 artifacts 重新执行 multiple-eyes review",
     "  npm run dev -- review advisor transform <仓库路径> <转换任务 ID> 使用原始输入快照重新执行转换审查",
-    "  npm run dev -- approve advisor <阶段> <仓库路径> 记录 Advisor 风险处置（必须提供 --actor、--comment）",
+    "  npm run dev -- approve advisor business|assessment|plan <仓库路径> 记录阶段处置",
+    "  npm run dev -- approve advisor transform <仓库路径> <转换任务 ID> 记录任务级处置",
     "  npm run dev -- approve <阶段> <仓库路径> 人工批准 preflight / business / assessment / plan（可选 --actor、--comment）",
     "  npm run dev -- decision risk|uncertainty <ID> <状态> <仓库路径> 更新单条风险 / 不确定性处置",
     "  npm run dev -- decision risk-batch|uncertainty-batch <状态> <仓库路径> --risk-ids|--uncertainty-ids <ID1,ID2,...> 批量处置（每项独立留痕）",
@@ -1174,7 +1175,9 @@ async function runTransform(
       await markCheckDone(state, taskId, "advisor-disposition-approved", [advisorPath, "decisionRequired=false"]);
     }
     console.log("Advisor multiple-eyes review: " + advisor.status +
-      (advisor.decisionRequired ? "；需要执行 approve advisor transform 并记录人工处置。" : "。"));
+      (advisor.decisionRequired
+        ? "；需要执行 npm run dev -- approve advisor transform " + root + " " + taskId + " --actor <审阅人> --comment <处置理由>。"
+        : "。"));
     await completeTask(state, taskId, {
       status: validation.status === "blocked" ? "blocked" : "partial",
       note: validation.status === "blocked"

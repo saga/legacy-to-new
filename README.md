@@ -61,7 +61,8 @@ COBOL / Copybook 已接入项目自有 Tree-sitter WASM 语法（语法源码为
 | `npm run dev -- plan <仓库>` | 生成迁移计划 |
 | `npm run dev -- status <仓库>` | 查看阶段状态 |
 | `npm run dev -- review advisor <阶段> <仓库>` | 对当前 business / assessment / plan artifacts 重新运行多视角审查 |\n| `npm run dev -- review advisor transform <仓库> <任务 ID>` | 校验原输入快照后独立重跑转换审查 |
-| `npm run dev -- approve advisor <阶段> <仓库>` | 对 Advisor findings / 不可用结果作人工处置 |
+| `npm run dev -- approve advisor business|assessment|plan <仓库>` | 对阶段 Advisor findings / 不可用结果作人工处置 |
+| `npm run dev -- approve advisor transform <仓库> <任务 ID>` | 对指定转换任务的 Advisor findings 作人工处置 |
 | `npm run dev -- decision risk|uncertainty <ID> <状态> <仓库>` | 更新单条风险 / 不确定性登记 |\n| `npm run dev -- decision risk-batch|uncertainty-batch <状态> <仓库> --risk-ids|--uncertainty-ids <IDs>` | 批量处置指定记录，并逐项写入决策历史 |
 
 常用开发脚本只有五个：`dev`、`build`、`test`、`verify`、`start`。命令行参数直接传给统一 CLI，不再为每个子命令单独设置 npm 脚本。
@@ -130,7 +131,7 @@ C++ 工程如有 compile_commands.json，可先运行 npm run dev -- cpp-semanti
 
 同一工作区的 CLI 写操作通过本机文件系统 run lock 串行化，避免多个进程同时覆盖扫描、语义图、业务 artifacts 或转换结果。任务状态使用带 revision 的 `workspace-state.json` 原子快照，并通过 PID/host/token lease 与 heartbeat 表示长阶段所有权。评估和计划内部仍会按 `maxParallelAgents` 并行运行隔离专家；多个 CLI 不应同时修改同一工作区。此锁只适用于单机本地文件系统，不是分布式锁。
 
-business、assessment、plan、transform 会尝试通过 `@saga/advisor-service` 执行多视角独立审查。配置 `ADVISOR_SERVICE_URL`、`ADVISOR_SERVICE_TOKEN`、`ADVISOR_WORKER_MODEL` 和 `ADVISOR_REVIEW_MODE=auto|required|off`。默认 auto：三个角色 profile 以独立请求并行审查，长输入按每批最多 50,000 字符、单项最多 18,000 字符分批；默认每个 profile 最多 300 批，超限会记录覆盖缺口并要求人工处置。可通过 `ADVISOR_WORKER_MODEL_DOMAIN`、`ADVISOR_WORKER_MODEL_ARCHITECT`、`ADVISOR_WORKER_MODEL_SECURITY`、`ADVISOR_WORKER_MODEL_CRITICAL_REVIEWER`、`ADVISOR_WORKER_MODEL_ENGINEERING` 分别覆盖各 profile 的请求模型，未设置时回退到 `ADVISOR_WORKER_MODEL`。审查记录同时保存请求模型和服务端实际返回模型；若服务未返回模型 ID，不会把请求值冒充实际执行值。Advisor 对 429/部分 5xx 和瞬时网络故障执行有限重试。若服务未配置、审查不可用、存在 critical/high findings、结论不是 accept、存在未决问题、置信度不足或上下文未完整覆盖，必须通过 `approve advisor` 记录人工处置，然后才能执行对应的业务 / 评估 / 计划审批。Advisor 不能替代人工批准或行为等价测试。
+business、assessment、plan、transform 会尝试通过 `@saga/advisor-service` 执行多视角独立审查。Transform 的报告与人工处置分别按转换任务 ID 保存在 `advisor-reviews/transform/<任务 ID>/` 中，重新审查会使该任务旧的人工处置失效。配置 `ADVISOR_SERVICE_URL`、`ADVISOR_SERVICE_TOKEN`、`ADVISOR_WORKER_MODEL` 和 `ADVISOR_REVIEW_MODE=auto|required|off`。默认 auto：三个角色 profile 以独立请求并行审查，长输入按每批最多 50,000 字符、单项最多 18,000 字符分批；默认每个 profile 最多 300 批，超限会记录覆盖缺口并要求人工处置。可通过 `ADVISOR_WORKER_MODEL_DOMAIN`、`ADVISOR_WORKER_MODEL_ARCHITECT`、`ADVISOR_WORKER_MODEL_SECURITY`、`ADVISOR_WORKER_MODEL_CRITICAL_REVIEWER`、`ADVISOR_WORKER_MODEL_ENGINEERING` 分别覆盖各 profile 的请求模型，未设置时回退到 `ADVISOR_WORKER_MODEL`。审查记录同时保存请求模型和服务端实际返回模型；若服务未返回模型 ID，不会把请求值冒充实际执行值。Advisor 对 429/部分 5xx 和瞬时网络故障执行有限重试。若服务未配置、审查不可用、存在 critical/high findings、结论不是 accept、存在未决问题、置信度不足或上下文未完整覆盖，必须通过 `approve advisor` 记录人工处置，然后才能执行对应的业务 / 评估 / 计划审批。Advisor 不能替代人工批准或行为等价测试。
 
 风险和不确定性状态通过 `decision risk|uncertainty` 更新，每次决策追加到 history。当前 CLI actor 是自报值，不是经过身份认证的企业身份。
 

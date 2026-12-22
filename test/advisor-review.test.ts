@@ -355,6 +355,7 @@ test("不同 Transform 任务的 Advisor 报告与人工处置互相隔离", asy
     await initializeArtifactLayout(root);
     const firstTask = "transform-cobol-java-1111111111";
     const secondTask = "transform-cobol-java-2222222222";
+    await writeWorkspaceFile(root, "source.txt", "immutable source");
     const inputs = [{ path: ".legacy-modernization/source.txt", content: "immutable source" }];
     const first = await runAdvisorMultiEyesReview(root, "workspace-isolation", "transform", "worker", inputs, firstTask);
     const second = await runAdvisorMultiEyesReview(root, "workspace-isolation", "transform", "worker", inputs, secondTask);
