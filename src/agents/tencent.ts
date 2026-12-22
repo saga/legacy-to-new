@@ -1,9 +1,14 @@
 import { query } from "@tencent-ai/agent-sdk";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import {
+  AgentTextGenerationRequestSchema,
   MAX_TEXT_GENERATION_RESPONSE_CHARS,
-  TextGenerationRequestSchema,
-} from "../contracts/index.js";
-import type { AgentProvider, TextGenerationRequest, TextGenerationResult } from "./types.js";
+  type AgentProvider,
+  type TextGenerationRequest,
+  type TextGenerationResult,
+} from "./types.js";
 import {
   generateViaLocalWorkBuddy,
   resolveLocalWorkBuddyConfig,
@@ -41,6 +46,50 @@ function inspectResultMessage(message: unknown): void {
   }
 }
 
+
+const IMAGE_EXTENSION: Record<string, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+  "image/gif": "gif",
+};
+
+interface StagedImages {
+  directory?: string;
+  paths: Set<string>;
+  cleanup(): Promise<void>;
+}
+
+async function stageRequestImages(images: NonNullable<TextGenerationRequest["images"]>): Promise<StagedImages> {
+  if (!images.length) return { paths: new Set<string>(), cleanup: async () => undefined };
+  const directory = await mkdtemp(join(tmpdir(), "legacy-to-new-smartfunc-"));
+  const paths = new Set<string>();
+  try {
+    for (let index = 0; index < images.length; index += 1) {
+      const image = images[index]!;
+      const path = join(directory, "image-" + (index + 1) + "." + IMAGE_EXTENSION[image.mimeType]);
+      await writeFile(path, Buffer.from(image.data), { flag: "wx", mode: 0o600 });
+      paths.add(resolve(path));
+    }
+  } catch (error) {
+    await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
+  }
+  return {
+    directory,
+    paths,
+    cleanup: async () => { await rm(directory, { recursive: true, force: true }).catch(() => undefined); },
+  };
+}
+
+function isAllowedViewImageInput(input: unknown, allowedPaths: Set<string>): boolean {
+  const value = asRecord(input);
+  const candidates = [value.path, value.file_path, value.filePath, value.image_path, value.imagePath];
+  return candidates.some((candidate) =>
+    typeof candidate === "string" && allowedPaths.has(resolve(candidate)),
+  );
+}
+
 function managedSessionEnvironment(): Record<string, string | undefined> | undefined {
   const managed = Boolean(process.env.CODEBUDDY_SESSION_ID || process.env.WORKBUDDY_CONFIG_DIR);
   if (!managed) return undefined;
@@ -61,13 +110,13 @@ function managedSessionEnvironment(): Record<string, string | undefined> | undef
 /**
  * 遵循 common-agent-lib 的 query() 边界的腾讯文本适配器：
  * - 在 WorkBuddy 宿主内运行时，优先走宿主注入的本地模型代理（复用宿主登录态，无需 CLI 登录）；
- * - 否则启动隔离的 SDK CLI：不加载设置、Skill 或 MCP；不开放内置工具；最多两轮；不持久化会话。
+ * - 否则启动隔离的 SDK CLI：不加载设置、Skill 或 MCP；无图片时关闭全部工具，有图片时只开放受路径约束的 ViewImage；不持久化会话。
  */
 export class TencentProvider implements AgentProvider {
   readonly id = "tencent" as const;
 
   async generateText(request: TextGenerationRequest): Promise<TextGenerationResult> {
-    TextGenerationRequestSchema.parse(request);
+    AgentTextGenerationRequestSchema.parse(request);
     if (request.signal?.aborted) throw new Error("Tencent request was aborted before startup");
 
     const model = request.model ?? DEFAULT_MODEL;
@@ -80,29 +129,53 @@ export class TencentProvider implements AgentProvider {
     const startedAt = Date.now();
     const abortController = new AbortController();
     const sessionEnv = managedSessionEnvironment();
-    const stream: QueryStream = query({
-      prompt: request.prompt,
-      options: {
-        model,
-        cwd: request.cwd,
-        systemPrompt: request.systemPrompt,
-        permissionMode: "plan",
-        settingSources: [],
-        persistSession: false,
-        maxTurns: 2,
-        thinking: { type: "disabled" },
-        effort: "low",
-        // 仅 allowedTools 为空不会隐藏工具；必须显式传 tools: [] 才能关闭全部内置工具。
-        tools: [],
-        allowedTools: [],
-        abortController,
-        ...(sessionEnv ? { env: sessionEnv } : {}),
-        canUseTool: async (toolName) => ({
-          behavior: "deny",
-          message: "This modernization task does not allow tool execution: " + toolName,
-        }),
-      },
-    });
+    const stagedImages = await stageRequestImages(request.images ?? []);
+    const imagePaths = [...stagedImages.paths];
+    const prompt = imagePaths.length
+      ? [
+        request.prompt,
+        "",
+        "本次请求附带了截图。请使用 ViewImage 查看截图后再回答。",
+        "ViewImage 只允许读取以下本次请求的临时图片路径：",
+        ...imagePaths.map((path) => "- " + path),
+        "不得读取或访问其他文件。",
+      ].join("\n")
+      : request.prompt;
+    const canUseTool = async (toolName: string, input: Record<string, unknown>) => {
+      if (toolName === "ViewImage" && isAllowedViewImageInput(input, stagedImages.paths)) {
+        return { behavior: "allow" as const, updatedInput: input };
+      }
+      return {
+        behavior: "deny" as const,
+        message: "This modernization task only allows ViewImage for images attached to the current request.",
+      };
+    };
+    let stream: QueryStream;
+    try {
+      stream = query({
+        prompt,
+        options: {
+          model,
+          cwd: request.cwd,
+          systemPrompt: request.systemPrompt,
+          permissionMode: "plan",
+          settingSources: [],
+          persistSession: false,
+          maxTurns: imagePaths.length ? 4 : 2,
+          thinking: { type: "disabled" },
+          effort: "low",
+          // 普通请求关闭全部工具；图片请求仅开放受精确路径约束的只读 ViewImage。
+          tools: imagePaths.length ? ["ViewImage"] : [],
+          allowedTools: imagePaths.length ? ["ViewImage"] : [],
+          abortController,
+          ...(sessionEnv ? { env: sessionEnv } : {}),
+          canUseTool,
+        },
+      });
+    } catch (error) {
+      await stagedImages.cleanup();
+      throw error;
+    }
 
     let timeout: ReturnType<typeof setTimeout> | undefined;
     let rejectAbort: ((error: Error) => void) | undefined;
@@ -164,6 +237,7 @@ export class TencentProvider implements AgentProvider {
       if (timeout) clearTimeout(timeout);
       request.signal?.removeEventListener("abort", onAbort);
       if (iterator.return) void Promise.resolve(iterator.return()).catch(() => undefined);
+      await stagedImages.cleanup();
     }
   }
 }

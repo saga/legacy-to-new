@@ -1,6 +1,12 @@
 export { CopilotProvider } from "./agents/copilot.js";
 export { TencentProvider } from "./agents/tencent.js";
 export { createAgentProvider } from "./agents/factory.js";
+export { createSmartFunc, smartFunc } from "./agents/smart-function.js";
+export type {
+  SmartFuncContextItem,
+  SmartFuncImageMimeType,
+  SmartFuncInput,
+} from "./agents/smart-function.js";
 export type { AgentProvider, ProviderId, TextGenerationRequest, TextGenerationResult } from "./agents/types.js";
 export { loadConfig } from "./config.js";
 export { collectContextFiles, scanRepository } from "./discovery/scanner.js";

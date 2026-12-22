@@ -1,8 +1,8 @@
 import { CopilotClient } from "@microsoft/copilot-sdk";
 import {
+  AgentTextGenerationRequestSchema,
   MAX_TEXT_GENERATION_RESPONSE_CHARS,
-  TextGenerationRequestSchema,
-} from "../contracts/index.js";
+} from "./types.js";
 import type { AgentProvider, TextGenerationRequest, TextGenerationResult } from "./types.js";
 
 const DEFAULT_TIMEOUT_MS = 180_000;
@@ -33,7 +33,7 @@ export class CopilotProvider implements AgentProvider {
   readonly id = "copilot" as const;
 
   async generateText(request: TextGenerationRequest): Promise<TextGenerationResult> {
-    TextGenerationRequestSchema.parse(request);
+    AgentTextGenerationRequestSchema.parse(request);
     if (request.signal?.aborted) throw new Error("Copilot 请求在启动前已取消");
 
     const startedAt = Date.now();
@@ -76,10 +76,17 @@ export class CopilotProvider implements AgentProvider {
           throw new Error("Copilot 请求已取消 during session creation");
         }
 
-        return await session.sendAndWait(
-          { prompt: composePrompt(request.systemPrompt, request.prompt) },
-          timeoutMs,
-        );
+        const attachments = request.images?.map((image) => ({
+          type: "blob" as const,
+          data: Buffer.from(image.data).toString("base64"),
+          mimeType: image.mimeType,
+          displayName: image.displayName,
+        }));
+        const message = {
+          prompt: composePrompt(request.systemPrompt, request.prompt),
+          ...(attachments?.length ? { attachments } : {}),
+        } as Parameters<CopilotSession["sendAndWait"]>[0];
+        return await session.sendAndWait(message, timeoutMs);
       })();
 
       const response = await Promise.race([operation, abortPromise]);

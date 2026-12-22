@@ -157,3 +157,45 @@ npm run benchmark:large-repo -- --loc=1000000
 - `npm run test:all` / `npm run verify:all`：运行默认与扩展回归；GitHub Actions → Extended Regression Tests 可手动触发。普通 CI 在构建与快速回归后还会执行 `node dist/cli.js --help`，验证发布入口可以启动。
 
 测试分层和删除的慢测试记录见 [测试策略](docs/testing-strategy.md)。
+
+
+## SmartFunc：Prompt + Context → 结构化结果
+
+SmartFunc 是一次性的结构化函数调用，不创建独立 Agent 工作流，也不配置第二套模型。它直接复用当前项目的 `AppConfig`、`createAgentProvider()` 和 Zod 结构化输出校验。
+
+```ts
+import { z } from "zod";
+import { createSmartFunc, loadConfig } from "./src/index.js";
+
+const extract = createSmartFunc(loadConfig());
+
+const result = await extract({
+  prompt: "从材料中识别关键业务规则和未确认事项。",
+  context: [
+    { type: "text", name: "补充说明", text: "只分析当前行为，不推测新需求。" },
+    { type: "file", path: "docs/business-notes.md" },
+    { type: "image", path: "screenshots/current-screen.png" },
+  ],
+  schema: z.object({
+    rules: z.array(z.object({
+      name: z.string(),
+      description: z.string(),
+      evidence: z.array(z.string()),
+    })),
+    unknowns: z.array(z.string()),
+  }),
+  name: "business-rule-extraction",
+});
+
+console.log(result.rules);
+```
+
+也可以直接调用 `smartFunc({ prompt, context, schema })`，它会在调用时读取当前 `loadConfig()`。已有流程若已经加载了配置，建议使用 `createSmartFunc(appConfig)`，让同一个配置对象同时驱动普通 Agent 和 SmartFunc。
+
+Provider、模型和超时完全沿用项目配置：`AI_PROVIDER`、`AI_MODEL`、`COPILOT_MODEL`、`TENCENT_MODEL`、`AI_TIMEOUT_MS`。SmartFunc 不接受 provider/model 覆盖参数，也没有 `SMART_FUNC_PROVIDER` 等独立环境变量，不会因为图片输入而切换 Provider。
+
+上下文支持字符串、内存文本、仓库相对路径的 UTF-8 文件，以及 PNG/JPEG/WebP/GIF 图片。文件路径以 `cwd` 为安全根目录（默认当前工作目录），拒绝路径穿越和符号链接；文本文件单个最多 512 KiB，文本总量最多 1,000,000 字符，单次最多 4 张图片且每张最多 8 MiB。截图可通过 `{ type: "image", data, mimeType }` 直接传入内存数据。
+
+图片由当前 Provider 负责传递：Copilot 使用 SDK blob 附件；CodeBuddy 仅在有图片时临时开放 `ViewImage`，且权限回调只放行当前请求临时目录中的精确图片路径；WorkBuddy 本地代理则使用 OpenAI 兼容的 image URL 数据块。其他工具、MCP、Skill 和宿主设置仍保持关闭。模型本身需要具备视觉能力，才可以理解图片。
+
+SmartFunc 返回通过 Zod 校验的对象，而不是 JSON 文本。模型输出不合法时，沿用现有结构化输出的一次修复和瞬时错误有限重试逻辑。

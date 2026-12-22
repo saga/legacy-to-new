@@ -26,3 +26,5 @@
 - [ADR-0016：大仓库分析的有界规划和审查批次](0016-large-codebase-bounded-planning-and-review.md)
 
 | [ADR-0018](0018-deterministic-code-evidence-graph-and-economy-preanalysis.md) | 确定性代码证据图、分片图缓存与 Economy 语义预分析 | 已接受 |
+
+| [ADR-0019](0019-smart-func-shared-provider-and-context.md) | SmartFunc 复用项目 Provider 配置、文件 / 图片上下文和结构化输出门禁 | 已接受 |

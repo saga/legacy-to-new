@@ -108,7 +108,20 @@ export async function generateViaLocalWorkBuddy(
     model: options.model,
     messages: [
       { role: "system", content: systemPrompt },
-      { role: "user", content: request.prompt },
+      {
+        role: "user",
+        content: request.images?.length
+          ? [
+            { type: "text", text: request.prompt },
+            ...request.images.map((image) => ({
+              type: "image_url",
+              image_url: {
+                url: "data:" + image.mimeType + ";base64," + Buffer.from(image.data).toString("base64"),
+              },
+            })),
+          ]
+          : request.prompt,
+      },
     ],
     stream: true,
   };
