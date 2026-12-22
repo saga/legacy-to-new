@@ -20,10 +20,23 @@ test("COBOL 平面 01 级记录可生成有来源追踪的 Java record", () => {
   assert.equal(result.programIR.declarations[0]?.fields[1]?.sourceType, "PIC S9(7)V99 COMP-3");
   assert.equal(result.spec.targetLanguage, "java");
   assert.equal(result.changes.files.length, 1);
-  assert.match(result.changes.files[0]!.content, /public record CustomerRecord/);
+  assert.match(result.changes.files[0]!.content, /public record CustomerRecordFromSourceCustomer[A-F0-9]{6}/);
   assert.match(result.changes.files[0]!.content, /import java\.math\.BigDecimal/);
   assert.equal(result.validation.status, "partial");
   assert.equal(result.validation.requiredHumanReview, true);
+});
+
+test("同名记录的 Request 和 Response Copybook 生成独立的 Java 类型与路径", () => {
+  const request = generateCobolJavaRecord(source, "src/api/UPDACC_request_0.cpy");
+  const response = generateCobolJavaRecord(source, "src/api/UPDACC_response_0.cpy");
+  const requestFile = request.changes.files[0]!;
+  const responseFile = response.changes.files[0]!;
+  assert.notEqual(requestFile.path, responseFile.path);
+  assert.notEqual(requestFile.content, responseFile.content);
+  assert.match(requestFile.path, /FromSourceUpdaccRequest0[A-F0-9]{6}\.java$/);
+  assert.match(responseFile.path, /FromSourceUpdaccResponse0[A-F0-9]{6}\.java$/);
+  assert.match(requestFile.content, /public record .*Request0[A-F0-9]{6}/);
+  assert.match(responseFile.content, /public record .*Response0[A-F0-9]{6}/);
 });
 
 test("遇到未建模的数据布局语义时拒绝生成，避免静默丢失字段含义", () => {

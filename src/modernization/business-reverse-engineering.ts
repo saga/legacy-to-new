@@ -12,6 +12,7 @@ import type { EntityGraph } from "../discovery/entity-graph.js";
 import type { SemanticGraph } from "../semantic/graph.js";
 import { readArtifact, readWorkspaceFile } from "../storage/artifacts.js";
 import { extractBusinessFunctions, persistBusinessFunctionManifest, renderBusinessFunctionReviewBrief, type BusinessFunctionManifest } from "./business-function-extraction.js";
+import { parseSourceRevision } from "./source-revision.js";
 
 const sourceReferenceSchema = z.object({
   path: z.string().min(1),
@@ -116,14 +117,6 @@ export interface BusinessReverseEngineeringResult {
 
 function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
-}
-
-function parseSourceRevision(preflight: string | undefined): string {
-  if (!preflight) return "unknown";
-  const line = preflight.split(/\r?\n/).find((item) => item.includes("固定源码版本"));
-  if (!line) return "unknown";
-  const value = line.split(/[：:]/).slice(1).join(":").replace(/\*+/g, "").trim();
-  return !value || /UNANSWERED|待确认|未知/i.test(value) ? "unknown" : value;
 }
 
 function numberedLines(content: string): string {

@@ -1022,7 +1022,15 @@ async function runTransform(
   }
 
   const conversionId = isCobol ? "cobol-java" : "cpp-" + targetLanguage;
-  const sourceDigest = createHash("sha256").update(normalizedPaths.join("\0")).digest("hex").slice(0, 10);
+  const inputFingerprint = createHash("sha256").update(JSON.stringify({
+    conversionId,
+    targetLanguage,
+    sources: sourceUnits.map((item) => ({
+      path: item.path,
+      sha256: createHash("sha256").update(item.source).digest("hex"),
+    })),
+  })).digest("hex");
+  const sourceDigest = inputFingerprint.slice(0, 10);
   const artifactPrefix = "transformation/runs/" + conversionId + "-" + sourceDigest;
   const taskId = "transform-" + conversionId + "-" + sourceDigest;
   const at = new Date().toISOString();
@@ -1206,8 +1214,9 @@ async function printStatus(root: string): Promise<void> {
   console.log("当前阶段：" + state.context.currentStage);
   console.log("状态：" + state.context.status);
   for (const task of state.tasks.tasks) {
-    const marker = task.status === "done" ? "[x]" : task.status === "in_progress" ? "[~]" : task.status === "blocked" ? "[-]" : "[ ]";
-    console.log(marker + " " + task.id + " — " + task.title);
+    const marker = task.status === "done" ? "[x]" : task.status === "in_progress" || task.status === "partial"
+      ? "[~]" : task.status === "blocked" ? "[-]" : "[ ]";
+    console.log(marker + " " + task.id + " — " + task.title + "（" + task.status + "）");
     for (const check of task.checks) console.log("    " + (check.status === "done" ? "[x] " : "[ ] ") +
       check.id + (check.evidence.length ? " — " + check.evidence.join("、") : ""));
   }

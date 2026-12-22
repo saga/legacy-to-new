@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { parseSourceRevision } from "./source-revision.js";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, posix, relative, resolve, sep } from "node:path";
 import type { AstSnapshot } from "../discovery/ast.js";
@@ -48,11 +49,6 @@ function hash(value: string | Uint8Array): string { return createHash("sha256").
 function idFor(rule: string, evidence: Evidence[]): string {
   return "hazard-" + hash(rule + "|" + evidence.map((e) =>
     e.path + ":" + (e.startLine ?? 0) + ":" + (e.endLine ?? 0) + ":" + e.detail).join("|")).slice(0, 20);
-}
-function sourceRevision(preflight: string | undefined): string {
-  const line = preflight?.split(/\r?\n/).find((item) => item.includes("固定源码版本"));
-  const value = line?.split(/[：:]/).slice(1).join(":").replace(/\*+/g, "").trim();
-  return !value || /UNANSWERED|待确认|未知/i.test(value) ? "unknown" : value;
 }
 function checkedPath(root: string, path: string): string {
   const absolute = resolve(root, path), rel = relative(root, absolute);
@@ -580,7 +576,7 @@ export async function analyzeLegacyHazards(
     (a.evidence[0]!.startLine ?? 0) - (b.evidence[0]!.startLine ?? 0) || a.id.localeCompare(b.id));
   const report: LegacyHazardReport = {
     schemaVersion: 1, generatedAt: new Date().toISOString(),
-    sourceRevision: sourceRevision(preflight), analysisFingerprint, inputDigests, sourceFileDigests: digests,
+    sourceRevision: parseSourceRevision(preflight), analysisFingerprint, inputDigests, sourceFileDigests: digests,
     coverage: {
       inventoryFiles: snapshot.totalFiles, inspectedTextFiles: sources.length, skippedFiles: skipped,
       astAnalyzedFiles: ast.analyzedFiles, astUnsupportedFiles: ast.coverage?.unsupportedFiles ?? ast.unsupportedExtensions.length,

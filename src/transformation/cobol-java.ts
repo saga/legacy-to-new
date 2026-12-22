@@ -95,7 +95,10 @@ export function generateCobolJavaRecord(
   }
   if (!fields.length) throw new Error("01 级记录没有可转换的普通字段。");
 
-  const className = toJavaClassName(record.name);
+  const sourceFileName = sourcePath.split("/").at(-1)?.replace(/\.[^.]+$/, "") ?? sourcePath;
+  const sourceName = toJavaClassName("SOURCE-" + sourceFileName.slice(0, 40));
+  const sourcePathSuffix = createHash("sha256").update(sourcePath).digest("hex").slice(0, 6).toUpperCase();
+  const className = toJavaClassName(record.name) + "From" + sourceName + sourcePathSuffix;
   const names = new Set<string>();
   const dataElements = fields.map((field) => {
     const javaName = toJavaFieldName(field.name);
