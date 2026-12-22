@@ -529,15 +529,20 @@ async function rerunAdvisorReview(
     );
     const reviewPath = ".legacy-modernization/advisor-reviews/transform/" + transformTaskId + "/review.json";
     const latest = await loadWorkspace(root);
-    if (review.decisionRequired) {
-      await markCheckPending(latest, transformTaskId, "advisor-disposition-approved",
-        "Transform Advisor 报告已更新；旧人工处置因报告摘要变化而失效。");
-    } else {
-      await markCheckDone(latest, transformTaskId, "advisor-disposition-approved",
-        [reviewPath, review.reviewId, "decisionRequired=false"]);
-      await completeTask(await loadWorkspace(root), transformTaskId, {
-        status: "partial", note: "最新 Transform Advisor 审查没有待人工处置项。",
-      });
+    const task = latest.tasks.tasks.find((item) => item.id === transformTaskId);
+    if (!task) throw new Error("工作区中不存在转换任务：" + transformTaskId);
+    // 旧工作区中的 Transform 任务可能还没有独立的处置检查项；不伪造旧检查项。
+    if (task.checks.some((check) => check.id === "advisor-disposition-approved")) {
+      if (review.decisionRequired) {
+        await markCheckPending(latest, transformTaskId, "advisor-disposition-approved",
+          "Transform Advisor 报告已更新；旧人工处置因报告摘要变化而失效。");
+      } else {
+        await markCheckDone(latest, transformTaskId, "advisor-disposition-approved",
+          [reviewPath, review.reviewId, "decisionRequired=false"]);
+        await completeTask(await loadWorkspace(root), transformTaskId, {
+          status: "partial", note: "最新 Transform Advisor 审查没有待人工处置项。",
+        });
+      }
     }
     console.log("Transform Advisor review 已重新生成：" + review.status);
     console.log("审查视角：" + review.profiles.join(", "));
@@ -1308,11 +1313,15 @@ async function executeCommand(command: string, parsed: ParsedArgs): Promise<void
       await assertAdvisorReviewDisposition(root, stage as AdvisorReviewStage, transformTaskId);
       if (stage === "transform" && transformTaskId) {
         const state = await loadWorkspace(root);
-        const approvalPath = ".legacy-modernization/advisor-reviews/transform/" + transformTaskId + "/approval.json";
-        await markCheckDone(state, transformTaskId, "advisor-disposition-approved", [approvalPath]);
-        await completeTask(await loadWorkspace(root), transformTaskId, {
-          status: "partial", note: "Transform Advisor 人工处置已记录；行为等价仍需独立验证。",
-        });
+        const task = state.tasks.tasks.find((item) => item.id === transformTaskId);
+        if (!task) throw new Error("工作区中不存在转换任务：" + transformTaskId);
+        if (task.checks.some((check) => check.id === "advisor-disposition-approved")) {
+          const approvalPath = ".legacy-modernization/advisor-reviews/transform/" + transformTaskId + "/approval.json";
+          await markCheckDone(state, transformTaskId, "advisor-disposition-approved", [approvalPath]);
+          await completeTask(await loadWorkspace(root), transformTaskId, {
+            status: "partial", note: "Transform Advisor 人工处置已记录；行为等价仍需独立验证。",
+          });
+        }
       }
       console.log("已记录 Advisor review 人工处置：" + stage +
         (transformTaskId ? " / " + transformTaskId : "") + "。");

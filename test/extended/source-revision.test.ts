@@ -7,4 +7,5 @@ test("源码修订版本解析会去除 Markdown 加粗和反引号", () => {
   assert.equal(parseSourceRevision("- **固定源码版本（commit / tag）：** `" + revision + "`"), revision);
   assert.equal(parseSourceRevision("- 固定源码版本（commit / tag）： " + revision), revision);
   assert.equal(parseSourceRevision("- **固定源码版本（commit / tag）：** UNANSWERED"), "unknown");
+  assert.equal(parseSourceRevision("- **固定源码版本（commit / tag）：** `release_2026_12`"), "release_2026_12");
 });
