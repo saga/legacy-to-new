@@ -40,7 +40,7 @@ import {
 } from "./modernization/preservation-exceptions.js";
 import {
   approveTask, completeTask, findApprovedArtifactDigest, initializeWorkspace, loadWorkspace, markCheckDone,
-  startTask, writeWorkspaceArtifact, invalidateTasksFrom, resetInProgressTasks, migrateWorkspace, registerTask,
+  markCheckPending, startTask, writeWorkspaceArtifact, invalidateTasksFrom, resetInProgressTasks, migrateWorkspace, registerTask,
 } from "./workspace/store.js";
 import type { WorkflowStepDefinition, WorkspaceTask } from "./workspace/types.js";
 import { findUnansweredPreflightFields } from "./workspace/preflight.js";
@@ -524,12 +524,24 @@ async function rerunAdvisorReview(
     );
     const workerModel = process.env.ADVISOR_WORKER_MODEL?.trim() || loadConfig().model;
     const review = await runAdvisorMultiEyesReview(
-      root, state.context.workspaceId, "transform", workerModel, inputs,
+      root, state.context.workspaceId, "transform", workerModel, inputs, transformTaskId,
     );
+    const reviewPath = ".legacy-modernization/advisor-reviews/transform/" + transformTaskId + "/review.json";
+    const latest = await loadWorkspace(root);
+    if (review.decisionRequired) {
+      await markCheckPending(latest, transformTaskId, "advisor-disposition-approved",
+        "Transform Advisor 报告已更新；旧人工处置因报告摘要变化而失效。");
+    } else {
+      await markCheckDone(latest, transformTaskId, "advisor-disposition-approved",
+        [reviewPath, review.reviewId, "decisionRequired=false"]);
+      await completeTask(await loadWorkspace(root), transformTaskId, {
+        status: "partial", note: "最新 Transform Advisor 审查没有待人工处置项。",
+      });
+    }
     console.log("Transform Advisor review 已重新生成：" + review.status);
     console.log("审查视角：" + review.profiles.join(", "));
     console.log(review.decisionRequired
-      ? "当前报告需要人工处置：npm run dev -- approve advisor transform " + root + " --actor <审阅人> --comment <处置理由>"
+      ? "当前报告需要人工处置：npm run dev -- approve advisor transform " + root + " " + transformTaskId + " --actor <审阅人> --comment <处置理由>"
       : "本轮审查未触发额外人工处置条件。");
     return;
   }
@@ -1048,7 +1060,8 @@ async function runTransform(
       { id: "transformation-spec-written", description: "转换规格已写入工作区", required: true, status: "pending", evidence: [] },
       { id: "target-files-written", description: "目标语言生成文件已写入隔离目录", required: true, status: "pending", evidence: [] },
       { id: "validation-report-written", description: "转换验证报告已写入工作区", required: true, status: "pending", evidence: [] },
-      { id: "advisor-review-recorded", description: "独立 Advisor 多视角审查已记录；未解决风险留待人工处置", required: true, status: "pending", evidence: [] },
+      { id: "advisor-review-recorded", description: "该转换任务的独立 Advisor 多视角审查已记录", required: true, status: "pending", evidence: [] },
+      { id: "advisor-disposition-approved", description: "该转换任务的 Advisor findings 已由人工处置；无待处置项时自动完成", required: false, status: "pending", evidence: [] },
     ],
     updatedAt: at,
     notes: [isCobol
@@ -1153,10 +1166,13 @@ async function runTransform(
     );
     const advisor = await runAdvisorMultiEyesReview(
       root, state.context.workspaceId, "transform",
-      process.env.ADVISOR_WORKER_MODEL?.trim() || "deterministic-transformer", advisorInputs,
+      process.env.ADVISOR_WORKER_MODEL?.trim() || "deterministic-transformer", advisorInputs, taskId,
     );
-    const advisorPath = ".legacy-modernization/advisor-reviews/transform.json";
+    const advisorPath = ".legacy-modernization/advisor-reviews/transform/" + taskId + "/review.json";
     await markCheckDone(state, taskId, "advisor-review-recorded", [advisorPath, advisor.reviewId]);
+    if (!advisor.decisionRequired) {
+      await markCheckDone(state, taskId, "advisor-disposition-approved", [advisorPath, "decisionRequired=false"]);
+    }
     console.log("Advisor multiple-eyes review: " + advisor.status +
       (advisor.decisionRequired ? "；需要执行 approve advisor transform 并记录人工处置。" : "。"));
     await completeTask(state, taskId, {
@@ -1280,11 +1296,23 @@ async function executeCommand(command: string, parsed: ParsedArgs): Promise<void
       const stage = parsed.positionals[1];
       const root = resolve(parsed.positionals[2] ?? process.cwd());
       if (!stage || !["business", "assessment", "plan", "transform"].includes(stage)) {
-        throw new Error("用法：npm run dev -- approve advisor business|assessment|plan|transform <仓库路径> --actor <审阅人> --comment <处置理由>");
+        throw new Error("用法：approve advisor business|assessment|plan <仓库路径>；Transform：approve advisor transform <仓库路径> <任务 ID>。必须提供 --actor 和 --comment。");
       }
+      const transformTaskId = stage === "transform" ? parsed.positionals[3] : undefined;
+      if (stage === "transform" && !transformTaskId) throw new Error("approve advisor transform 必须提供转换任务 ID。");
       await recordAdvisorReviewDisposition(root, stage as AdvisorReviewStage,
-        parsed.actor ?? "", parsed.comment ?? "");
-      console.log("已记录 Advisor review 人工处置：" + stage + "。");
+        parsed.actor ?? "", parsed.comment ?? "", transformTaskId);
+      await assertAdvisorReviewDisposition(root, stage as AdvisorReviewStage, transformTaskId);
+      if (stage === "transform" && transformTaskId) {
+        const state = await loadWorkspace(root);
+        const approvalPath = ".legacy-modernization/advisor-reviews/transform/" + transformTaskId + "/approval.json";
+        await markCheckDone(state, transformTaskId, "advisor-disposition-approved", [approvalPath]);
+        await completeTask(await loadWorkspace(root), transformTaskId, {
+          status: "partial", note: "Transform Advisor 人工处置已记录；行为等价仍需独立验证。",
+        });
+      }
+      console.log("已记录 Advisor review 人工处置：" + stage +
+        (transformTaskId ? " / " + transformTaskId : "") + "。");
       return;
     }
     const root = resolve(parsed.positionals[1] ?? process.cwd());

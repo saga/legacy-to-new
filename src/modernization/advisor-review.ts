@@ -510,6 +510,7 @@ export interface AdvisorReviewRecord {
   schemaVersion: 1;
   reviewId: string;
   stage: AdvisorReviewStage;
+  taskId?: string;
   status: "completed" | "partial" | "unavailable" | "disabled";
   createdAt: string;
   workspaceId: string;
@@ -526,13 +527,35 @@ export interface AdvisorReviewRecord {
   reviews: Array<{ profile: string; status: AdvisorReviewOutcome["status"]; result?: AdvisorReviewOutcome; error?: string }>;
 }
 
+function validTransformTaskId(taskId: string | undefined): taskId is string {
+  return Boolean(taskId && /^transform-(?:cobol-java|cpp-java|cpp-python)-[a-f0-9]{10}$/.test(taskId));
+}
+
+function advisorReviewPath(stage: AdvisorReviewStage, taskId?: string): string {
+  if (stage === "transform") {
+    if (!validTransformTaskId(taskId)) throw new Error("Transform Advisor 操作必须提供有效的转换任务 ID。");
+    return "advisor-reviews/transform/" + taskId + "/review.json";
+  }
+  return "advisor-reviews/" + stage + ".json";
+}
+
+function advisorApprovalPath(stage: AdvisorReviewStage, taskId?: string): string {
+  if (stage === "transform") {
+    if (!validTransformTaskId(taskId)) throw new Error("Transform Advisor 操作必须提供有效的转换任务 ID。");
+    return "advisor-reviews/transform/" + taskId + "/approval.json";
+  }
+  return "advisor-reviews/" + stage + "-approval.json";
+}
+
 export async function runAdvisorMultiEyesReview(
   root: string,
   workspaceId: string,
   stage: AdvisorReviewStage,
   workerModel: string,
   inputs: AdvisorReviewInput[],
+  taskId?: string,
 ): Promise<AdvisorReviewRecord> {
+  const reviewPath = advisorReviewPath(stage, taskId);
   const mode = envMode();
   const createdAt = new Date().toISOString();
   const sourceDigests = Object.fromEntries(inputs.map((item) => [item.path, sha256(item.content)]));
@@ -541,7 +564,7 @@ export async function runAdvisorMultiEyesReview(
 
   if (mode === "off") {
     const disabled: AdvisorReviewRecord = {
-      schemaVersion: 1, reviewId: randomUUID(), stage, status: "disabled", createdAt, workspaceId,
+      schemaVersion: 1, reviewId: randomUUID(), stage, ...(taskId ? { taskId } : {}), status: "disabled", createdAt, workspaceId,
       workerModel, profiles: profileList, requestedWorkerModels: {}, actualWorkerModels: {}, sourceDigests,
       contextChunks: { total: 0, submitted: 0, completedByProfile: {} },
       synthesisChunks: { total: 0, completedByProfile: {} }, contextTruncated: false,
@@ -549,7 +572,7 @@ export async function runAdvisorMultiEyesReview(
       decisionReasons: ["ADVISOR_REVIEW_MODE=off：高风险审查被显式禁用；必须由人工记录例外处置。"],
       reviews: [],
     };
-    await writeWorkspaceFile(root, "advisor-reviews/" + stage + ".json", JSON.stringify(disabled, null, 2) + "\n");
+    await writeWorkspaceFile(root, reviewPath, JSON.stringify(disabled, null, 2) + "\n");
     return disabled;
   }
 
@@ -558,7 +581,7 @@ export async function runAdvisorMultiEyesReview(
   const configuredWorkerModel = process.env.ADVISOR_WORKER_MODEL?.trim() || workerModel.trim();
   if (!urlRaw || !token) {
     const unavailable: AdvisorReviewRecord = {
-      schemaVersion: 1, reviewId: randomUUID(), stage, status: "unavailable", createdAt, workspaceId,
+      schemaVersion: 1, reviewId: randomUUID(), stage, ...(taskId ? { taskId } : {}), status: "unavailable", createdAt, workspaceId,
       workerModel: configuredWorkerModel,
       profiles: profileList,
       requestedWorkerModels: Object.fromEntries(profileList.map((profile) => [
@@ -571,7 +594,7 @@ export async function runAdvisorMultiEyesReview(
       decisionReasons: [!urlRaw ? "ADVISOR_SERVICE_URL 未配置。" : "ADVISOR_SERVICE_TOKEN 未配置。"],
       reviews: [],
     };
-    await writeWorkspaceFile(root, "advisor-reviews/" + stage + ".json", JSON.stringify(unavailable, null, 2) + "\n");
+    await writeWorkspaceFile(root, reviewPath, JSON.stringify(unavailable, null, 2) + "\n");
     if (mode === "required") {
       throw new Error("ADVISOR_REVIEW_MODE=required，但 Advisor URL 或认证令牌未配置；已保存 unavailable 报告并阻断阶段。");
     }
@@ -675,6 +698,7 @@ export async function runAdvisorMultiEyesReview(
     schemaVersion: 1,
     reviewId: randomUUID(),
     stage,
+    ...(taskId ? { taskId } : {}),
     status: !contextTruncated && outcomes.every((item) => item.status === "completed")
       ? "completed" : outcomes.some((item) => item.status === "completed") ? "partial" : "unavailable",
     createdAt,
@@ -709,7 +733,7 @@ export async function runAdvisorMultiEyesReview(
       ...(item.result?.reason ? { error: item.result.reason } : {}),
     })),
   };
-  await writeWorkspaceFile(root, "advisor-reviews/" + stage + ".json", JSON.stringify(record, null, 2) + "\n");
+  await writeWorkspaceFile(root, reviewPath, JSON.stringify(record, null, 2) + "\n");
   if (mode === "required" && record.status !== "completed") {
     throw new Error("Advisor_REVIEW_MODE=required，但多视角审查未全部完成；已保存 unavailable/partial 报告并阻断本阶段。");
   }
@@ -774,21 +798,30 @@ async function assertReviewInputsFresh(root: string, review: AdvisorReviewRecord
   }
 }
 
-export async function assertAdvisorReviewDisposition(root: string, stage: AdvisorReviewStage): Promise<void> {
-  const reviewRaw = await readWorkspaceFile(root, "advisor-reviews/" + stage + ".json");
+export async function assertAdvisorReviewDisposition(
+  root: string, stage: AdvisorReviewStage, taskId?: string,
+): Promise<void> {
+  const reviewRaw = await readWorkspaceFile(root, advisorReviewPath(stage, taskId));
   if (!reviewRaw) throw new Error("缺少 " + stage + " 阶段 Advisor review 记录。");
   const review = asRecord(JSON.parse(reviewRaw)) as unknown as AdvisorReviewRecord;
+  if (stage === "transform" && review.taskId !== taskId) {
+    throw new Error("Transform Advisor review 与指定任务 ID 不匹配。");
+  }
   await assertReviewInputsFresh(root, review);
   if (!review.decisionRequired) return;
 
-  const approvalRaw = await readWorkspaceFile(root, "advisor-reviews/" + stage + "-approval.json");
+  const approvalRaw = await readWorkspaceFile(root, advisorApprovalPath(stage, taskId));
   if (!approvalRaw) {
-    throw new Error(stage + " 阶段 Advisor 提出风险、保留问题或审查不可用；必须先执行 approve advisor " + stage +
-      " <仓库路径>，记录人工处置及理由。");
+    throw new Error(stage === "transform"
+      ? "该转换任务的 Advisor 仍有待处置项；必须执行 approve advisor transform <仓库路径> <任务 ID> 并记录理由。"
+      : stage + " 阶段 Advisor 提出风险、保留问题或审查不可用；必须先执行 approve advisor " + stage +
+        " <仓库路径>，记录人工处置及理由。");
   }
   const approval = asRecord(JSON.parse(approvalRaw));
-  const digest = sha256(reviewRaw);
-  if (approval.reviewSha256 !== digest) {
+  if (stage === "transform" && approval.taskId !== taskId) {
+    throw new Error("Transform Advisor 人工处置与指定任务 ID 不匹配。");
+  }
+  if (approval.reviewSha256 !== sha256(reviewRaw)) {
     throw new Error(stage + " 阶段 Advisor review 已变化；之前的人工处置失效，必须重新审阅。");
   }
 }
@@ -798,17 +831,22 @@ export async function recordAdvisorReviewDisposition(
   stage: AdvisorReviewStage,
   actor: string,
   rationale: string,
+  taskId?: string,
 ): Promise<void> {
   if (!actor.trim() || !rationale.trim()) throw new Error("Advisor 风险处置必须提供 --actor 和 --comment。");
-  const reviewRaw = await readWorkspaceFile(root, "advisor-reviews/" + stage + ".json");
+  const reviewRaw = await readWorkspaceFile(root, advisorReviewPath(stage, taskId));
   if (!reviewRaw) throw new Error("Advisor review 不存在；不能记录处置。");
   const review = asRecord(JSON.parse(reviewRaw)) as unknown as AdvisorReviewRecord;
+  if (stage === "transform" && review.taskId !== taskId) {
+    throw new Error("Transform Advisor review 与指定任务 ID 不匹配。");
+  }
   await assertReviewInputsFresh(root, review);
   if (!review.decisionRequired) throw new Error("本阶段 Advisor review 没有待人工处置项；无需额外批准。");
   const timestamp = new Date().toISOString();
   const approval = {
     schemaVersion: 1,
     stage,
+    ...(taskId ? { taskId } : {}),
     reviewSha256: sha256(reviewRaw),
     actor,
     rationale,
@@ -818,7 +856,7 @@ export async function recordAdvisorReviewDisposition(
     recordedAt: timestamp,
     identityAssurance: "self-asserted-cli-actor; not authenticated by this CLI",
   };
-  const path = "advisor-reviews/" + stage + "-approval.json";
+  const path = advisorApprovalPath(stage, taskId);
   const prior = await readWorkspaceFile(root, path);
   const historyPath = "advisor-reviews/approvals.jsonl";
   // Append-only history keeps earlier decisions even when a newer report supersedes one.

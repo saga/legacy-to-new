@@ -563,6 +563,26 @@ export async function startTask(state: WorkspaceState, taskId: string): Promise<
   if (leaseId) startTaskHeartbeat(state.context.target.root, taskId, leaseId);
 }
 
+export async function markCheckPending(
+  state: WorkspaceState, taskId: string, checkId: string, reason: string,
+): Promise<void> {
+  await mutateLatestWorkspace(state, (latest) => {
+    const task = findTask(latest, taskId);
+    const callerTask = state.tasks.tasks.find((item) => item.id === taskId) ?? task;
+    assertLeaseOwner(task, callerTask);
+    if (task.lease) throw new Error("任务仍由执行器持有租约，不能重置审查检查项：" + taskId);
+    const check = task.checks.find((item) => item.id === checkId);
+    if (!check) throw new Error("Task " + taskId + " 不包含检查项：" + checkId);
+    check.status = "pending";
+    check.evidence = [];
+    delete check.completedAt;
+    if (task.status === "done") task.status = "partial";
+    if (reason && !task.notes.includes(reason)) task.notes.push(reason);
+    task.updatedAt = now();
+    refreshOverallStatus(latest);
+  });
+}
+
 export async function markCheckDone(
   state: WorkspaceState, taskId: string, checkId: string, evidence: string[],
 ): Promise<void> {
