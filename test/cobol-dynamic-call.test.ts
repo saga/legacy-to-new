@@ -35,6 +35,10 @@ test("SemanticGraph 将唯一 COBOL CALL identifier 赋值作为中置信度候�
     const edge = graph.edges.find((item) => item.source === driver.id && item.target === payment.id &&
       item.type === "invokes" && item.evidence.path === "DRIVER.cbl");
     assert.equal(edge?.confidence, "medium");
+    assert.equal(edge?.evidence.resolution, "inferred");
+    assert.deepEqual(edge?.evidence.resolver, {
+      id: "cobol-dynamic-call", version: "1.0.0", strategy: "same-file-move-literal",
+    });
     assert.match(edge?.evidence.detail ?? "", /MOVE 字面量/);
     assert.ok(!graph.unresolved.some((item) => item.category === "dynamic-cobol-call"));
   } finally {

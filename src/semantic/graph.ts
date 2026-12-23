@@ -45,6 +45,9 @@ export interface SemanticEdge {
     artifact?: string;
     revision?: string;
     detail?: string;
+    resolution?: "resolved" | "inferred" | "ambiguous" | "unresolved";
+    resolver?: { id: string; version: string; strategy: string };
+    candidateTargets?: string[];
   };
   confidence: "high" | "medium" | "low";
 }
@@ -56,7 +59,12 @@ export interface SemanticGraph {
   repository: { id: string; name: string; root: string; revision?: string };
   nodes: SemanticNode[];
   edges: SemanticEdge[];
-  unresolved: Array<{ category: string; source?: string; detail: string; path?: string; line?: number }>;
+  unresolved: Array<{
+    category: string; source?: string; detail: string; path?: string; line?: number;
+    resolution?: "ambiguous" | "unresolved";
+    resolver?: { id: string; version: string; strategy: string };
+    candidateTargets?: string[];
+  }>;
   coverage: {
     inventoryFiles: number;
     inspectedFiles: number;
@@ -561,7 +569,8 @@ export async function buildSemanticGraph(
   ): void => {
     if (!nodes.has(source) || !nodes.has(target)) return;
     const key = [source, target, type, evidence.kind, evidence.path ?? "", evidence.line ?? 0,
-      evidence.artifact ?? "", evidence.revision ?? ""].join(":");
+      evidence.artifact ?? "", evidence.revision ?? "", evidence.resolution ?? "",
+      evidence.resolver?.id ?? "", evidence.resolver?.version ?? "", evidence.resolver?.strategy ?? ""].join(":");
     const id = stableId("semantic_edge", key);
     if (!edges.has(id)) {
       edges.set(id, { id, source, target, type, evidence, confidence });
@@ -920,14 +929,24 @@ export async function buildSemanticGraph(
             const resolution = dynamicCobolCalls.get(lineNumber);
             if (resolution?.status === "resolved" && resolution.targets.length === 1) {
               const target = addNamedNode("program", resolution.targets[0]!, { path: file.path, line: lineNumber });
-              addEdge(programId, target, "invokes",
-                { kind: "cobol", path: file.path, line: lineNumber, detail: resolution.detail }, "medium");
+              addEdge(programId, target, "invokes", {
+                kind: "cobol", path: file.path, line: lineNumber,
+                resolution: "inferred",
+                resolver: { id: resolution.resolverId, version: resolution.resolverVersion, strategy: "same-file-move-literal" },
+                detail: resolution.detail,
+              }, "medium");
             } else {
               unresolved.push({
                 category: resolution?.status === "ambiguous" ? "ambiguous-dynamic-cobol-call" : "dynamic-cobol-call",
                 source: programName,
                 detail: resolution?.detail ?? "CALL 标识符未能绑定到唯一目标；需要数据流或运行时证据。",
                 path: file.path, line: lineNumber,
+                resolution: resolution?.status === "ambiguous" ? "ambiguous" : "unresolved",
+                ...(resolution ? {
+                  resolver: { id: resolution.resolverId, version: resolution.resolverVersion,
+                    strategy: "same-file-move-literal" },
+                  ...(resolution.targets.length ? { candidateTargets: resolution.targets } : {}),
+                } : {}),
               });
             }
           }
@@ -1249,6 +1268,8 @@ export async function buildSemanticGraph(
       }, { dynamicCandidate: true });
       addEdge(sourceId, targetId, candidate.relation, {
         kind: "static-pattern", path: astFile.path, line: candidate.line,
+        resolution: candidate.resolution,
+        resolver: { id: candidate.resolverId, version: candidate.resolverVersion, strategy: candidate.strategy },
         detail: candidate.detail + " 该关系仍需人工或更强语义证据确认。",
       }, candidate.confidence);
     }
@@ -1256,6 +1277,9 @@ export async function buildSemanticGraph(
       unresolved.push({
         category: issue.category, source: astFile.path, path: issue.path, line: issue.line,
         detail: issue.detail,
+        resolution: issue.resolution,
+        resolver: { id: issue.resolverId, version: issue.resolverVersion, strategy: "dynamic-resolution" },
+        ...(issue.candidateTargets?.length ? { candidateTargets: issue.candidateTargets } : {}),
       });
     }
   }

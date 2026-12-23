@@ -1,4 +1,9 @@
+export const COBOL_DYNAMIC_CALL_RESOLVER_ID = "cobol-dynamic-call";
+export const COBOL_DYNAMIC_CALL_RESOLVER_VERSION = "1.0.0";
+
 export interface CobolDynamicCallResolution {
+  resolverId: typeof COBOL_DYNAMIC_CALL_RESOLVER_ID;
+  resolverVersion: typeof COBOL_DYNAMIC_CALL_RESOLVER_VERSION;
   line: number;
   variable: string;
   status: "resolved" | "ambiguous" | "unresolved";
@@ -76,6 +81,8 @@ export function analyzeCobolDynamicCalls(
     const undeclared = declaredIdentifiers ? !declaredIdentifiers.has(variable) : false;
     if (undeclared || values.length === 0 || values.includes("?")) {
       results.push({
+        resolverId: COBOL_DYNAMIC_CALL_RESOLVER_ID,
+        resolverVersion: COBOL_DYNAMIC_CALL_RESOLVER_VERSION,
         line, variable, status: "unresolved", targets: [],
         detail: undeclared
           ? "CALL 标识符未能绑定到当前程序的数据声明。"
@@ -85,12 +92,16 @@ export function analyzeCobolDynamicCalls(
     }
     if (values.length !== 1) {
       results.push({
+        resolverId: COBOL_DYNAMIC_CALL_RESOLVER_ID,
+        resolverVersion: COBOL_DYNAMIC_CALL_RESOLVER_VERSION,
         line, variable, status: "ambiguous", targets: values,
         detail: "CALL 标识符在当前文件中存在多个可能的字面量赋值，未选择目标。",
       });
       continue;
     }
     results.push({
+      resolverId: COBOL_DYNAMIC_CALL_RESOLVER_ID,
+      resolverVersion: COBOL_DYNAMIC_CALL_RESOLVER_VERSION,
       line, variable, status: "resolved", targets: values,
       detail: "CALL 标识符唯一绑定到此前同文件 MOVE 字面量；仍未证明控制流可达或运行时实际执行。",
     });

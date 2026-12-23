@@ -26,6 +26,9 @@ test("函数指针唯一赋值只产生 inferred 候选", async () => {
   assert.equal(result.relations[0]?.target.name, "persist");
   assert.equal(result.relations[0]?.relation, "calls");
   assert.equal(result.relations[0]?.confidence, "medium");
+  assert.equal(result.relations[0]?.resolution, "inferred");
+  assert.equal(result.relations[0]?.resolverId, "static-dynamic-resolution");
+  assert.equal(result.relations[0]?.resolverVersion, "1.0.0");
   assert.equal(result.unresolved.length, 0);
 });
 
@@ -40,6 +43,9 @@ test("回调注册作为低置信度 invokes 候选，不当作运行时观察",
   assert.equal(result.relations[0]?.target.name, "onSaved");
   assert.equal(result.relations[0]?.relation, "invokes");
   assert.equal(result.relations[0]?.confidence, "low");
+  assert.equal(result.relations[0]?.resolution, "inferred");
+  assert.equal(result.relations[0]?.resolverId, "static-dynamic-resolution");
+  assert.equal(result.relations[0]?.resolverVersion, "1.0.0");
   assert.match(result.relations[0]?.detail ?? "", /不证明事件触发/);
 });
 
@@ -62,4 +68,7 @@ test("函数指针有多个赋值目标时保留 ambiguous，不生成单一调�
   assert.equal(result.relations.length, 0);
   assert.equal(result.unresolved.length, 1);
   assert.equal(result.unresolved[0]?.category, "ambiguous-dynamic-target");
+  assert.equal(result.unresolved[0]?.resolution, "ambiguous");
+  assert.equal(result.unresolved[0]?.resolverId, "static-dynamic-resolution");
+  assert.deepEqual(result.unresolved[0]?.candidateTargets, ["archive", "persist"]);
 });

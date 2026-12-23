@@ -42,7 +42,7 @@ COBOL 规则候选只保留 88 条件名、01/77 记录级数据项、条件分�
 
 这些模式不是完整语言解析器。动态分派、宏、存储过程内部、注入资源名称、JCL PROC 展开、调度日历、COPY REPLACING、COBOL 复杂/跨程序数据流和业务规则真值均无法据此确认。
 
-COBOL `CALL identifier` 新增受限值解析：仅在同一源码文件 Procedure Division 中，接受调用点之前可见的 `MOVE` 字面量赋值，并要求标识符在当前程序数据声明中唯一。唯一目标形成 medium-confidence `invokes` 候选；多种字面量赋值产生 `ambiguous-dynamic-cobol-call`；未声明、未知来源、跨程序或无法证明的目标保留 unresolved。当前不分析分支可达性、重定义存储、COPY/REPLACING、复杂表达式、CALL 参数 / 返回传播或运行时执行，因此这不是完整 COBOL 数据流解析。
+COBOL `CALL identifier` 新增受限值解析：仅在同一源码文件 Procedure Division 中，接受调用点之前可见的 `MOVE` 字面量赋值，并要求标识符在当前程序数据声明中唯一。唯一目标形成 medium-confidence `invokes` 候选；多种字面量赋值产生 `ambiguous-dynamic-cobol-call`；未声明、未知来源、跨程序或无法证明的目标保留 unresolved。该结果使用 `cobol-dynamic-call@1.0.0`，SemanticGraph 中记录 `resolver`、`resolution`、源码位置和歧义候选目标。当前不分析分支可达性、重定义存储、COPY/REPLACING、复杂表达式、CALL 参数 / 返回传播或运行时执行，因此这不是完整 COBOL 数据流解析。
 
 COBOL 已接入项目自有 Tree-sitter WASM 语法；JCL / BMS / CSD / DDL / DCL / PSB / DBD 等仍通过语义证据层和未解析源码清单提供线索。AST 覆盖为 0 时，`shards/portfolio.json` 的 `coverage.unparsedSourceFiles` 会记录未解析源码数量与扩展名；主机仓库应执行 `semantic` 获取静态线索。
 
@@ -88,7 +88,7 @@ npm run dev -- semantic "$REPOSITORY"
 - C / C++：文件内函数指针声明、唯一赋值目标和间接调用。
 - TypeScript / JavaScript：常见事件监听、订阅及 Promise 回调注册调用。
 
-函数指针候选置信度为 medium；回调注册候选为 low。多目标、无目标或无法绑定到唯一 AST 符号的关系保留在 unresolved。回调注册只表示候选注册位置，不证明事件已触发。Clang 前端现在记录可关联到 virtual 方法声明的成员调用点，并保留接收者静态类型、方法签名、caller 和源码行。适配器在当前报告可见的继承树中收集可能的非纯 virtual override，输出 medium-confidence `calls` 候选；有多个 override 时全部保留并记录 `clang-virtual-call-ambiguous`，不静默选择一个目标。该结果不证明运行时对象类型或真实派发目标；跨翻译单元层次、模板实例化、宏和复杂别名仍未完成。
+函数指针候选置信度为 medium；回调注册候选为 low。多目标、无目标或无法绑定到唯一 AST 符号的关系保留在 unresolved。动态候选及 unresolved 记录会保留 `resolver.id`、`resolver.version`、`resolver.strategy`、`resolution` 和源码路径 / 行号；歧义时保留 `candidateTargets`。当前静态动态解析器标识为 `static-dynamic-resolution@1.0.0`，所有已绑定结果仍标为 `inferred`，不会升级为 runtime observed。回调注册只表示候选注册位置，不证明事件已触发。Clang 前端现在记录可关联到 virtual 方法声明的成员调用点，并保留接收者静态类型、方法签名、caller 和源码行。适配器在当前报告可见的继承树中收集可能的非纯 virtual override，输出 medium-confidence `calls` 候选；有多个 override 时全部保留并记录 `clang-virtual-call-ambiguous`，不静默选择一个目标。该结果不证明运行时对象类型或真实派发目标；跨翻译单元层次、模板实例化、宏和复杂别名仍未完成。
 
 
 

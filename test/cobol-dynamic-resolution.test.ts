@@ -18,6 +18,8 @@ test("COBOL CALL identifier 可绑定到此前唯一 MOVE 字面量", () => {
   assert.equal(result[0]?.status, "resolved");
   assert.deepEqual(result[0]?.targets, ["PAYMENT"]);
   assert.equal(result[0]?.line, 8);
+  assert.equal(result[0]?.resolverId, "cobol-dynamic-call");
+  assert.equal(result[0]?.resolverVersion, "1.0.0");
 });
 
 test("COBOL CALL identifier 的多重赋值保留歧义", () => {
@@ -30,6 +32,8 @@ test("COBOL CALL identifier 的多重赋值保留歧义", () => {
 
   assert.equal(result[0]?.status, "ambiguous");
   assert.deepEqual(result[0]?.targets, ["PAYMENT", "REFUND"]);
+  assert.equal(result[0]?.resolverId, "cobol-dynamic-call");
+  assert.equal(result[0]?.resolverVersion, "1.0.0");
 });
 
 test("COBOL CALL 不会使用调用点之后的赋值或未经声明的变量", () => {
@@ -42,4 +46,6 @@ test("COBOL CALL 不会使用调用点之后的赋值或未经声明的变量", 
 
   assert.equal(result[0]?.status, "unresolved");
   assert.equal(result[1]?.status, "unresolved");
+  assert.equal(result[0]?.resolverId, "cobol-dynamic-call");
+  assert.equal(result[1]?.resolverVersion, "1.0.0");
 });

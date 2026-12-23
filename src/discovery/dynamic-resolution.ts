@@ -1,6 +1,12 @@
 import type { AstFileResult, AstSymbol } from "./ast.js";
 
+export const DYNAMIC_RESOLVER_ID = "static-dynamic-resolution";
+export const DYNAMIC_RESOLVER_VERSION = "1.0.0";
+
 export interface DynamicRelationCandidate {
+  resolverId: typeof DYNAMIC_RESOLVER_ID;
+  resolverVersion: typeof DYNAMIC_RESOLVER_VERSION;
+  resolution: "inferred";
   path: string;
   line: number;
   caller?: AstSymbol;
@@ -12,6 +18,10 @@ export interface DynamicRelationCandidate {
 }
 
 export interface DynamicResolutionIssue {
+  resolverId: typeof DYNAMIC_RESOLVER_ID;
+  resolverVersion: typeof DYNAMIC_RESOLVER_VERSION;
+  resolution: "ambiguous" | "unresolved";
+  candidateTargets?: string[];
   path: string;
   line: number;
   category: "ambiguous-dynamic-target" | "unresolved-dynamic-target";
@@ -51,8 +61,13 @@ function addIssue(
   line: number,
   detail: string,
   ambiguous: boolean,
+  candidateTargets?: string[],
 ): void {
   unresolved.push({
+    resolverId: DYNAMIC_RESOLVER_ID,
+    resolverVersion: DYNAMIC_RESOLVER_VERSION,
+    resolution: ambiguous ? "ambiguous" : "unresolved",
+    ...(candidateTargets?.length ? { candidateTargets: [...candidateTargets].sort() } : {}),
     path, line,
     category: ambiguous ? "ambiguous-dynamic-target" : "unresolved-dynamic-target",
     detail,
@@ -108,7 +123,7 @@ export function analyzeDynamicRelations(
       if (names.length !== 1) {
         addIssue(unresolved, path, line,
           "函数指针 " + variable + " 在当前文件中有 " + names.length + " 个静态赋值目标；不能选择唯一目标。",
-          names.length > 1);
+          names.length > 1, names);
         continue;
       }
       const targets = findTargets(astFile.symbols, names[0]!);
@@ -120,7 +135,8 @@ export function analyzeDynamicRelations(
       }
       const caller = findOwner(astFile.symbols, line);
       relations.push({
-        path, line, ...(caller ? { caller } : {}), target: targets[0]!,
+        resolverId: DYNAMIC_RESOLVER_ID, resolverVersion: DYNAMIC_RESOLVER_VERSION,
+        resolution: "inferred", path, line, ...(caller ? { caller } : {}), target: targets[0]!,
         relation: "calls", strategy: "function-pointer", confidence: "medium",
         detail: "函数指针存在唯一的文件内静态赋值候选；仍需检查别名、控制流和运行时重绑定。",
       });
@@ -140,12 +156,13 @@ export function analyzeDynamicRelations(
     if (targets.length !== 1) {
       addIssue(unresolved, path, line,
         "回调注册 " + method + " 的末尾参数 " + targetName + " 未能绑定到唯一 AST 符号。",
-        targets.length > 1);
+        targets.length > 1, targets.map((target) => target.qualifiedName));
       continue;
     }
     const caller = findOwner(astFile.symbols, line);
     relations.push({
-      path, line, ...(caller ? { caller } : {}), target: targets[0]!,
+      resolverId: DYNAMIC_RESOLVER_ID, resolverVersion: DYNAMIC_RESOLVER_VERSION,
+      resolution: "inferred", path, line, ...(caller ? { caller } : {}), target: targets[0]!,
       relation: "invokes", strategy: "callback-registration", confidence: "low",
       detail: "识别到回调注册参数；仅表示注册候选，不证明事件触发或回调实际执行。",
     });

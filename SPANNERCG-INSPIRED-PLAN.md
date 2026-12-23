@@ -95,11 +95,11 @@
 - [~] C-02：已支持 C/C++ 文件内函数指针初始化 / 赋值的候选绑定；尚未覆盖跨函数别名与复杂控制流。
 - [x] C-03：已识别 C/C++ 文件内函数指针唯一赋值与间接调用，并保留 medium-confidence inferred 候选及歧义状态。
 - [~] C-04：Clang 报告已保留基类、virtual / pure 成员声明和 virtual 调用点，并生成报告内可见的 override 候选集合；模板实例化、跨翻译单元层次与运行时对象类型解析仍未完成。
-- [ ] C-05：解析导入别名、重新导出、命名空间、模块可见性和重载消歧；保留候选目标集合。
+- [ ] C-05：解析导入别名、重新导出、命名空间、模块可见性和重载消歧；保留候选目标集合。当前 `AstImport` 仅记录模块 specifier、导入种类和行号，没有 imported/local/exported binding 信息；不能安全使用名称猜测替代语言可见性解析。
 - [~] C-06：已识别常见事件监听、订阅和 Promise 回调注册候选；尚未建立框架版本适配矩阵。
 - [~] C-07：除静态 CALL literal、PERFORM 段落和 unresolved 线索外，已支持 CALL identifier 绑定到调用前同文件唯一 MOVE 字面量；分支 / 复杂表达式、跨程序参数 / 返回值传播和 COPY REPLACING 仍待实现。
 - [~] C-08：已有 COBOL PERFORM、CICS、IMS 与 JCL JOB / EXEC / PROC 等关系线索；调度入口、PROC 展开和跨系统执行链仍不完整。
-- [ ] C-09：所有 Resolver 结果保留来源、算法版本、源码位置、候选目标、置信度和 resolution；禁止隐式升级为 runtime observed。
+- [~] C-09：C / C++ 函数指针、回调注册和 COBOL 动态 CALL 已携带 resolver ID / version、策略、源码位置、resolution 与可用候选目标；Clang / SCIP / EntityGraph 导入及其它关系解析尚未统一该元数据契约。
 - [x] C-10：新增动态关系固定夹具和 precision / recall / F1 度量；未覆盖的动态分派仍显式保留 unresolved。
 
 验收条件：
@@ -207,7 +207,7 @@ F Evaluation：贯穿 A—E
 - [x] 已建立本计划并区分 Done、Partial、Open。
 - [x] 阶段 A（P0）：Repository Census 文件角色分类、覆盖账本和固定测试已实现。
 - [~] 阶段 B（P1）：SCIP JSON revision 门禁与 covered-file authority 已实现；Clang 继承 / 成员 / virtual override 候选已接入；真实 Java / Python / Go / Rust 语料及跨工具链准确率仍待验证。
-- [~] 阶段 C（P1）：局部函数指针、常见回调、Clang 静态 virtual override 候选和 COBOL 唯一 MOVE 字面量 CALL 解析已实现；跨单元别名、运行时派发、宏 / 模板及 COBOL 复杂数据流仍待完成。
+- [~] 阶段 C（P1）：局部函数指针、常见回调、Clang 静态 virtual override 候选和 COBOL 唯一 MOVE 字面量 CALL 解析已实现；C / C++ 与 COBOL 动态候选开始携带可追溯的 resolver 元数据；导入别名、统一 Resolver 契约、跨单元别名、运行时派发、宏 / 模板及 COBOL 复杂数据流仍待完成。
 - [~] 阶段 F（P1）：固定夹具关系质量度量和耗时/RSS 脚本已实现；真实大型仓库、模型成本 A/B 和 Agent 使用数据仍待完成。
 - [ ] 阶段 D—E 及其余阶段 B/C/F 未完成任务。
 
