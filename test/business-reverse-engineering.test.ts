@@ -12,6 +12,7 @@ import { buildCodeEvidenceGraph } from "../src/discovery/evidence-graph.js";
 import type { CodeEvidenceGraph } from "../src/discovery/evidence-graph.js";
 import type { DiscoverySnapshot } from "../src/discovery/scanner.js";
 import { createBusinessReverseEngineeringArtifacts, verifyBusinessArtifacts } from "../src/modernization/business-reverse-engineering.js";
+import { buildCodeEvidenceGraph } from "../src/discovery/evidence-graph.js";
 import { initializeArtifactLayout, writeArtifact } from "../src/storage/artifacts.js";
 
 function testStableUnitId(key: string): string {
@@ -660,6 +661,31 @@ test("Business Function 达到单元安全上限时在创建后续源码单元�
     );
     assert.deepEqual(batchSizes, [], "达到规划安全上限前不应发起模型请求");
     assert.deepEqual(functionCalls, [], "失败的规划不应留下部分 Business Function 模型调用");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
+test("统一代码证据图变化会使业务 manifest 失效", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-business-code-graph-"));
+  try {
+    const snapshot = await prepareWorkspace(root);
+    const codeGraph = buildCodeEvidenceGraph(makeEntities());
+    await writeArtifact(root, "code-evidence-graph.json", JSON.stringify(codeGraph));
+    const config: AppConfig = { provider: "tencent", model: "test-model", timeoutMs: 10_000 };
+    const result = await createBusinessReverseEngineeringArtifacts(
+      root, snapshot, makeAst(), makeEntities(), makeProvider(makeJsonOutput()), config,
+      undefined, 3, codeGraph,
+    );
+    for (const [name, value] of Object.entries(result.artifacts)) await writeArtifact(root, name, value);
+    await writeArtifact(root, "BUSINESS_FUNCTIONS.json", result.functionManifestText);
+    await writeArtifact(root, "BUSINESS_FUNCTIONS_REVIEW.md", result.functionReviewText);
+    await writeArtifact(root, "BUSINESS_ARTIFACTS.json", JSON.stringify(result.manifest, null, 2) + "\n");
+    await verifyBusinessArtifacts(root);
+    const changed = { ...codeGraph, nodes: [{ id: "tampered", kind: "file", name: "src/changed.cbl", aliases: [], provenance: [] }] };
+    await writeArtifact(root, "code-evidence-graph.json", JSON.stringify(changed));
+    await assert.rejects(() => verifyBusinessArtifacts(root), /源码版本或关系图证据已变化|分析指纹/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -76,6 +76,7 @@ const artifactManifestSchema = z.object({
     discovery: z.string().regex(/^[a-f0-9]{64}$/),
     ast: z.string().regex(/^[a-f0-9]{64}$/),
     entities: z.string().regex(/^[a-f0-9]{64}$/),
+    codeEvidenceGraph: z.string().regex(/^[a-f0-9]{64}$/),
     semanticGraph: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
     semanticPreAnalysis: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
     legacyHazards: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
@@ -429,6 +430,7 @@ async function assertBusinessEvidenceUnchanged(
     discovery: string;
     ast: string;
     entities: string;
+    codeEvidenceGraph: string;
     semanticGraph: string | null;
     semanticPreAnalysis: string | null;
     legacyHazards: string | null;
@@ -438,10 +440,11 @@ async function assertBusinessEvidenceUnchanged(
   preflight: string | undefined,
 ): Promise<void> {
   await assertDiscoveryFresh(rootPath, snapshot);
-  const [discovery, ast, entities, semantic, semanticPreAnalysis, hazards, currentIntent, currentPreflight] = await Promise.all([
+  const [discovery, ast, entities, codeGraph, semantic, semanticPreAnalysis, hazards, currentIntent, currentPreflight] = await Promise.all([
     readArtifact(rootPath, "discovery.json"),
     readArtifact(rootPath, "ast.json"),
     readArtifact(rootPath, "entities.json"),
+    readArtifact(rootPath, "code-evidence-graph.json"),
     readArtifact(rootPath, "semantic-graph.json"),
     readArtifact(rootPath, "semantic-pre-analysis.json"),
     readArtifact(rootPath, "LEGACY_HAZARDS.json"),
@@ -452,6 +455,9 @@ async function assertBusinessEvidenceUnchanged(
     discovery: discovery ? sha256(discovery) : "",
     ast: ast ? sha256(ast) : "",
     entities: entities ? sha256(entities) : "",
+    codeEvidenceGraph: codeGraph ? sha256(codeGraph) : entities
+      ? sha256(JSON.stringify(buildCodeEvidenceGraph(JSON.parse(entities) as EntityGraph,
+        semantic ? JSON.parse(semantic) as SemanticGraph : undefined))) : "",
     semanticGraph: semantic ? sha256(semantic) : null,
     semanticPreAnalysis: semanticPreAnalysis ? sha256(semanticPreAnalysis) : null,
     legacyHazards: hazards ? sha256(hazards) : null,
@@ -568,10 +574,11 @@ export async function createBusinessReverseEngineeringArtifacts(
   codeEvidenceGraph?: CodeEvidenceGraph,
 ): Promise<BusinessReverseEngineeringResult> {
   await assertDiscoveryFresh(rootPath, snapshot);
-  const [discoveryRaw, astRaw, entitiesRaw, semanticRaw, semanticPreAnalysisRaw, intent, preflight, portfolio, contextFiles, legacyHazardsRaw] = await Promise.all([
+  const [discoveryRaw, astRaw, entitiesRaw, codeEvidenceRaw, semanticRaw, semanticPreAnalysisRaw, intent, preflight, portfolio, contextFiles, legacyHazardsRaw] = await Promise.all([
     readArtifact(rootPath, "discovery.json"),
     readArtifact(rootPath, "ast.json"),
     readArtifact(rootPath, "entities.json"),
+    readArtifact(rootPath, "code-evidence-graph.json"),
     readArtifact(rootPath, "semantic-graph.json"),
     readArtifact(rootPath, "semantic-pre-analysis.json"),
     readArtifact(rootPath, "INTENT.md"),
@@ -584,10 +591,16 @@ export async function createBusinessReverseEngineeringArtifacts(
     throw new Error("业务反向工程需要 discovery.json、ast.json 和 entities.json；请先执行 shard。");
   }
 
+  const unifiedEvidenceGraph = codeEvidenceGraph ?? (codeEvidenceRaw
+    ? JSON.parse(codeEvidenceRaw) as CodeEvidenceGraph
+    : buildCodeEvidenceGraph(entities, semanticGraph));
+  const codeEvidenceGraphFingerprint = codeEvidenceRaw
+    ? sha256(codeEvidenceRaw) : sha256(JSON.stringify(unifiedEvidenceGraph));
   const inputFingerprints = {
     discovery: sha256(discoveryRaw),
     ast: sha256(astRaw),
     entities: sha256(entitiesRaw),
+    codeEvidenceGraph: codeEvidenceGraphFingerprint,
     semanticGraph: semanticRaw ? sha256(semanticRaw) : null,
     semanticPreAnalysis: semanticPreAnalysisRaw ? sha256(semanticPreAnalysisRaw) : null,
     legacyHazards: legacyHazardsRaw ? sha256(legacyHazardsRaw) : null,
@@ -598,7 +611,9 @@ export async function createBusinessReverseEngineeringArtifacts(
   const preAnalyzedCallSitesCompressed = Number(compactAstEvidence.preAnalyzedCallsOmitted ?? 0);
   const preAnalyzedCallCharactersOmitted = Number(compactAstEvidence.preAnalyzedCallCharactersOmitted ?? 0);
   const compactEntityEvidence = compactEntities(entities, summarizedCallLocations);
-  const unifiedEvidenceGraph = codeEvidenceGraph ?? buildCodeEvidenceGraph(entities, semanticGraph);
+  if (sha256(JSON.stringify(unifiedEvidenceGraph)) !== sha256(JSON.stringify(codeEvidenceGraph ?? unifiedEvidenceGraph))) {
+    throw new Error("传入的统一代码证据图与工作区证据不一致；请重新执行 discover/semantic。");
+  }
   const compactUnifiedEvidenceGraph = compactCodeEvidenceGraph(unifiedEvidenceGraph);
   const preAnalyzedCallRelationsCompressed = Number(compactEntityEvidence.preAnalyzedCallRelationsOmitted ?? 0);
   const preAnalyzedCallRelationCharactersOmitted = Number(compactEntityEvidence.preAnalyzedCallRelationCharactersOmitted ?? 0);
@@ -949,10 +964,11 @@ export async function verifyBusinessArtifacts(rootPath: string): Promise<{
       (error instanceof Error ? error.message : String(error)));
   }
   const manifest = artifactManifestSchema.parse(parsedManifest);
-  const [rawDiscovery, rawAst, rawEntities, rawSemantic, rawSemanticPreAnalysis, preflight, rawLegacyHazards, rawBusinessFunctions, rawBusinessFunctionReview] = await Promise.all([
+  const [rawDiscovery, rawAst, rawEntities, rawCodeGraph, rawSemantic, rawSemanticPreAnalysis, preflight, rawLegacyHazards, rawBusinessFunctions, rawBusinessFunctionReview] = await Promise.all([
     readArtifact(rootPath, "discovery.json"),
     readArtifact(rootPath, "ast.json"),
     readArtifact(rootPath, "entities.json"),
+    readArtifact(rootPath, "code-evidence-graph.json"),
     readArtifact(rootPath, "semantic-graph.json"),
     readArtifact(rootPath, "semantic-pre-analysis.json"),
     readArtifact(rootPath, "PREFLIGHT.md"),
@@ -967,6 +983,8 @@ export async function verifyBusinessArtifacts(rootPath: string): Promise<{
     discovery: sha256(rawDiscovery),
     ast: sha256(rawAst),
     entities: sha256(rawEntities),
+    codeEvidenceGraph: rawCodeGraph ? sha256(rawCodeGraph) : sha256(JSON.stringify(buildCodeEvidenceGraph(
+      JSON.parse(rawEntities) as EntityGraph, rawSemantic ? JSON.parse(rawSemantic) as SemanticGraph : undefined))),
     semanticGraph: rawSemantic ? sha256(rawSemantic) : null,
     semanticPreAnalysis: rawSemanticPreAnalysis ? sha256(rawSemanticPreAnalysis) : null,
     legacyHazards: rawLegacyHazards ? sha256(rawLegacyHazards) : null,
