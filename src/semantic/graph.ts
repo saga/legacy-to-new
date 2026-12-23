@@ -1278,7 +1278,7 @@ export async function buildSemanticGraph(
         category: issue.category, source: astFile.path, path: issue.path, line: issue.line,
         detail: issue.detail,
         resolution: issue.resolution,
-        resolver: { id: issue.resolverId, version: issue.resolverVersion, strategy: "dynamic-resolution" },
+        resolver: { id: issue.resolverId, version: issue.resolverVersion, strategy: issue.strategy },
         ...(issue.candidateTargets?.length ? { candidateTargets: issue.candidateTargets } : {}),
       });
     }

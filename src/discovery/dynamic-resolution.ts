@@ -1,11 +1,8 @@
 import type { AstFileResult, AstSymbol } from "./ast.js";
 
-export const DYNAMIC_RESOLVER_ID = "static-dynamic-resolution";
-export const DYNAMIC_RESOLVER_VERSION = "1.0.0";
-
 export interface DynamicRelationCandidate {
-  resolverId: typeof DYNAMIC_RESOLVER_ID;
-  resolverVersion: typeof DYNAMIC_RESOLVER_VERSION;
+  resolverId: string;
+  resolverVersion: string;
   resolution: "inferred";
   path: string;
   line: number;
@@ -18,8 +15,9 @@ export interface DynamicRelationCandidate {
 }
 
 export interface DynamicResolutionIssue {
-  resolverId: typeof DYNAMIC_RESOLVER_ID;
-  resolverVersion: typeof DYNAMIC_RESOLVER_VERSION;
+  resolverId: string;
+  resolverVersion: string;
+  strategy: "function-pointer" | "callback-registration";
   resolution: "ambiguous" | "unresolved";
   candidateTargets?: string[];
   path: string;
@@ -31,6 +29,25 @@ export interface DynamicResolutionIssue {
 export interface DynamicResolutionResult {
   relations: DynamicRelationCandidate[];
   unresolved: DynamicResolutionIssue[];
+}
+
+export interface DynamicResolverContext {
+  path: string;
+  content: string;
+  astFile: AstFileResult;
+}
+
+export type DynamicResolverOutput = {
+  relations: Array<Omit<DynamicRelationCandidate, "resolverId" | "resolverVersion" | "strategy">>;
+  unresolved: Array<Omit<DynamicResolutionIssue, "resolverId" | "resolverVersion" | "strategy">>;
+};
+
+/** 可独立注册或替换的动态关系解析策略。 */
+export interface DynamicResolver {
+  id: string;
+  version: string;
+  strategy: DynamicRelationCandidate["strategy"];
+  resolve(context: DynamicResolverContext): DynamicResolverOutput;
 }
 
 function lineAt(source: string, offset: number): number {
@@ -56,7 +73,7 @@ function findTargets(symbols: AstSymbol[], name: string): AstSymbol[] {
 }
 
 function addIssue(
-  unresolved: DynamicResolutionIssue[],
+  unresolved: DynamicResolverOutput["unresolved"],
   path: string,
   line: number,
   detail: string,
@@ -64,8 +81,6 @@ function addIssue(
   candidateTargets?: string[],
 ): void {
   unresolved.push({
-    resolverId: DYNAMIC_RESOLVER_ID,
-    resolverVersion: DYNAMIC_RESOLVER_VERSION,
     resolution: ambiguous ? "ambiguous" : "unresolved",
     ...(candidateTargets?.length ? { candidateTargets: [...candidateTargets].sort() } : {}),
     path, line,
@@ -74,17 +89,10 @@ function addIssue(
   });
 }
 
-/**
- * 从单个已解析源码文件中提取保守的动态调用候选。
- * 该分析只识别局部函数指针赋值/调用及常见回调注册写法，不证明运行时一定执行目标。
- */
-export function analyzeDynamicRelations(
-  path: string,
-  content: string,
-  astFile: AstFileResult,
-): DynamicResolutionResult {
-  const relations: DynamicRelationCandidate[] = [];
-  const unresolved: DynamicResolutionIssue[] = [];
+function resolveFunctionPointers(context: DynamicResolverContext): DynamicResolverOutput {
+  const { path, content, astFile } = context;
+  const relations: DynamicResolverOutput["relations"] = [];
+  const unresolved: DynamicResolverOutput["unresolved"] = [];
   const pointerTargets = new Map<string, Set<string>>();
   const pointerDeclarations = new Set<string>();
 
@@ -135,14 +143,20 @@ export function analyzeDynamicRelations(
       }
       const caller = findOwner(astFile.symbols, line);
       relations.push({
-        resolverId: DYNAMIC_RESOLVER_ID, resolverVersion: DYNAMIC_RESOLVER_VERSION,
         resolution: "inferred", path, line, ...(caller ? { caller } : {}), target: targets[0]!,
-        relation: "calls", strategy: "function-pointer", confidence: "medium",
+        relation: "calls", confidence: "medium",
         detail: "函数指针存在唯一的文件内静态赋值候选；仍需检查别名、控制流和运行时重绑定。",
       });
     }
   }
 
+  return { relations, unresolved };
+}
+
+function resolveCallbackRegistrations(context: DynamicResolverContext): DynamicResolverOutput {
+  const { path, content, astFile } = context;
+  const relations: DynamicResolverOutput["relations"] = [];
+  const unresolved: DynamicResolverOutput["unresolved"] = [];
   const callbackCall = /\b(addEventListener|addListener|subscribe|subscribeTo|on|once|then|catch|finally)\s*\(([^;\n]{1,240})\)/g;
   let callback: RegExpExecArray | null;
   while ((callback = callbackCall.exec(content)) !== null) {
@@ -161,11 +175,62 @@ export function analyzeDynamicRelations(
     }
     const caller = findOwner(astFile.symbols, line);
     relations.push({
-      resolverId: DYNAMIC_RESOLVER_ID, resolverVersion: DYNAMIC_RESOLVER_VERSION,
       resolution: "inferred", path, line, ...(caller ? { caller } : {}), target: targets[0]!,
-      relation: "invokes", strategy: "callback-registration", confidence: "low",
+      relation: "invokes", confidence: "low",
       detail: "识别到回调注册参数；仅表示注册候选，不证明事件触发或回调实际执行。",
     });
+  }
+
+  return { relations, unresolved };
+}
+
+export const DEFAULT_DYNAMIC_RESOLVERS: readonly DynamicResolver[] = Object.freeze([
+  {
+    id: "function-pointer-static",
+    version: "1.0.0",
+    strategy: "function-pointer",
+    resolve: resolveFunctionPointers,
+  },
+  {
+    id: "callback-registration-static",
+    version: "1.0.0",
+    strategy: "callback-registration",
+    resolve: resolveCallbackRegistrations,
+  },
+]);
+
+/**
+ * 按注册顺序执行动态 Resolver，并合并结果。
+ * 调用方可传入自定义策略列表；未由策略证明的目标必须留在 unresolved。
+ */
+export function analyzeDynamicRelations(
+  path: string,
+  content: string,
+  astFile: AstFileResult,
+  resolvers: readonly DynamicResolver[] = DEFAULT_DYNAMIC_RESOLVERS,
+): DynamicResolutionResult {
+  const context = { path, content, astFile };
+  const relations: DynamicRelationCandidate[] = [];
+  const unresolved: DynamicResolutionIssue[] = [];
+
+  for (const resolver of resolvers) {
+    const result = resolver.resolve(context);
+    for (const candidate of result.relations) {
+      relations.push({
+        ...candidate,
+        resolverId: resolver.id,
+        resolverVersion: resolver.version,
+        strategy: resolver.strategy,
+      });
+    }
+    for (const issue of result.unresolved) {
+      unresolved.push({
+        ...issue,
+        resolverId: resolver.id,
+        resolverVersion: resolver.version,
+        strategy: resolver.strategy,
+      });
+    }
   }
 
   const unique = new Map<string, DynamicRelationCandidate>();

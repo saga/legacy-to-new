@@ -91,7 +91,7 @@
 
 目标：参考 SpannerCG 的多策略 Resolution 架构，解决当前静态调用图中可明确识别的动态关系缺口。
 
-- [~] C-01：已将函数指针 / 回调候选解析隔离到独立 `dynamic-resolution.ts`；尚未抽象为可注册的多 Resolver 插件接口。
+- [x] C-01：已定义 `DynamicResolver` / `DynamicResolverContext` 契约和默认 resolver registry；分析入口接受调用方注入策略列表，函数指针与 callback 策略分别带独立 ID / version。
 - [~] C-02：已支持 C/C++ 文件内函数指针初始化 / 赋值的候选绑定；尚未覆盖跨函数别名与复杂控制流。
 - [x] C-03：已识别 C/C++ 文件内函数指针唯一赋值与间接调用，并保留 medium-confidence inferred 候选及歧义状态。
 - [~] C-04：Clang 报告已保留基类、virtual / pure 成员声明和 virtual 调用点，并生成报告内可见的 override 候选集合；模板实例化、跨翻译单元层次与运行时对象类型解析仍未完成。
@@ -207,7 +207,7 @@ F Evaluation：贯穿 A—E
 - [x] 已建立本计划并区分 Done、Partial、Open。
 - [x] 阶段 A（P0）：Repository Census 文件角色分类、覆盖账本和固定测试已实现。
 - [~] 阶段 B（P1）：SCIP JSON revision 门禁与 covered-file authority 已实现；Clang 继承 / 成员 / virtual override 候选已接入；真实 Java / Python / Go / Rust 语料及跨工具链准确率仍待验证。
-- [~] 阶段 C（P1）：局部函数指针、常见回调、Clang 静态 virtual override 候选和 COBOL 唯一 MOVE 字面量 CALL 解析已实现；C / C++ 与 COBOL 动态候选开始携带可追溯的 resolver 元数据；导入别名、统一 Resolver 契约、跨单元别名、运行时派发、宏 / 模板及 COBOL 复杂数据流仍待完成。
+- [~] 阶段 C（P1）：局部函数指针、常见回调、Clang 静态 virtual override 候选和 COBOL 唯一 MOVE 字面量 CALL 解析已实现；动态分析已有可注入 Resolver 契约，C / C++ 与 COBOL 动态候选携带可追溯元数据；导入别名、跨单元别名、统一覆盖全部证据源的 Resolver 元数据、运行时派发、宏 / 模板及 COBOL 复杂数据流仍待完成。
 - [~] 阶段 F（P1）：固定夹具关系质量度量和耗时/RSS 脚本已实现；真实大型仓库、模型成本 A/B 和 Agent 使用数据仍待完成。
 - [ ] 阶段 D—E 及其余阶段 B/C/F 未完成任务。
 

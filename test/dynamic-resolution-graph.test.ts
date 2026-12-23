@@ -42,7 +42,7 @@ test("SemanticGraph 保留动态回调 Resolver 来源、版本和 resolution", 
     assert.equal(edge.confidence, "low");
     assert.equal(edge.evidence.resolution, "inferred");
     assert.deepEqual(edge.evidence.resolver, {
-      id: "static-dynamic-resolution", version: "1.0.0", strategy: "callback-registration",
+      id: "callback-registration-static", version: "1.0.0", strategy: "callback-registration",
     });
   } finally {
     await rm(root, { recursive: true, force: true });

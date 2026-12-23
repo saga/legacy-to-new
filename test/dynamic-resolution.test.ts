@@ -27,7 +27,7 @@ test("函数指针唯一赋值只产生 inferred 候选", async () => {
   assert.equal(result.relations[0]?.relation, "calls");
   assert.equal(result.relations[0]?.confidence, "medium");
   assert.equal(result.relations[0]?.resolution, "inferred");
-  assert.equal(result.relations[0]?.resolverId, "static-dynamic-resolution");
+  assert.equal(result.relations[0]?.resolverId, "function-pointer-static");
   assert.equal(result.relations[0]?.resolverVersion, "1.0.0");
   assert.equal(result.unresolved.length, 0);
 });
@@ -44,7 +44,7 @@ test("回调注册作为低置信度 invokes 候选，不当作运行时观察",
   assert.equal(result.relations[0]?.relation, "invokes");
   assert.equal(result.relations[0]?.confidence, "low");
   assert.equal(result.relations[0]?.resolution, "inferred");
-  assert.equal(result.relations[0]?.resolverId, "static-dynamic-resolution");
+  assert.equal(result.relations[0]?.resolverId, "callback-registration-static");
   assert.equal(result.relations[0]?.resolverVersion, "1.0.0");
   assert.match(result.relations[0]?.detail ?? "", /不证明事件触发/);
 });
@@ -69,6 +69,32 @@ test("函数指针有多个赋值目标时保留 ambiguous，不生成单一调�
   assert.equal(result.unresolved.length, 1);
   assert.equal(result.unresolved[0]?.category, "ambiguous-dynamic-target");
   assert.equal(result.unresolved[0]?.resolution, "ambiguous");
+  assert.equal(result.unresolved[0]?.resolverId, "function-pointer-static");
+  assert.equal(result.unresolved[0]?.strategy, "function-pointer");
   assert.equal(result.unresolved[0]?.resolverId, "static-dynamic-resolution");
   assert.deepEqual(result.unresolved[0]?.candidateTargets, ["archive", "persist"]);
+});
+
+
+test("DynamicResolver 可由调用方注入，统一入口会附加来源与版本", () => {
+  const ast = parsedFile("custom.ts", []);
+  const result = analyzeDynamicRelations("custom.ts", "", ast, [{
+    id: "project-specific-resolver",
+    version: "2.3.0",
+    strategy: "callback-registration",
+    resolve: ({ path }) => ({
+      relations: [],
+      unresolved: [{
+        path, line: 7, resolution: "unresolved",
+        category: "unresolved-dynamic-target",
+        detail: "custom resolver could not bind target",
+      }],
+    }),
+  }]);
+
+  assert.equal(result.relations.length, 0);
+  assert.equal(result.unresolved.length, 1);
+  assert.equal(result.unresolved[0]?.resolverId, "project-specific-resolver");
+  assert.equal(result.unresolved[0]?.resolverVersion, "2.3.0");
+  assert.equal(result.unresolved[0]?.strategy, "callback-registration");
 });
