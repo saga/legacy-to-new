@@ -37,6 +37,7 @@ export interface EvidenceProvenance {
 
 export interface CodeEvidenceNode {
   id: string;
+  repositoryId?: string;
   kind: EvidenceNodeKind;
   name: string;
   aliases: string[];
@@ -97,12 +98,13 @@ function canonicalKind(kind: string): EvidenceNodeKind {
   }
   return "unknown";
 }
-function nodeKey(kind: EvidenceNodeKind, name: string, path?: string): string {
-  if (kind === "file") return "file:" + normalizedName(path ?? name);
-  if (kind === "symbol") return "symbol:" + normalizedName(path ?? "") + "#" + normalizedName(name);
-  if (kind === "repository") return "repository:" + normalizedName(name);
+function nodeKey(kind: EvidenceNodeKind, name: string, path?: string, repositoryId?: string): string {
+  const scope = repositoryId ? "repository:" + repositoryId + ":" : "unscoped:";
+  if (kind === "file") return scope + "file:" + normalizedName(path ?? name);
+  if (kind === "symbol") return scope + "symbol:" + normalizedName(path ?? "") + "#" + normalizedName(name);
+  if (kind === "repository") return scope + "repository:" + normalizedName(name);
   const logical = ["table","database","file_resource","queue","job","program","copybook","screen","transaction","pcb","ims_segment"].includes(kind);
-  return kind + ":" + (logical ? name.toUpperCase() : normalizedName(name));
+  return scope + kind + ":" + (logical ? name.toUpperCase() : normalizedName(name));
 }
 function relationType(value: string): EvidenceRelationType {
   const aliases: Record<string, EvidenceRelationType> = {
@@ -187,8 +189,8 @@ export function buildCodeEvidenceGraph(entityGraph: EntityGraph, semanticGraph?:
   const addNode = (kind: EvidenceNodeKind, name: string, path: string | undefined,
     provenance: EvidenceProvenance, aliases: string[] = [],
     source?: CodeEvidenceNode["source"], attributes?: CodeEvidenceNode["attributes"],
-    moduleMetadata?: Pick<CodeEvidenceNode, "moduleExports" | "moduleExportPolicy">): string => {
-    const key = nodeKey(kind, name, path);
+    moduleMetadata?: Pick<CodeEvidenceNode, "moduleExports" | "moduleExportPolicy" | "repositoryId">): string => {
+    const key = nodeKey(kind, name, path, moduleMetadata?.repositoryId);
     const id = hashId("evidence_node", key);
     const previous = nodes.get(id);
     const mergedSource = source ?? previous?.source;
@@ -203,7 +205,9 @@ export function buildCodeEvidenceGraph(entityGraph: EntityGraph, semanticGraph?:
       : moduleMetadata?.moduleExportPolicy === undefined || previous.moduleExportPolicy === moduleMetadata.moduleExportPolicy
         ? previous.moduleExportPolicy : "unknown";
     nodes.set(id, {
-      id, kind, name: previous?.name ?? name,
+      id,
+      ...(moduleMetadata?.repositoryId ? { repositoryId: moduleMetadata.repositoryId } : previous?.repositoryId ? { repositoryId: previous.repositoryId } : {}),
+      kind, name: previous?.name ?? name,
       aliases: [...new Set([...(previous?.aliases ?? []), ...aliases])].sort(),
       ...(mergedSource ? { source: mergedSource } : {}),
       ...(attributes ?? previous?.attributes ? { attributes: { ...(previous?.attributes ?? {}), ...(attributes ?? {}) } } : {}),
@@ -238,6 +242,7 @@ export function buildCodeEvidenceGraph(entityGraph: EntityGraph, semanticGraph?:
       { description: entity.description }, {
         ...(entity.moduleExports ? { moduleExports: entity.moduleExports } : {}),
         ...(entity.moduleExportPolicy ? { moduleExportPolicy: entity.moduleExportPolicy } : {}),
+        ...(semanticGraph?.repository.id ? { repositoryId: semanticGraph.repository.id } : {}),
       });
     entityIds.set(entity.id, id);
   }
@@ -257,7 +262,7 @@ export function buildCodeEvidenceGraph(entityGraph: EntityGraph, semanticGraph?:
         ...(node.source?.endLine ? { endLine: node.source.endLine } : {}),
         confidence: "medium", resolution: "inferred",
       }, [], node.source ? { path: node.source.path, ...(node.source.line ? { line: node.source.line } : {}),
-        ...(node.source.endLine ? { endLine: node.source.endLine } : {}) } : undefined, node.attributes);
+        ...(node.source.endLine ? { endLine: node.source.endLine } : {}) } : undefined, node.attributes, { repositoryId: node.repositoryId });
       semanticIds.set(node.id, id);
     }
     for (const edge of semanticGraph.edges) {

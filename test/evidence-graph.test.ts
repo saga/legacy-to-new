@@ -241,5 +241,25 @@ test("Evidence Graph 保留模块导出、导入绑定和 resolver 证据", () =
   assert.equal(compilerProvenance?.resolution, "unresolved");
   assert.equal(compilerProvenance?.evidenceClass, "UNKNOWN");
   assert.deepEqual(compilerProvenance?.resolver, resolver);
-  assert.deepEqual(compilerEdge.candidateTargetIds, [moduleNode?.id, graph.nodes.find((node) => node.name === "target")?.id].filter(Boolean).slice(1));
+  const targetNode = graph.nodes.find((node) => node.name === "target");
+  assert.ok(targetNode);
+  assert.deepEqual(compilerEdge.candidateTargetIds, [targetNode.id]);
+});
+
+
+test("相同文件路径和逻辑名称在不同仓库中保持独立节点", () => {
+  const otherRepository: SemanticGraph = {
+    ...semantic,
+    nodes: [...semantic.nodes,
+      { id: "other-file", kind: "file", name: "src/main.ts", repositoryId: "other-repo", source: { path: "src/main.ts" } },
+      { id: "other-ledger", kind: "table", name: "LEDGER", repositoryId: "other-repo" },
+    ],
+  };
+  const graph = buildCodeEvidenceGraph(entities, otherRepository);
+  const files = graph.nodes.filter((node) => node.kind === "file" && node.name === "src/main.ts");
+  const ledgers = graph.nodes.filter((node) => node.kind === "table" && node.name === "LEDGER");
+  assert.equal(files.length, 2);
+  assert.equal(ledgers.length, 2);
+  assert.deepEqual(files.map((node) => node.repositoryId).sort(), ["other-repo", "repo"]);
+  assert.deepEqual(ledgers.map((node) => node.repositoryId).sort(), ["other-repo", "repo"]);
 });
