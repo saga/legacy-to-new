@@ -4,7 +4,8 @@
 - 基准提交：本轮以 `main` 最新提交为审计基准；本 Action List 持续更新，不再固定到旧基准 SHA。
 - 建立日期：2026-12-20
 - 目标：在任何高成本 LLM 业务分析之前，尽可能通过确定性分析建立可追踪的代码事实与关系；仅将静态分析无法解决的语义问题交给低成本模型；强模型处理跨模块业务理解和高风险决策。
-- 实现约束：**不依赖 Graphify 运行时、包或服务**。研究其公开实现所采用的 AST、关系图、索引和检索方法，在本项目内部实现等价能力；复用现有 Tree-sitter、SQLGlot、Clang 和 SemanticGraph，不为追随工具而推倒重写。复用代码时遵守原项目许可证并保留必要归属。
+- 实现约束：**不依赖 Graphify 运行时、包或服务**。研究其公开实现所采用的 AST、关系图、索引和检索方法，在本项目内部实现等价能力；复用现有 Tree-sitter、SQLGlot 和 Clang 语义 builder，不为追随工具而推倒重写。复用代码时遵守原项目许可证并保留必要归属。
+- 统一图边界：`code-evidence-graph.json` 是下游唯一持久化关系图；EntityGraph 仍是 discover/shard 内部输入，SemanticGraph 仅在内存构建，结果并入统一图的 `semantic` 区域。
 
 ## 状态定义
 
@@ -20,8 +21,8 @@
 - [x] A-01 文件清点、排除项、截断与覆盖信息：Scanner 已实现。
 - [x] A-02 分片 AST、缓存指纹、checkpoint 和失败 drain：Shard / Tree-sitter 已实现。
 - [~] A-03 AST 解析文件、符号、导入和语法调用点：已实现；EntityGraph 进一步对有限范围进行保守绑定，但不等于编译器/语言服务器确认的完整调用图。
-- [x] A-04 EntityGraph：已实现文件、符号、包/外部引用、contains/imports/depends_on/calls 关系及别名索引；CodeEvidenceGraph 统一查询视图单独记录来源和解析状态。
-- [~] A-05 SemanticGraph：已有 COBOL/JCL、SQL、编译器/LSP/运行时等证据导入能力，但它是独立证据图，覆盖受外部证据和可选 semantic 命令限制。
+- [x] A-04 EntityGraph：已实现文件、符号、包/外部引用、contains/imports/depends_on/calls 关系及别名索引；作为 discover/shard 内部中间图，统一查询和下游持久化由 CodeEvidenceGraph 承担。
+- [~] A-05 SemanticGraph builder：已有 COBOL/JCL、SQL、编译器/LSP/运行时等证据导入能力；SemanticGraph 仅在内存构建，`semantic` 命令将全部补充信息写入 CodeEvidenceGraph 的 `semantic` 区域。外部证据覆盖仍受导入数据和源码 revision 限制。
 - [x] A-06 Legacy Hazard Audit：business 在模型业务反向工程之前执行；已有宏条件、有限 dead-code/dead-module 候选、文档结构漂移、TODO/FIXME、重复源码、高耦合、共享表和覆盖缺口检查。
 - [~] A-07 风险候选与证据治理：已有稳定 ID、证据位置、置信度、保留策略和风险登记；但动态可达性、全构建矩阵和生产行为仍不完整。
 - [~] A-08 Business Function 规划使用预建图/路径索引，且按函数范围查询局部证据；但模型上下文仍有采样预算，不能等同全仓库语义覆盖。
@@ -30,16 +31,16 @@
 
 ## B. 统一代码证据图（Graphify 方法的项目内实现）
 
-- [~] B-01 已新增项目内 CodeEvidenceGraph 适配层，统一 EntityGraph 与 SemanticGraph 的实体身份、关系类型和 provenance，并保留两套原始图作为输入；尚未迁移为单一底层 schema。
+- [x] B-01 已完成 CodeEvidenceGraph 统一查询契约和首批下游消费者迁移；EntityGraph / SemanticGraph 保留为内部构建模型，不再分别作为下游关系输入。
 - [~] B-02 已统一 repository/file/symbol/package/external/service/table/database/file_resource/queue/job/program/copybook 等节点类型；module/type/function/variable/column/API 的独立节点提取仍未实现。
 - [~] B-03 已统一 contains/references/calls/imports/depends_on/inherits/implements/reads_data/writes_data/publishes/subscribes/schedules/triggers 等关系类型；defines/data-flow/controls/configured-by 尚缺可靠提取器。
-- [~] B-04 CodeEvidenceGraph 已为节点/边保存来源、解析器/证据类型、路径/行号、置信度及 EXTRACTED/RESOLVED/INFERRED/RUNTIME_OBSERVED/UNKNOWN 分类；unresolved 和 ambiguous 已显式标记 UNKNOWN，缺失 include / Copybook 不再伪装为 resolved。源码 revision/hash 的完整绑定和运行时观察窗口元数据仍待补齐。
+- [x] B-04 CodeEvidenceGraph 为节点/边保存原始来源 record ID、解析器/证据类型、路径/行号、resolver、revision、置信度及 EXTRACTED/RESOLVED/INFERRED/RUNTIME_OBSERVED/UNKNOWN 分类；unresolved/ambiguous 保留原始候选和 UNKNOWN 状态。源码 revision/hash 的完整绑定和运行时观察窗口元数据仍待补齐。
 - [~] B-05 已提供邻居遍历、最短有界路径和入向影响范围查询；查询有 maxDepth/maxNodes/maxEdges/maxVisitedNodes/maxVisitedEdges/maxPaths 预算，返回 truncated 与访问计数，避免高扇出图无界展开。模块级子图、持久化查询索引和真实大图性能验证仍待补齐。
 - [~] B-06 已实现同文件、词法作用域兼容且唯一的保守 call binding；直接导入文件中的唯一同名顶层符号标记 inferred；多候选标记 ambiguous 并携带候选 ID；无法确定的保留 unresolved。重载声明现在按源码位置保留独立节点，不再同限定名覆盖；调用仍保留 ambiguous，未实现基于参数类型的重载选择。已支持 C/C++ 双引号 include 本地文件解析，Copybook 唯一名称匹配仍为 inferred。尚未实现导入 alias/export 可见性绑定、namespace / template / macro、函数指针、虚派发、动态注册和外部入口；当前不是完整语言级调用图。
 - [~] B-07 已为 COBOL 增加 01/02–49/77/78/88 数据声明节点与 contains 层级；对同文件唯一声明的简单 MOVE/COMPUTE/ADD/SUBTRACT/MULTIPLY/DIVIDE 和简单 IF/EVALUATE 条件生成字段级 reads_data/writes_data/data_flow 候选，边携带操作行，置信度不高于 medium；未声明/重名字段进入 unresolved。尚未实现 COPY 展开/REPLACING、qualified names/alias、REDEFINES/OCCURS DEPENDING ON、复杂/多行表达式、参数/返回值传播、SQL column lineage、跨段落/跨程序传播及消息/文件端到端 lineage。
-- [x] B-08 已生成稳定排序、schema version 固定的 `.legacy-modernization/code-evidence-graph.json`，导出邻居/路径/影响范围查询 API，并提供 `graph neighbors|impact|path` CLI 查询命令。
+- [x] B-08 已生成稳定排序、schema version 固定的 `.legacy-modernization/code-evidence-graph.json`，作为唯一持久化关系图，导出邻居/路径/影响范围查询 API，并提供 `graph neighbors|impact|path` CLI 查询命令。
 - [~] B-09 分片缓存持久化并复用每个 shard 的 AST/EntityGraph。现已拆分 AST/parser、EntityGraph builder、repository resolution 三种 fingerprint；builder 规则变更需同步 bump `ENTITY_GRAPH_FINGERPRINT_BASE`。源码或 AST 解析规则变化才重解析 AST；图规则或全仓库路径清单变化时复用 AST、刷新 EntityGraph 与 checkpoint。已覆盖新增跨分片 import 目标、graph builder 版本变化的回归测试。仍未做到单文件级关系增量与模块边界变化下的最小重分片。
-- [~] B-10 已按 shard 持久化 AST 与 EntityGraph，并在运行时合并缓存图；但最终兼容 artifact 和全局索引仍需在内存物化完整图，尚未达到百万级节点/千万级边的流式查询与持久化验收。
+- [~] B-10 已按 shard 持久化 AST 与 EntityGraph，并在运行时合并缓存图；最终统一 CodeEvidenceGraph 仍在内存构建后整体写盘，尚未达到百万级节点/千万级边的流式查询与持久化验收。
 - [x] B-11 当前 package.json 无 Graphify 依赖，代码不调用其 CLI/服务；本项目实现为内部代码，不复制 Graphify 源文件。第三方镜像和内部参考资料已在 `docs/third-party-notices.md` 记录来源、固定版本和适用许可。
 
 ## C. 确定性前置分析与遗留风险考古
@@ -53,7 +54,7 @@
 - [ ] C-07 重复业务规则候选：从控制流、表达式、字段读写和常量组合产生候选；相似代码只能作为候选，需保留差异和来源。
 - [ ] C-08 架构耦合分析：模块依赖环、扇入/扇出、变更共现、共享状态、跨层调用和数据耦合；区分结构事实与风险判断。
 - [ ] C-09 运行时证据接入：导入脱敏 OpenTelemetry/trace、批处理调度、数据库审计、消息和文件事件；把观察窗口与覆盖范围作为证据属性。
-- [~] C-10 已新增统一 `coverage-ledger.json`、`coverage <repo>` 与 `coverage <repo> --files` CLI：记录 inventory、排除/截断原因、逐文件 parsed/syntax_error/parser_error/not_analyzed/unparsed_source/not_ast_source 状态、语言/扩展名统计、EntityGraph 节点/关系和 resolution 计数、可选 SemanticGraph 统计及 gap list；semantic 命令会更新同一账本。模块级/符号级/运行时观察窗口、所有业务报告引用同一 manifest 仍待补齐。实现与回归由 CI #686/#687 通过。
+- [~] C-10 已新增统一 `coverage-ledger.json`、`coverage <repo>` 与 `coverage <repo> --files` CLI：记录 inventory、排除/截断原因、逐文件 parsed/syntax_error/parser_error/not_analyzed/unparsed_source/not_ast_source 状态、语言/扩展名统计、统一图节点/关系/resolution 计数及 semantic 区域 coverage/gap list；semantic 命令会更新同一账本。模块级/符号级/运行时观察窗口、所有业务报告引用同一 manifest 仍待补齐。
 
 ## D. Haiku 语义预分析与模型路由
 
@@ -99,11 +100,11 @@ SEMANTIC_PREANALYSIS_ENABLED=false
 ## E. Token 与模型成本治理
 
 - [~] E-01 semantic pre-analysis 已记录模型、任务、真实 usage（若 provider 返回）、字符/4 估算、repair 次数、缓存命中和 packet cache key；尚未统一覆盖全部模型调用与费用估算。
-- [~] E-02 Business Function 抽取已有按图子集和局部源码上下文；Business 全局 synthesis 会把 high-confidence supported 且有精确引用的调用点从 AST 与 EntityGraph 摘要中压缩为 economy 摘要，并记录移除字符数/4 估算；原始 AST/EntityGraph artifact 保留，估算不等于净 token 节省。尚未对 function-level prompt 做同类压缩，也未比较 token/function。
+- [~] E-02 Business Function 抽取和 Business 全局 synthesis 均使用 CodeEvidenceGraph 局部图证据；high-confidence supported 且有精确引用的调用点可从全局 evidence packet 压缩为 economy 摘要，并记录移除字符数/4 估算；估算不等于净 token 节省。尚未比较 token/function。
 - [~] E-03 semantic pre-analysis 已按最多 8 个 packet/批和 28k 输入字符预算批处理；单包/总队列预算由 deterministic queue 限制。
 - [ ] E-04 强模型升级必须记录原因：cross-module、low-confidence、conflict、high-risk、unsupported-language 或 reviewer challenge。
 - [ ] E-05 通过相同固定语料进行 A/B：现有流程 vs 静态图+Haiku；比较 Claim precision/recall、未解析率、人工修正量、输入/输出 token、总成本和耗时。
-- [~] E-06 pre-analysis artifact 同时记录 provider usage；Business 记录 AST 与 EntityGraph 摘要移除字符数/4 粗估，不代表净 prompt 节省。当前尚未进行固定语料 A/B，不能宣称 token 节省比例。
+- [~] E-06 pre-analysis artifact 同时记录 provider usage；Business 记录统一图 evidence packet 摘要移除字符数/4 粗估，不代表净 prompt 节省。当前尚未进行固定语料 A/B，不能宣称净 prompt 节省。
 
 ## F. 大仓库与多语言能力验证
 
@@ -113,14 +114,14 @@ SEMANTIC_PREANALYSIS_ENABLED=false
 - [ ] F-04 增加真实 COBOL/Mainframe 语料：COPY/REPLACING、CALL 静态/动态、PERFORM THRU、JCL PROC/符号参数、DB2/CICS/VSAM/MQ、调度依赖。
 - [ ] F-05 增加关系图规模测试：百万级节点/千万级边的内存、查询延迟、增量重建和缓存回放。
 - [ ] F-06 增加长任务恢复测试：进程中断、provider 429、部分 shard 失败、checkpoint 恢复、重复执行幂等性。
-- [~] F-07 已对静态 inventory / AST / EntityGraph / SemanticGraph 提供 Coverage Ledger 和 graph unresolved/ambiguous 统计；`unparsed_source` 与 `not_ast_source` 分开计算。真实项目 unknown list、模块/符号级覆盖、运行时观察窗口和端到端覆盖核验仍未完成。
+- [~] F-07 已对静态 inventory / AST / CodeEvidenceGraph 提供 Coverage Ledger 和 unresolved/ambiguous 统计；semantic 区域保留语义覆盖和 gap；`unparsed_source` 与 `not_ast_source` 分开计算。真实项目 unknown list、模块/符号级覆盖、运行时观察窗口和端到端覆盖核验仍未完成。
 
 ## G. 治理与验收
 
 - [x] G-01 模型产物与确定性证据分离；LLM 输出不能自动把 Claim 标记为 confirmed。
 - [x] G-02 风险候选默认 preserve-until-verified，不自动删除或修改遗留代码。
 - [~] G-03 Advisor 多视角审查和跨批综合已有实现；静态 Coverage Ledger 已提供，后续应基于图分组、业务模块和 coverage gaps 生成 review batches。
-- [~] G-04 AST/parser、EntityGraph builder 和 repository resolution fingerprint 已写入 shard manifest/checkpoint；CodeEvidenceGraph 保存 schemaVersion；pre-analysis cache key 绑定 prompt、provider/model 和 packet digest。仍需将 semantic rule set、CLI/build、完整源修订 SHA 与所有 artifact 统一纳入单一分析 manifest。
+- [~] G-04 AST/parser、EntityGraph builder 和 repository resolution fingerprint 已写入 shard manifest/checkpoint；CodeEvidenceGraph 保存 schemaVersion 和 provenance；pre-analysis cache key 绑定 prompt、provider/model 和 packet digest。仍需将 semantic rule set、CLI/build、完整源修订 SHA 与所有 artifact 统一纳入单一分析 manifest。
 - [ ] G-05 建立端到端验收：静态分析先运行；Haiku 只处理 unresolved/semantic queue；strong model 输入显著减少；证据引用可验证；所有 unknown 和 coverage gap 可审计。
 - [ ] G-06 文档、CLI help、架构图、ADR 和实际实现同步；任何能力变更都更新本 Action List 的状态和证据。
 
@@ -129,7 +130,7 @@ SEMANTIC_PREANALYSIS_ENABLED=false
 - [x] H-01 检查 main 的 README、ADR-0014、ADR-0017、ADR-0018、风险清单、架构图、EntityGraph、SemanticGraph、Business Function 和 Advisor 实现。
 - [x] H-02 确认已有确定性扫描、AST、两类关系图、前置 Legacy Hazard Audit 和局部证据索引。
 - [x] H-03 已新增独立 economy semantic pre-analysis 阶段：由静态候选队列生成 evidence packet，按 economy profile 批处理、校验引用并缓存；未配置低成本模型时默认跳过。
-- [x] H-04 确认 EntityGraph 与 SemanticGraph 仍为不同 schema；EntityGraph 目前不包含完整变量/字段级 data-flow graph。
+- [x] H-04 确认 EntityGraph 与 SemanticGraph 仍是不同的内部构建 schema；下游统一读取 CodeEvidenceGraph，且 EntityGraph 目前不包含完整变量/字段级 data-flow graph。
 - [x] H-05 检查 main CI run 50628755106：build 成功，测试 71 项中 69 项通过、2 项失败；失败为 Advisor transform snapshot 测试 JSON fixture 换行错误，以及 batch audit 测试把字面反斜杠-n 当作换行分隔符。
 - [x] H-06 修复上述两个测试 fixture（仅修正测试中的换行字面量，不改变生产逻辑）。
 - [x] H-07 本 Action List 与测试修复提交到 main（commit `eeeaef081a5466e2d52e174d147b345a0dc4819a`）。
@@ -145,7 +146,7 @@ SEMANTIC_PREANALYSIS_ENABLED=false
 
 ## 本轮审计结论
 
-当前可以确认的已实现基础：Scanner、AST shards、EntityGraph、SemanticGraph（可选证据层）、Legacy Hazard Audit、Business Function 局部图索引/增量抽取、风险登记、Advisor 分批审查。
+当前可以确认的已实现基础：Scanner、AST shards、EntityGraph 内部构建、SemanticGraph 内存构建、单一持久化 CodeEvidenceGraph、Coverage Ledger、Legacy Hazard Audit、Business Function 统一图索引/增量抽取、风险登记、Advisor 分批审查。
 
 当前不能宣称完成：完整语言级调用图、变量/字段级数据流、模块/字段 lineage、百万级图的流式持久化、真实 Haiku/Luna 模型质量验证、强模型升级策略、模型 token 成本 A/B、百万 LOC 容量验证、完整运行时/调度器/构建矩阵覆盖。分片缓存已避免 inventory-only 变化触发 AST 全量重解析，但图合并仍是全量内存操作。economy semantic pre-analysis 的代码路径已接入 Business 流程，但尚未在真实大型仓库上验证质量与成本。
 

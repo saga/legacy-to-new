@@ -1,7 +1,7 @@
 # legacy-to-new 关键执行时序图
 
-- 审查基准：2026-12-21 当前 main 中的代码实现（统一证据图、受限图查询、EntityGraph 保守调用绑定、分离的 AST / 图缓存指纹已纳入）。
-- 本文描述当前 CLI 的实际流程，不把 disabled workflow 步骤或尚未实现的分布式执行画成现有能力。
+- 历史快照：2026-12-21 的 `main` 实现，不代表 2026-12-24 当前持久化边界。
+- 当前图模型以 [当前架构图](legacy-to-new-current-architecture.md)、[ADR-0020](../adr/0020-single-persisted-code-evidence-graph.md) 和 `docs/cleanup-baseline-2026-12-24.md` 为准。本文保留当时的时序与缓存过程，不作为当前产物文件列表。
 
 ## 1. 大型仓库 shard 分析
 

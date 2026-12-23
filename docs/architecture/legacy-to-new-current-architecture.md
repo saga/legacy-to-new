@@ -1,6 +1,6 @@
 # legacy-to-new 当前架构图
 
-- 审查基准：2026-12-21 main 的代码与工作流状态；该图反映当前已实现路径，不代表 B-06/B-07 或百万级容量验收已完成。
+- 审查基准：2026-12-24 main（`243d263`）；该图反映当前已实现路径，不代表完整语言级调用图或百万级容量验收已完成。
 - 范围：当前 `src/`、`skills/`、工作区存储、Agent 路由、审查/审批与 CLI 命令路径。
 - 说明：这是**现有实现图**，不是目标架构图。虚线表示可选或尚未接入的证据来源；图中没有把未启用的工作流步骤画成已运行能力。
 
@@ -16,9 +16,9 @@ flowchart TB
     scanner["Repository Scanner<br/>文件清点 / 排除 / 哈希前置"]
     sharder["Shard Planner<br/>目录/清单分组 + 路径哈希切片"]
     parser["Tree-sitter AST<br/>语言适配器 / 调用点 / 导入"]
-    entity["EntityGraph<br/>文件 / 符号 / 导入 / 保守调用绑定"]
-    semantic["SemanticGraph（可选）<br/>COBOL/JCL 模式、SQL、编译器/LSP/运行时证据"]
-    unified["CodeEvidenceGraph<br/>统一节点、关系、provenance、路径索引"]
+    entity["EntityGraph（内部中间模型）<br/>分片合并 / 模块绑定 / 关系解析"]
+    semantic["SemanticGraph（内存构建模型）<br/>COBOL/JCL、SQL、编译器/LSP/运行时证据"]
+    unified["CodeEvidenceGraph（唯一持久化关系图）<br/>统一节点/边、原始来源 ID、provenance、resolution"]
     queue["Semantic Analysis Queue<br/>unresolved / ambiguous / inferred / syntactic"]
     ledger["Coverage Ledger<br/>inventory / AST / graph / semantic gaps"]
     economy["Economy Pre-analysis（显式配置时）<br/>有界 evidence packet / 缓存 / 引用校验"]
@@ -91,10 +91,9 @@ flowchart TB
   cli --> assessment
   cli --> planning
   cli --> advisor
-  entity --> hazard
-  semantic -.-> planner
-  semantic -.-> assessment
-  entity --> planner
+  unified --> hazard
+  unified --> planner
+  unified --> assessment
   outputs --> assessment
   assessment --> planning
   outputs --> human
@@ -111,9 +110,9 @@ flowchart TB
 |---|---|---|---|
 | CLI / 工作流 | `src/cli.ts`、`skills/workflows/legacy-modernization/SKILL.md` | 串联阶段、校验前置条件、持有工作区写锁 | 一次一个 CLI 写入命令；不负责跨主机调度 |
 | 发现与分片 | `src/discovery/scanner.ts`、`shards.ts` | 清点、分片、增量 AST checkpoint、汇总覆盖 | 依据目录/manifest 与路径哈希切片，不是业务交易切片；C++ 扫描包含 `.cxx/.hh/.hxx/.ipp/.tpp/.inl/.cppm/.ixx` 与大写 `.C/.H` 后缀 |
-| AST / EntityGraph | `src/discovery/ast.ts`、`entity-graph.ts` | 语法声明、相对导入、双引号 C/C++ include、同文件词法作用域调用绑定、直接导入名称候选 | inferred / ambiguous / unresolved 仍保留；不含宏、虚派发、函数指针和完整编译器解析 |
-| 统一证据图 / Coverage Ledger / Economy Queue | `src/discovery/evidence-graph.ts`、`coverage-ledger.ts`、`semantic-queue.ts`、`src/modernization/semantic-preanalysis.ts` | 统一查询、同一覆盖账本、语义候选包与缓存 | 账本按文件、语言和关系解析状态记录静态覆盖；`coverage --files` 可查看每文件状态；还不是跨模块、运行时观察窗口或完整分析 manifest |
-| SemanticGraph | `src/semantic/graph.ts` | 补充主机、SQL、编译器/LSP/运行时等证据 | 当前是可选单次构建，未做全仓库分片持久化；多种外部证据仍需手动导入 |
+| AST / EntityGraph | `src/discovery/ast.ts`、`entity-graph.ts` | AST 保存原始语法事实；EntityGraph 是 discover/shard 到 semantic builder 的内部确定性中间模型 | 不作为业务阶段的权威关系输入；分片缓存和跨分片解析仍依赖它 |
+| SemanticGraph builder | `src/semantic/graph.ts` | 在内存中整合主机、SQL、编译器/LSP/运行时等证据 | SemanticGraph 不单独持久化；构建结果合并到 CodeEvidenceGraph 的 `semantic` 区域 |
+| 统一证据图 / Coverage Ledger / Economy Queue | `src/discovery/evidence-graph.ts`、`coverage-ledger.ts`、`semantic-queue.ts`、`src/modernization/semantic-preanalysis.ts` | 下游唯一关系图、覆盖账本、语义候选包和缓存 | provenance 保留原始节点/边 ID、resolver、resolution、confidence；Coverage 仍独立负责逐文件覆盖和缺口，不是图副本 |
 | Business Function | `src/modernization/business-function-extraction.ts`、`business-reverse-engineering.ts` | 预建关系索引、有界批量请求、逐单元来源校验与 checkpoint、增量业务综合 | 最多 10,000 个单元；最多 4 units/request；超长单元按行拆片但整体保持 partial；单行超限仍 skipped-large |
 | Specialist Agents | `src/modernization/service.ts` | Assessment 4 角色、Planning 3 角色，各自独立请求后综合 | 输入为有界、按角色采样证据；不是全仓库代码审阅 |
 | Advisor | `src/modernization/advisor-review.ts` | 多视角分批挑战、分组与最终跨批综合、记录覆盖和请求/实际模型、人工处置门禁 | 每批最多 50k 字符、单项最多 18k、默认最多 300 批/profile；跨批次分组与最终综合已实现；交易族语义分组仍需增强 |
