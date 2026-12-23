@@ -49,7 +49,7 @@
 | `discovery.json` | discover / shard | semantic、business、assess、plan | 仓库清点快照、源码版本和文件清单 |
 | `ast.json` | discover | business、assess、plan、转换分析 | Tree-sitter 语法事实和源码位置 |
 | `entities.json` | discover | semantic、business、assess、plan | EntityGraph，实体、关系、别名和来源 |
-| `code-evidence-graph.json.semantic` | semantic | graph、coverage、queue、business、assess、plan、legacy-hazards | 语义节点/边之外还保留 unresolved、platforms、COBOL findings、stats 和 coverage；不再单独写 code-evidence-graph.json.semantic |
+| `code-evidence-graph.json` 的 `semantic` 区域 | semantic | graph、coverage、queue、business、assess、plan、legacy-hazards | 在统一节点/边之外保留 unresolved、platforms、COBOL findings、原始来源 ID、stats 和 coverage；不再单独写 semantic-graph.json |
 | `code-evidence-graph.json` | discover / semantic | graph、coverage、Semantic Queue、所有下游阶段 | EntityGraph 与 SemanticGraph 的归一化完整关系视图；semantic 补充信息内嵌 |
 | `coverage-ledger.json` | discover / semantic | coverage 与工作流审阅 | 文件覆盖、解析状态、关系状态和缺口 |
 | `semantic-analysis-queue.json` | discover / semantic | business 的 Economy 预分析 | 有界候选和证据片段，可从 Evidence Graph 重建 |
@@ -66,11 +66,11 @@
 
 1. AST 是语法事实，不应由关系图替代。
 2. EntityGraph 是 discover/shard 与 semantic builder 的内部确定性中间输入；SemanticGraph 只在 semantic builder 内存中构建。下游 business、assess、plan、Business Function extraction、legacy-hazards 统一读取 CodeEvidenceGraph。
-3. CodeEvidenceGraph 是 EntityGraph / SemanticGraph 的归一化结果；当前主要用于 graph 查询和 Semantic Queue，并未成为业务、评估和计划服务的统一输入契约。
+3. CodeEvidenceGraph 是 EntityGraph / SemanticGraph 的归一化完整视图；graph、coverage、Semantic Queue、business、assess、plan、Business Function extraction 和 legacy-hazards 均以它作为下游关系证据输入。
 4. Coverage Ledger 接收 DiscoverySnapshot、AST、EntityGraph、SemanticGraph；文件覆盖和关系状态必须分清，不能把它视为图副本。
 5. Semantic Queue 是 CodeEvidenceGraph 派生的有界候选视图，不是另一份完整图。
 
-因此仍需保留 `entities.json` 作为 discover/shard 到 semantic builder 的内部中间输入；`semantic-graph.json` 已停止持久化，其语义内容合并到 `code-evidence-graph.json.semantic`。下一步要验证 golden 语料与缓存/分片合并，再评估能否进一步消除 EntityGraph 的独立落盘。
+因此仍需保留 `entities.json` 作为 discover/shard 到 semantic builder 的内部中间输入；`semantic-graph.json` 已停止持久化，其语义内容合并到 `code-evidence-graph.json` 的 `semantic` 区域。统一图 provenance 还保留 EntityGraph / SemanticGraph 的原始记录 ID，可从统一图追溯来源。下一步重点是建立固定 golden 语料，验证跨分片合并、精度/召回和 Coverage Ledger 一致性；再评估能否进一步消除 EntityGraph 的独立落盘。
 
 ## 4. Workspace State 与模板权威来源
 
@@ -82,7 +82,7 @@
 | Run Lock | 写入型 CLI 整条命令加锁 | 防止多个 CLI 并发覆盖工作区产物 |
 | Task lease / heartbeat | `store.ts` 记录任务所有者、PID/host/token 与 heartbeat | 保护长任务所有权，不能与文件锁混为一谈 |
 
-`ARTIFACTS.migrationPlan` 只定义未使用；`modernizationBrief` 已指向同一 `MODERNIZATION_BRIEF.md`，是明确的死配置候选。
+`ARTIFACTS.migrationPlan` 已删除；`modernizationBrief` 仍指向 `MODERNIZATION_BRIEF.md`。
 
 `templates/working-folder` 当前不是初始化时的运行时读取源。初始化仍从 `store.ts` 内嵌的 INTENT、PREFLIGHT、BASELINE、agent-routing 模板和初始 entities 生成文件。静态副本与代码已漂移，例如 agent-routing 的 `maxSummaryChars` 分别为 6000 与 12000，agents/skills 条目也不同。`templates/working-folder/README.md` 仍称 `tasks.json` 是唯一任务状态来源，与 `docs/modernization-workflow.md` 中 canonical snapshot 的约定冲突。
 

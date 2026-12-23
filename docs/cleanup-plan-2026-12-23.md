@@ -94,8 +94,10 @@
 
 ### 阶段 1：统一数据和图模型（P0）
 
+- [x] 2026-12-24 停止单独持久化 `semantic-graph.json`；`semantic` 命令写入 `code-evidence-graph.json`、`coverage-ledger.json` 和 Semantic Queue，并删除工作区旧语义图文件。
+
 - [x] 2026-12-24 完成 Evidence Graph 信息保真：保留模块导出/绑定/resolver、显式解析状态、跨仓库身份、SemanticGraph unresolved/platform/COBOL findings/coverage；统一节点合并保留 AST 完整源码范围。
-- [x] 2026-12-24 完成第一批消费者迁移：assess、plan、business 主模型、Business Function 行范围索引、legacy-hazards imports/热点/共享表查询改用 CodeEvidenceGraph；EntityGraph 仍作为 discover/shard 到 semantic builder 的内部输入；SemanticGraph 只在内存构建，其语义信息合并进 CodeEvidenceGraph，不再单独落盘。
+- [x] 2026-12-24 完成第一批消费者迁移：assess、plan、business 主模型、Business Function 行范围索引、legacy-hazards imports/热点/共享表查询改用 CodeEvidenceGraph；EntityGraph 仍作为 discover/shard 到 semantic builder 的内部输入；SemanticGraph 只在内存构建，其语义信息合并进 CodeEvidenceGraph，不再单独落盘。统一图 provenance 保留两类旧图的原始节点/边 ID。
 
 - 确立一个默认持久化和查询的 Evidence Graph 契约。
 - Tree-sitter、Clang、SCIP、COBOL/JCL 和 Runtime 适配器把证据映射到统一模型。
