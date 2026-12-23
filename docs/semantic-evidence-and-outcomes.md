@@ -124,3 +124,13 @@ AST 对 JavaScript / TypeScript ES Module 保留模块绑定，而不只保存�
 SemanticGraph 的每条边都会保留 resolver.id、resolver.version、resolver.strategy、resolution 和 confidence；有源码或外部 artifact 定位时同时保留 path / line / artifact / revision。统一默认策略覆盖 Tree-sitter、SCIP、Clang、LSP、静态模式、构建清单、跨仓库、COBOL、JCL 和 OpenTelemetry runtime。SCIP / Clang adapter 也会在原始适配结果中保留 resolver 及候选目标。
 
 EntityGraph 的 import / call / containment 关系同样记录 resolver 来源；C/C++ 函数指针、callback 和 COBOL 动态 CALL 继续使用可注入或专用 resolver ID。歧义目标保留候选集合；unresolved / ambiguous review issue 统一为 low confidence。observed 仅用于 OpenTelemetry runtime evidence；Tree-sitter / pattern / static dynamic resolution 不会被提升为 runtime fact。
+## 12. JCL PROC 调用解析
+
+SemanticGraph 在解析各 JCL / PROC 文件前，会先对当前仓库 inventory 中可安全读取的 .jcl、.proc 和 .prc 文件建立 PROC 定义索引。调用点支持显式 EXEC PROC=NAME 和常见的裸 EXEC procname 形式：
+
+- 只有仓库内恰好存在一个同名 PROC 定义时，才建立 job -> PROC 的 high-confidence invokes 关系；关系使用 jcl-proc-resolution@1.0.0，并保留定义文件位置。
+- PROC 文件内部的 EXEC PGM=... 继续形成 PROC -> program 关系，因此可以查询 JOB -> PROC -> PGM 的静态链。
+- 仓库内没有定义时记录 jcl-proc-not-found unresolved（可能来自外部 PROCLIB）；定义重复时记录 ambiguous-jcl-proc 并列出候选路径，不静默选择。
+- 这里的唯一性只针对当前扫描到的仓库文件，不代表 JES 搜索顺序、系统 PROCLIB、PROC override、SET 符号覆盖和运行时调度结果。
+
+当前不递归展开 PROC 参数覆盖、嵌套外部 PROCLIB、条件执行、JCL 转换器和调度产品日历，也不推断跨系统调度链。此项仍为 Partial，需用真实企业 JCL 作业库验证。

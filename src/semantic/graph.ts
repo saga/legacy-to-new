@@ -641,6 +641,24 @@ export async function buildSemanticGraph(
     } catch { return undefined; }
   };
 
+  // 在分析调用点之前建立仓库级 PROC 定义索引；只收录当前扫描清单内可安全读取的 JCL 资产。
+  const jclProcDefinitions = new Map<string, Array<{ path: string; line: number }>>();
+  for (const candidate of snapshot.files) {
+    if (![".jcl", ".proc", ".prc"].includes(candidate.extension.toLowerCase())) continue;
+    const source = await readLocalFile(candidate.path);
+    if (source === undefined) continue;
+    for (const record of parseJclRecords(source)) {
+      if (record.operation !== "PROC") continue;
+      const key = record.name.toUpperCase();
+      const definitions = jclProcDefinitions.get(key) ?? [];
+      definitions.push({ path: candidate.path, line: record.line });
+      jclProcDefinitions.set(key, definitions);
+    }
+  }
+  for (const definitions of jclProcDefinitions.values()) {
+    definitions.sort((left, right) => left.path.localeCompare(right.path) || left.line - right.line);
+  }
+
   for (const file of snapshot.files) {
     const extension = file.extension.toLowerCase();
     const fileName = basename(file.path).toLowerCase();
@@ -1044,14 +1062,51 @@ export async function buildSemanticGraph(
         const operand = expandJclSymbols(record.operand, symbols);
         if (record.operation === "EXEC") {
           const program = /\bPGM\s*=\s*([A-Z0-9#$@.-]+)/i.exec(operand)?.[1]?.replace(/\.$/, "");
-          const proc = /\bPROC\s*=\s*([A-Z0-9#$@.-]+)/i.exec(operand)?.[1]?.replace(/\.$/, "");
-          const targetName = program ?? proc;
-          if (targetName) {
-            const target = addNamedNode(proc ? "job" : "program", targetName,
-              { path: file.path, line: record.line }, { jclStep: record.name });
+          const explicitProc = /\bPROC\s*=\s*([A-Z0-9#$@.-]+)/i.exec(operand)?.[1]?.replace(/\.$/, "");
+          const bareProc = !program && !explicitProc
+            ? /^\s*([A-Z0-9#$@-]{1,8})(?:\s*,|\s|$)/i.exec(operand)?.[1]
+            : undefined;
+          const proc = explicitProc ?? (
+            bareProc && !new Set(["REGION", "TIME", "PARM", "COND", "ACCT", "DYNAMNBR", "ADDRSPC", "MEMLIMIT"])
+              .has(bareProc.toUpperCase()) ? bareProc : undefined
+          );
+          if (program) {
+            const target = addNamedNode("program", program, { path: file.path, line: record.line },
+              { jclStep: record.name });
             addEdge(jobId, target, "invokes",
               { kind: "jcl", path: file.path, line: record.line,
-                detail: "JCL EXEC " + record.name + (proc ? " PROC=" : " PGM=") + targetName }, "high");
+                resolution: "resolved",
+                resolver: { id: "jcl-exec-program", version: "1.0.0", strategy: "exec-pgm-literal" },
+                detail: "JCL EXEC " + record.name + " PGM=" + program }, "high");
+          } else if (proc) {
+            const definitions = jclProcDefinitions.get(proc.toUpperCase()) ?? [];
+            if (definitions.length === 1) {
+              const definition = definitions[0]!;
+              const target = addNamedNode("job", proc, definition, { jclKind: "procedure" }, true);
+              addEdge(jobId, target, "invokes", {
+                kind: "jcl", path: file.path, line: record.line, resolution: "resolved",
+                resolver: { id: "jcl-proc-resolution", version: "1.0.0", strategy: "unique-repository-proc-definition" },
+                detail: "JCL EXEC " + record.name + " 调用仓库内 PROC " + proc +
+                  "，定义位置 " + definition.path + ":" + definition.line,
+              }, "high");
+            } else {
+              unresolved.push({
+                category: definitions.length > 1 ? "ambiguous-jcl-proc" : "jcl-proc-not-found",
+                source: activeJob,
+                path: file.path,
+                line: record.line,
+                resolution: definitions.length > 1 ? "ambiguous" : "unresolved",
+                confidence: "low",
+                resolver: { id: "jcl-proc-resolution", version: "1.0.0",
+                  strategy: definitions.length > 1 ? "ambiguous-repository-proc-definition" : "repository-proc-definition-not-found" },
+                ...(definitions.length > 1 ? {
+                  candidateTargets: definitions.map((item) => item.path + ":" + item.line),
+                } : {}),
+                detail: definitions.length > 1
+                  ? "JCL EXEC " + record.name + " 的 PROC " + proc + " 在仓库内有多个定义；未选择目标。"
+                  : "JCL EXEC " + record.name + " 引用了未在扫描仓库内找到的 PROC " + proc + "；可能位于外部 PROCLIB。",
+              });
+            }
           }
           if (/&[A-Z0-9#$@]+/i.test(operand)) unresolved.push({
             category: "jcl-symbolic-parameter", source: activeJob,
