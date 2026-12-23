@@ -9,6 +9,7 @@ import { parseAndValidateBusinessLogic } from "../business-logic/index.js";
 import type { AstSnapshot } from "../discovery/ast.js";
 import { assertDiscoveryFresh, collectContextFiles, redactSensitiveValues, type DiscoverySnapshot } from "../discovery/scanner.js";
 import type { EntityGraph } from "../discovery/entity-graph.js";
+import { buildCodeEvidenceGraph, type CodeEvidenceGraph } from "../discovery/evidence-graph.js";
 import type { SemanticGraph } from "../semantic/graph.js";
 import { readArtifact, readWorkspaceFile } from "../storage/artifacts.js";
 import { extractBusinessFunctions, persistBusinessFunctionManifest, renderBusinessFunctionReviewBrief, type BusinessFunctionManifest } from "./business-function-extraction.js";
@@ -244,23 +245,46 @@ function compactLegacyHazards(raw: string | undefined): Record<string, unknown> 
   };
 }
 
-function compactSemantic(graph: SemanticGraph | undefined): Record<string, unknown> {
-  if (!graph) return { supplied: false, note: "没有 semantic-graph.json；相关运行时和编译器证据仍是未知。" };
+function compactCodeEvidenceGraph(graph: CodeEvidenceGraph): Record<string, unknown> {
+  const nodes = graph.nodes.slice(0, 600);
+  const edges = graph.edges.slice(0, 900);
+  const semantic = graph.semantic;
+  const platforms = semantic?.platforms.slice(0, 30) ?? [];
+  const unresolved = semantic?.unresolved.slice(0, 200) ?? [];
+  const cobolFindings = semantic?.cobolFindings.slice(0, 300) ?? [];
   return {
     supplied: true,
-    stats: graph.stats,
+    artifact: ".legacy-modernization/code-evidence-graph.json",
+    generator: graph.generator,
     coverage: graph.coverage,
-    nodes: graph.nodes.slice(0, 300),
-    edges: graph.edges.slice(0, 500),
-    cobolFindings: graph.cobolFindings.slice(0, 300),
-    unresolved: graph.unresolved.slice(0, 200),
-    omitted: {
-      nodes: Math.max(0, graph.nodes.length - 300),
-      edges: Math.max(0, graph.edges.length - 500),
-      cobolFindings: Math.max(0, graph.cobolFindings.length - 300),
-      unresolved: Math.max(0, graph.unresolved.length - 200),
+    nodes,
+    edges,
+    semantic: semantic ? {
+      supplied: true,
+      repository: semantic.repository,
+      generatedAt: semantic.generatedAt,
+      stats: semantic.stats,
+      coverage: semantic.coverage,
+      platforms,
+      unresolved,
+      cobolFindings,
+      omitted: {
+        platforms: Math.max(0, semantic.platforms.length - platforms.length),
+        unresolved: Math.max(0, semantic.unresolved.length - unresolved.length),
+        cobolFindings: Math.max(0, semantic.cobolFindings.length - cobolFindings.length),
+      },
+    } : {
+      supplied: false,
+      note: "统一图尚无语义增强；编译器 / LSP / Runtime、平台及 COBOL 专项证据均保持未知。",
     },
-    note: "静态候选和抽取结果不等于生产运行观察，也不等于人工确认的业务事实。",
+    omitted: {
+      nodes: Math.max(0, graph.nodes.length - nodes.length),
+      edges: Math.max(0, graph.edges.length - edges.length),
+    },
+    truncated: nodes.length < graph.nodes.length || edges.length < graph.edges.length ||
+      Boolean(semantic && (platforms.length < semantic.platforms.length ||
+        unresolved.length < semantic.unresolved.length || cobolFindings.length < semantic.cobolFindings.length)),
+    policy: "所有节点和关系均保留 provenance、resolution、confidence；候选不等于编译器证明、生产观察或人工确认的业务事实。",
   };
 }
 
@@ -541,6 +565,7 @@ export async function createBusinessReverseEngineeringArtifacts(
   config: AppConfig,
   semanticGraph?: SemanticGraph,
   maxParallelAgents = 3,
+  codeEvidenceGraph?: CodeEvidenceGraph,
 ): Promise<BusinessReverseEngineeringResult> {
   await assertDiscoveryFresh(rootPath, snapshot);
   const [discoveryRaw, astRaw, entitiesRaw, semanticRaw, semanticPreAnalysisRaw, intent, preflight, portfolio, contextFiles, legacyHazardsRaw] = await Promise.all([
@@ -573,6 +598,8 @@ export async function createBusinessReverseEngineeringArtifacts(
   const preAnalyzedCallSitesCompressed = Number(compactAstEvidence.preAnalyzedCallsOmitted ?? 0);
   const preAnalyzedCallCharactersOmitted = Number(compactAstEvidence.preAnalyzedCallCharactersOmitted ?? 0);
   const compactEntityEvidence = compactEntities(entities, summarizedCallLocations);
+  const unifiedEvidenceGraph = codeEvidenceGraph ?? buildCodeEvidenceGraph(entities, semanticGraph);
+  const compactUnifiedEvidenceGraph = compactCodeEvidenceGraph(unifiedEvidenceGraph);
   const preAnalyzedCallRelationsCompressed = Number(compactEntityEvidence.preAnalyzedCallRelationsOmitted ?? 0);
   const preAnalyzedCallRelationCharactersOmitted = Number(compactEntityEvidence.preAnalyzedCallRelationCharactersOmitted ?? 0);
   const analysisFingerprint = sha256(JSON.stringify({ inputFingerprints, sourceFileDigests }));
@@ -678,8 +705,7 @@ export async function createBusinessReverseEngineeringArtifacts(
       omittedFiles: Math.max(0, inventory.length - 2500),
     },
     ast: compactAstEvidence,
-    entityGraph: compactEntityEvidence,
-    semanticGraph: compactSemantic(semanticGraph),
+    codeEvidenceGraph: compactUnifiedEvidenceGraph,
     semanticPreAnalysis: compactSemanticPreAnalysis(semanticPreAnalysisRaw),
     preAnalysisCompression: { highConfidenceCallSitesSummarized: preAnalyzedCallSitesCompressed, callRelationsSummarized: preAnalyzedCallRelationsCompressed, approximateAstAndGraphCharactersRemoved: preAnalyzedCallCharactersOmitted + preAnalyzedCallRelationCharactersOmitted, estimatedAstAndGraphSummaryTokensRemoved: Math.ceil((preAnalyzedCallCharactersOmitted + preAnalyzedCallRelationCharactersOmitted) / 4), netPromptTokenSavingsMeasured: false, rawAstAndEntityArtifactsPreserved: true },
     legacyHazardAudit: compactLegacyHazards(legacyHazardsRaw),
@@ -731,7 +757,7 @@ export async function createBusinessReverseEngineeringArtifacts(
       "必须专门核对 inline comments、README、设计文档、接口文档、数据字典和 runbook 与当前源码中的入口、分支、字段、默认值、调用、副作用及异常处理是否一致。不要把注释或历史文档自动当作当前真值。",
       "历史系统中 comment/document lagging behind source 很常见，但也不能反过来假设源码一定正确。对每个具体不一致，BUSINESS_GAPS 必须同时给出文档/注释路径与行号、源码路径与行号，分别标记 documented 与 source-derived；若没有生产/测试证据，只能标记 conflict 或 unknown，不能直接裁定某一方正确。",
       "对已确认只是文档落后于当前稳定生产行为的情况，登记 documentation-drift candidate，提出需要更新的文档范围，但不要自动改写注释、README、接口契约或 runbook。代码缺陷与文档过期是不同问题，不能混在一起。",
-      "semanticPreAnalysis 是 economy model 对静态候选的辅助分类，不是生产观察或已确认业务事实；必须回看其引用的原始证据，不能将其直接提升为 observed/confirmed。只有带精确源码行引用且 high-confidence supported 的调用点，才从全局 AST 摘要中压缩为预分析摘要；完整 AST 与 EntityGraph 原始产物仍保留，函数级抽取也不依赖此压缩。",
+      "semanticPreAnalysis 是 economy model 对静态候选的辅助分类，不是生产观察或已确认业务事实；必须回看其引用的原始证据，不能将其直接提升为 observed/confirmed。只有带精确源码行引用且 high-confidence supported 的调用点，才从全局 AST 摘要中压缩为预分析摘要；AST 和实体关系原始数据仍用于确定性缓存、增量抽取与风险审计；主业务理解模型统一消费 CodeEvidenceGraph，不再分别拼装 EntityGraph 与 SemanticGraph。",
       "legacyHazardAudit 是独立静态规则生成的候选清单。未使用的静态符号、#if/#ifdef 分支、断链或 TODO 均不得直接认定为 dead code 或真实缺陷；必须考虑宏配置、编译变体、函数指针、注册表、反射、调度器和外部调用。",
       "businessItems 必须返回空数组；业务条目只来自前置 Business Function 独立抽取，并在确定性合并后写入最终产物。不要在此全局汇总阶段重新生成或覆盖函数级 businessItems。",
       "全局叙述输入中的函数单元与业务项可能被摘要裁剪；必须明确说明完整明细以 BUSINESS_FUNCTIONS.json 和 BUSINESS_TRACEABILITY.json 为准，不得把 omitted 当作不存在。",

@@ -8,6 +8,8 @@ import type { AppConfig } from "../src/config.js";
 import type { AgentProvider, TextGenerationRequest, TextGenerationResult } from "../src/agents/types.js";
 import type { AstSnapshot } from "../src/discovery/ast.js";
 import type { EntityGraph } from "../src/discovery/entity-graph.js";
+import { buildCodeEvidenceGraph } from "../src/discovery/evidence-graph.js";
+import type { CodeEvidenceGraph } from "../src/discovery/evidence-graph.js";
 import type { DiscoverySnapshot } from "../src/discovery/scanner.js";
 import { createBusinessReverseEngineeringArtifacts, verifyBusinessArtifacts } from "../src/modernization/business-reverse-engineering.js";
 import { initializeArtifactLayout, writeArtifact } from "../src/storage/artifacts.js";
@@ -54,10 +56,12 @@ function makeProvider(response: string, options: {
   batchSizes?: number[];
   graphEvidenceByUnit?: Array<{ id: string; evidence: string }>;
   functionSourcePathOverride?: string;
+  prompts?: string[];
 } = {}): AgentProvider {
   return {
     id: "tencent",
     async generateText(request: TextGenerationRequest): Promise<TextGenerationResult> {
+      options.prompts?.push(request.prompt);
       const isBatchExtraction = request.systemPrompt.includes("legacy-business-function-batch-extraction");
       if (isBatchExtraction && request.prompt.includes("批量上下文：")) {
         const marker = "批量上下文：";
@@ -282,10 +286,12 @@ test("生成五项 AS-IS 业务 artifacts，校验 Enhanced Markdown 和来源�
   const root = await mkdtemp(join(tmpdir(), "legacy-business-re-"));
   try {
     const snapshot = await prepareWorkspace(root);
-    const provider = makeProvider(makeJsonOutput());
+    const prompts: string[] = [];
+    const provider = makeProvider(makeJsonOutput(), { prompts });
     const config: AppConfig = { provider: "tencent", model: "test-model", timeoutMs: 10_000 };
+    const codeEvidenceGraph: CodeEvidenceGraph = buildCodeEvidenceGraph(makeEntities());
     const result = await createBusinessReverseEngineeringArtifacts(
-      root, snapshot, makeAst(), makeEntities(), provider, config,
+      root, snapshot, makeAst(), makeEntities(), provider, config, undefined, 3, codeEvidenceGraph,
     );
 
     assert.equal(Object.keys(result.artifacts).length, 5);
@@ -314,6 +320,13 @@ test("生成五项 AS-IS 业务 artifacts，校验 Enhanced Markdown 和来源�
     assert.equal(result.functionManifest.execution?.logicalModelRequests, 1);
     assert.equal(result.functionManifest.stats.units, 2);
     assert.equal(result.functionManifest.businessItems.length, 1);
+    const businessPrompt = prompts.find((prompt) => prompt.includes("证据包："));
+    assert.ok(businessPrompt);
+    const evidenceJson = businessPrompt.slice(businessPrompt.lastIndexOf("证据包：") + "证据包：".length).trim();
+    const evidencePack = JSON.parse(evidenceJson) as Record<string, unknown>;
+    assert.ok(evidencePack.codeEvidenceGraph);
+    assert.equal("entityGraph" in evidencePack, false);
+    assert.equal("semanticGraph" in evidencePack, false);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
