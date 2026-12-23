@@ -105,7 +105,7 @@ npm run dev -- semantic /path/to/repository
 
 第二步会自动读取 `.legacy-modernization/evidence/ast/cpp-clang-semantic.json`，将 Clang 确认的类继承和成员声明关系叠加到 SemanticGraph，并在 Coverage Ledger 的 `semanticGraph.externalEvidence["cpp-clang-semantic.json"]` 中记录已覆盖翻译单元及问题。
 
-该适配层只使用 Clang 报告中可验证的声明信息；现在会增加 virtual 调用点及其可能 override 集合。多个候选同时保留；缺少唯一静态接收者类型、方法签名或可见 override 时记录 unresolved。报告在 `virtualCalls` 中保存调用点，在 SemanticGraph 覆盖统计中记录 `virtualCalls`、`virtualCallCandidateEdges` 和 `unresolvedVirtualCalls`。候选集合不是运行时派发结果。宏条件、模板实例化、多个编译变体和跨翻译单元调用仍需单独分析。Clang 报告当前仍不强制绑定 Git revision，因此不能代替索引新鲜度核验。
+该适配层只使用 Clang 报告中可验证的声明信息；现在会增加 virtual 调用点及其可能 override 集合。多个候选同时保留；缺少唯一静态接收者类型、方法签名或可见 override 时记录 unresolved。报告在 `virtualCalls` 中保存调用点，在 SemanticGraph 覆盖统计中记录 `virtualCalls`、`virtualCallCandidateEdges` 和 `unresolvedVirtualCalls`。候选集合不是运行时派发结果。一个 Clang 报告可以同时包含多个翻译单元的声明与调用点，适配器会在报告范围内聚合基类/override 关系；但宏条件、模板实例化、多个编译变体、跨报告 ODR/重复定义与运行时对象类型仍需单独分析。Clang 报告当前仍不强制绑定 Git revision，因此不能代替索引新鲜度核验。
 
 ## 10. 模块导入绑定与跨文件调用解析
 

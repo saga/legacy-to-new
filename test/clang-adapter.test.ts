@@ -177,3 +177,64 @@ test("Clang 虚调用目标有多个 override 时不静默挑选", () => {
   });
   assert.deepEqual(ambiguousIssue.candidateTargets, ["BatchService::commit", "OnlineService::commit"]);
 });
+
+
+test("Clang 报告跨翻译单元聚合基类、override 和调用点", () => {
+  const result = adaptClangAnalysisReport({
+    schemaVersion: 1,
+    compiler: "clang++",
+    files: [
+      {
+        sourcePath: "src/base.cpp",
+        status: "passed",
+        declarations: [{
+          name: "BaseProcessor",
+          kind: "class",
+          line: 3,
+          bases: [],
+          members: [{
+            name: "process", kind: "CXXMethodDecl", type: "int ()",
+            access: "public", virtual: true, pure: true,
+          }],
+        }],
+      },
+      {
+        sourcePath: "src/derived.cpp",
+        status: "passed",
+        declarations: [{
+          name: "PaymentProcessor",
+          kind: "class",
+          line: 8,
+          bases: [{ type: "BaseProcessor", access: "public", virtual: false }],
+          members: [{
+            name: "process", kind: "CXXMethodDecl", type: "int ()",
+            access: "public", virtual: true, pure: false,
+          }],
+        }],
+      },
+      {
+        sourcePath: "src/flow.cpp",
+        status: "passed",
+        declarations: [],
+        virtualCalls: [{
+          method: "process",
+          receiverType: "BaseProcessor *",
+          signature: "int ()",
+          caller: "PaymentFlow::execute",
+          line: 22,
+        }],
+      },
+    ],
+  }, new Set(["src/base.cpp", "src/derived.cpp", "src/flow.cpp"]));
+
+  assert.deepEqual(result.coveredPaths, ["src/base.cpp", "src/derived.cpp", "src/flow.cpp"]);
+  assert.equal(result.virtualCalls, 1);
+  assert.equal(result.unresolvedVirtualCalls, 0);
+  const call = result.edges.find((edge) => edge.type === "calls");
+  assert.ok(call);
+  assert.equal(call.source.file, "src/flow.cpp");
+  assert.equal(call.target.file, "src/derived.cpp");
+  assert.equal(call.target.name, "PaymentProcessor::process");
+  assert.equal(call.resolution, "inferred");
+  assert.deepEqual(call.candidateTargets, ["PaymentProcessor::process"]);
+});
