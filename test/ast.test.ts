@@ -690,6 +690,10 @@ test("Python 子模块导入支持 dotted import、别名 from-list 与相对 fr
         binding.localName === "pkg" && binding.memberPath?.[0] === "sub")));
     assert.ok(mainAst.imports.some((item) => item.specifier === "pkg" &&
       item.moduleCandidates?.some((candidate) => candidate.specifier === "pkg.sub")));
+    assert.ok(mainAst.calls.some((call) => call.callee === "pkg.sub.execute"));
+    assert.ok(mainAst.calls.some((call) => call.callee === "worker.execute_nested"));
+    assert.ok(mainAst.calls.some((call) => call.callee === "short_sub.execute"));
+    assert.ok(mainAst.calls.some((call) => call.callee === "sibling.execute_sibling"));
 
     const graph = buildEntityGraph(snapshot, ast);
     const run = graph.entities.find((entity) =>

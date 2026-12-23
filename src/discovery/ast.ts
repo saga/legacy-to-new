@@ -567,7 +567,8 @@ function parseTags(
 
       const callCapture = match.captures.find((capture) => capture.name === "reference.call");
       if (callCapture && calls.length < MAX_AST_CALLS_PER_FILE) {
-        const callee = nameCapture.node.text.slice(0, 256);
+        // 优先保留调用节点 function 字段的完整限定表达式，避免 pkg.sub.call() 丢失 pkg.sub 前缀。
+        const callee = (callCapture.node.childForFieldName("function")?.text ?? nameCapture.node.text).slice(0, 256);
         const line = callCapture.node.startPosition.row + 1;
         const owner = enclosingOwner(callCapture.node, callCapture.node, true);
         const key = [callee, owner ?? "", line].join(":");
