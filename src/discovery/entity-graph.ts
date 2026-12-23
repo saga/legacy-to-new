@@ -489,7 +489,7 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
       const pythonNamedReExport = parsed.language === "python" && item.topLevel === true &&
         item.bindings?.some((binding) => binding.kind === "named") === true;
       const moduleKind = pythonNamedReExport ? "re-export" : item.kind;
-      const moduleBindings = item.bindings?.map((binding) => pythonNamedReExport && binding.kind === "named"
+      const moduleBindings = (item.bindings ?? []).map((binding) => pythonNamedReExport && binding.kind === "named"
         ? { ...binding, exportedName: binding.localName }
         : { ...binding });
       const resolvedPath = isCobolCopy
