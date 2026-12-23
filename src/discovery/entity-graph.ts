@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { dirname, posix } from "node:path";
 import type { AstExportBinding, AstModuleBinding, AstSnapshot } from "./ast.js";
+import { resolvePythonModulePath } from "../languages/python-modules.js";
 import type { DiscoverySnapshot, ScannedFile } from "./scanner.js";
 
 export interface KnowledgeEntity {
@@ -13,8 +14,8 @@ export interface KnowledgeEntity {
   provenance: { method: "ast" | "manifest" | "import-resolution"; confidence: "high" | "medium" };
   /** 文件实体保留模块公开导出，供跨分片合并后重新解析。 */
   moduleExports?: AstExportBinding[];
-  /** 源语言标记供 Python 等语言专属模块绑定策略使用。 */
-  moduleLanguage?: string;
+  /** 通用模块导出策略，由语言适配器归一化后供图解析器使用。 */
+  moduleExportPolicy?: "public" | "restricted" | "unknown";
 }
 export interface KnowledgeRelation {
   id: string;
@@ -72,35 +73,10 @@ function resolveRelativeImport(fromPath: string, specifier: string, paths: Set<s
   return undefined;
 }
 
-function resolvePythonImport(fromPath: string, specifier: string, paths: Set<string>): string | undefined {
-  if (!specifier) return undefined;
-
-  const relativeImport = /^(\.+)(.*)$/.exec(specifier);
-  let candidate: string;
-  if (relativeImport) {
-    const dotCount = relativeImport[1]!.length;
-    const moduleSuffix = relativeImport[2] ?? "";
-    // from . import name 的目标可能是包属性或子模块，必须读取 __init__.py 语义后才能安全绑定。
-    if (!moduleSuffix) return undefined;
-
-    let baseDirectory = posix.dirname(fromPath);
-    for (let level = 0; level < dotCount; level += 1) {
-      if (!paths.has(posix.join(baseDirectory, "__init__.py"))) return undefined;
-      if (level < dotCount - 1) baseDirectory = posix.dirname(baseDirectory);
-    }
-    candidate = posix.normalize(posix.join(baseDirectory, moduleSuffix.split(".").join("/")));
-  } else {
-    // 绝对导入按仓库根目录映射；不推断 sys.path、安装包或运行时路径配置。
-    candidate = specifier.split(".").join("/");
-  }
-
-  if (candidate === "." || candidate === ".." || candidate.startsWith("../") || candidate.startsWith("/")) {
-    return undefined;
-  }
-  for (const resolved of [candidate + ".py", candidate + ".pyi", posix.join(candidate, "__init__.py")]) {
-    if (paths.has(resolved)) return resolved;
-  }
-  return undefined;
+function resolveModulePath(language: string, fromPath: string, specifier: string, paths: Set<string>): string | undefined {
+  return language === "python"
+    ? resolvePythonModulePath(fromPath, specifier, paths)
+    : resolveRelativeImport(fromPath, specifier, paths);
 }
 
 function resolveQuotedInclude(fromPath: string, specifier: string, paths: Set<string>): string | undefined {
@@ -137,7 +113,6 @@ function resolveCallRelations(
     path: string;
     kind: string;
     bindings?: AstModuleBinding[];
-    language?: string;
   }
   const importsByPath = new Map<string, ModuleImport[]>();
   for (const relation of relations) {
@@ -151,7 +126,6 @@ function resolveCallRelations(
     values.push({
       path: toPath,
       kind: relation.evidence.moduleKind ?? "import",
-      ...(target?.moduleLanguage ? { language: target.moduleLanguage } : {}),
       ...(relation.evidence.moduleBindings ? { bindings: relation.evidence.moduleBindings } : {}),
     });
     importsByPath.set(fromPath, values);
@@ -176,9 +150,11 @@ function resolveCallRelations(
     return scopes;
   };
   const matches = (
-    path: string, callee: string, scopes: Set<string>, imported = false,
+    path: string, callee: string, scopes: Set<string>, imported = false, qualified = false,
   ): KnowledgeEntity[] => (symbolsByPath.get(path) ?? []).filter((symbol) => {
-    const simpleName = symbol.name.replace(/::/g, ".").split(".").at(-1) ?? symbol.name;
+    const normalizedName = symbol.name.replace(/::/g, ".");
+    const simpleName = normalizedName.split(".").at(-1) ?? normalizedName;
+    if (qualified) return normalizedName === callee || symbol.aliases.includes(callee);
     if (simpleName !== callee && !symbol.aliases.includes(callee)) return false;
     const owner = ownerOf(symbol.name);
     if (imported) return owner.length === 0;
@@ -198,31 +174,28 @@ function resolveCallRelations(
     const nextVisited = new Set(visited);
     nextVisited.add(key);
     const file = filesByPath.get(modulePath);
-    if (!file) return [];
+    if (!file || file.moduleExportPolicy === "unknown") return [];
+
     const exported = (file.moduleExports ?? []).filter((item) => item.exportedName === exportName);
-    // Python 的模块导出遵守静态 __all__ / 公开名称；显式 import 由调用点的 direct binding 分支单独处理。
-    if (file.moduleLanguage === "python" && !exported.length) return [];
-    const local = exported.flatMap((item) => matches(modulePath, item.localName, new Set(), true));
     const reExports = (importsByPath.get(modulePath) ?? []).filter((item) => item.kind === "re-export");
+    const starReExports = reExports.filter((item) =>
+      (item.bindings ?? []).some((binding) => binding.kind === "star"));
+    if (file.moduleExportPolicy === "restricted" && !exported.length) return [];
+    if (!exported.length && !starReExports.length) return [];
+
+    const local = exported.flatMap((item) => matches(modulePath, item.localName, new Set(), true));
     const explicitForwarded: KnowledgeEntity[] = [];
-    const starReExports: ModuleImport[] = [];
     for (const reExport of reExports) {
       for (const binding of reExport.bindings ?? []) {
-        if (binding.kind === "star") {
-          if (exportName !== "default") starReExports.push(reExport);
-          continue;
-        }
-        if (binding.kind === "namespace") continue;
+        if (binding.kind === "star" || binding.kind === "namespace") continue;
         if (binding.exportedName === exportName) {
-          if (reExport.language === "python") {
-            // Python 显式 from-import 可将下划线名称重新绑定为公开别名。
-            explicitForwarded.push(...matches(reExport.path, binding.importedName, new Set(), true));
-          }
-          explicitForwarded.push(...resolveExported(reExport.path, binding.importedName, nextVisited));
+          const target = binding.targetResolution === "declaration"
+            ? matches(reExport.path, binding.importedName, new Set(), true)
+            : resolveExported(reExport.path, binding.importedName, nextVisited);
+          explicitForwarded.push(...target);
         }
       }
     }
-    // ES Module 的显式导出优先于 export *；只有没有显式匹配时才合并 star re-export。
     const explicit = uniqueEntities([...local, ...explicitForwarded]);
     if (explicit.length) return explicit;
     const starForwarded = starReExports.flatMap((item) =>
@@ -263,40 +236,40 @@ function resolveCallRelations(
     const candidates: KnowledgeEntity[] = [];
     const strategies = new Set<string>();
     let attempted = false;
+    const calleeParts = callee.split(".");
+    const namespaceCall = calleeParts.length > 1;
+    const namespaceName = calleeParts[0]!;
+    const namespaceMembers = calleeParts.slice(1);
 
-    const namespaceCall = /^([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)$/.exec(callee);
     for (const item of imports) {
       if (item.bindings === undefined) continue;
       for (const binding of item.bindings) {
-        const hasReExportChain = (importsByPath.get(item.path) ?? []).some((nested) => nested.kind === "re-export");
-        if (namespaceCall && binding.kind === "namespace" && binding.localName === namespaceCall[1]) {
+        if (namespaceCall && binding.kind === "namespace" && binding.localName === namespaceName) {
+          const memberPath = binding.memberPath ?? [];
+          const matchesPath = memberPath.every((part, index) => namespaceMembers[index] === part);
+          const targetParts = namespaceMembers.slice(memberPath.length);
+          if (!matchesPath || targetParts.length === 0) continue;
           attempted = true;
-          if (item.language === "python") {
-            strategies.add("python-module-namespace-member");
-            candidates.push(...matches(item.path, namespaceCall[2]!, new Set(), true));
-            candidates.push(...resolveExported(item.path, namespaceCall[2]!));
+          const targetName = targetParts.join(".");
+          if (binding.targetResolution === "declaration") {
+            strategies.add("namespace-declaration-import");
+            candidates.push(...matches(item.path, targetName, new Set(), true, targetName.includes(".")));
           } else {
-            strategies.add(hasReExportChain ? "namespace-import-reexport-chain" : "namespace-import");
-            candidates.push(...resolveExported(item.path, namespaceCall[2]!));
+            strategies.add("namespace-export-import");
+            candidates.push(...resolveExported(item.path, targetName));
           }
-        } else if (namespaceCall && binding.kind === "named" && binding.localName === namespaceCall[1]) {
-          attempted = true;
-          strategies.add("namespace-reexport");
-          candidates.push(...resolveNamespaceMember(item.path, binding.importedName, namespaceCall[2]!));
         } else if (!namespaceCall && binding.kind === "star" && binding.localName === "*") {
           attempted = true;
-          strategies.add("python-star-import");
+          strategies.add("star-export-import");
           candidates.push(...resolveExported(item.path, callee));
         } else if (!namespaceCall && binding.kind !== "namespace" && binding.kind !== "star" &&
             binding.localName === callee) {
           attempted = true;
-          if (item.language === "python") {
-            strategies.add("python-from-import");
+          if (binding.targetResolution === "declaration") {
+            strategies.add("explicit-declaration-import");
             candidates.push(...matches(item.path, binding.importedName, new Set(), true));
-            candidates.push(...resolveExported(item.path, binding.importedName));
           } else {
-            strategies.add(hasReExportChain ? "named-import-reexport-chain" :
-              binding.kind === "default" ? "default-import" : "named-import");
+            strategies.add("named-export-import");
             candidates.push(...resolveExported(item.path, binding.importedName));
           }
         }
@@ -461,8 +434,8 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
     const sourceId = fileIds.get(parsed.path);
     if (!sourceId) continue;
     const sourceFile = entities.get(sourceId);
-    if (sourceFile) sourceFile.moduleLanguage = parsed.language;
     if (sourceFile && parsed.exports) sourceFile.moduleExports = parsed.exports.map((item) => ({ ...item }));
+    if (sourceFile && parsed.moduleExportPolicy) sourceFile.moduleExportPolicy = parsed.moduleExportPolicy;
     for (const symbol of parsed.symbols) {
       // A qualified name is not a unique identity in C++/Java and other overloaded languages.
       // Keep each declaration by source range; otherwise overloads silently overwrite one another.
@@ -486,19 +459,13 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
     for (const item of parsed.imports) {
       const isCobolCopy = parsed.language === "cobol" || item.kind === "copy";
       const isQuotedInclude = item.kind === "quoted-include";
-      const pythonNamedReExport = parsed.language === "python" && item.topLevel === true &&
-        item.bindings?.some((binding) => binding.kind === "named") === true;
-      const moduleKind = pythonNamedReExport ? "re-export" : item.kind;
-      const moduleBindings = (item.bindings ?? []).map((binding) => pythonNamedReExport && binding.kind === "named"
-        ? { ...binding, exportedName: binding.localName }
-        : { ...binding });
+      const moduleKind = item.kind;
+      const moduleBindings = (item.bindings ?? []).map((binding) => ({ ...binding }));
       const resolvedPath = isCobolCopy
         ? resolveCopybook(parsed.path, item.specifier, paths)
         : isQuotedInclude
           ? resolveQuotedInclude(parsed.path, item.specifier, paths)
-          : parsed.language === "python"
-            ? resolvePythonImport(parsed.path, item.specifier, paths)
-            : resolveRelativeImport(parsed.path, item.specifier, paths);
+          : resolveModulePath(parsed.language, parsed.path, item.specifier, paths);
       if (resolvedPath) {
         const targetId = ensureFileEntity(resolvedPath);
         if (targetId) addRelation({ id: stableId("rel", sourceId + ":imports:" + targetId + ":" + item.line),
@@ -546,6 +513,38 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
               : "External package, module, or system header was extracted from a source import; installation/linkage was not verified.",
           },
           confidence: unresolvedRelative || unresolvedCopybook || unresolvedQuoteInclude ? "low" : "medium" });
+      }
+      for (const candidate of item.moduleCandidates ?? []) {
+        const candidatePath = resolvePythonModulePath(parsed.path, candidate.specifier, paths);
+        if (!candidatePath) continue;
+        const packagePath = resolveModulePath(parsed.language, parsed.path, item.specifier, paths);
+        const packageAst = packagePath ? ast.files.find((file) => file.path === packagePath) : undefined;
+        const localMemberExists = packageAst?.symbols.some((symbol) =>
+          symbol.qualifiedName === symbol.name && symbol.name === candidate.binding.importedName) ||
+          packageAst?.imports.some((entry) => entry.moduleLevel && entry.bindings?.some((binding) =>
+            binding.kind === "named" && binding.localName === candidate.binding.importedName));
+        if (localMemberExists) continue;
+        const targetId = ensureFileEntity(candidatePath);
+        addRelation({
+          id: stableId("rel", sourceId + ":submodule-import:" + targetId + ":" + item.line + ":" + candidate.binding.localName),
+          source: sourceId,
+          target: targetId,
+          type: "imports",
+          evidence: {
+            path: parsed.path,
+            line: item.line,
+            resolution: "inferred",
+            detail: "from-list 对应的仓库子模块文件存在；Python 包属性优先级和运行时 from-list 副作用未执行。",
+            moduleBindings: [{ ...candidate.binding }],
+            moduleKind: "import",
+            resolver: {
+              id: "package-submodule-resolver",
+              version: "1.0.0",
+              strategy: "from-list-submodule-candidate",
+            },
+          },
+          confidence: "medium",
+        });
       }
     }
     for (const call of parsed.calls) {

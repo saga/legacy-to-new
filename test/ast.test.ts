@@ -576,3 +576,142 @@ test("Python 顶层 from-import 形成模块再导出链并遵守 __all__", asyn
   }
 });
 
+
+test("模块级 star-import 再导出遵守导出策略并阻断循环", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-star-reexports-"));
+  try {
+    await mkdir(join(root, "pkg"), { recursive: true });
+    await mkdir(join(root, "src"), { recursive: true });
+    await writeFile(join(root, "pkg", "__init__.py"), "");
+    await writeFile(join(root, "pkg", "base.py"), [
+      "__all__ = ['visible']",
+      "def visible(value):",
+      "    return value",
+      "def _hidden(value):",
+      "    return value",
+      "",
+    ].join("\n"));
+    await writeFile(join(root, "pkg", "api.py"), [
+      "from .base import *",
+      "",
+    ].join("\n"));
+    await writeFile(join(root, "pkg", "cycle_a.py"), [
+      "from .cycle_b import *",
+      "",
+    ].join("\n"));
+    await writeFile(join(root, "pkg", "cycle_b.py"), [
+      "from .cycle_a import *",
+      "",
+    ].join("\n"));
+    await writeFile(join(root, "src", "main.py"), [
+      "from pkg.api import *",
+      "from pkg.cycle_a import *",
+      "",
+      "def run(value):",
+      "    visible(value)",
+      "    _hidden(value)",
+      "    never_defined(value)",
+      "",
+    ].join("\n"));
+
+    const snapshot = await scanRepository(root);
+    const ast = await analyzeRepositoryAst(root, snapshot);
+    const api = ast.files.find((file) => file.path === "pkg/api.py");
+    assert.ok(api);
+    assert.equal(api.imports[0]?.kind, "re-export");
+    assert.equal(api.imports[0]?.bindings?.[0]?.kind, "star");
+    assert.equal(api.moduleExportPolicy, "public");
+
+    const graph = buildEntityGraph(snapshot, ast);
+    const run = graph.entities.find((entity) =>
+      entity.type === "symbol" && entity.name === "run" && entity.source?.path === "src/main.py");
+    const visible = graph.entities.find((entity) =>
+      entity.type === "symbol" && entity.name === "visible" && entity.source?.path === "pkg/base.py");
+    assert.ok(run && visible);
+    const calls = graph.relations.filter((relation) => relation.type === "calls" && relation.source === run.id);
+    assert.ok(calls.some((relation) => relation.target === visible.id && relation.evidence.resolution === "resolved"));
+    assert.equal(calls.some((relation) => relation.evidence.resolution === "resolved" &&
+      relation.target === graph.entities.find((entity) =>
+        entity.type === "symbol" && entity.name === "_hidden")?.id), false);
+    assert.ok(calls.some((relation) => relation.evidence.resolution === "unresolved" &&
+      relation.evidence.detail?.includes("not found") === true ||
+      relation.evidence.resolution === "unresolved"));
+    const cycleCall = calls.find((relation) => relation.evidence.path === "src/main.py" &&
+      relation.evidence.resolution === "unresolved" && relation.evidence.detail?.includes("cycle"));
+    assert.equal(cycleCall, undefined);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("Python 子模块导入支持 dotted import、别名 from-list 与相对 from-list", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-python-submodule-imports-"));
+  try {
+    await mkdir(join(root, "pkg", "nested"), { recursive: true });
+    await mkdir(join(root, "src"), { recursive: true });
+    await writeFile(join(root, "pkg", "__init__.py"), "");
+    await writeFile(join(root, "pkg", "sub.py"), [
+      "def execute(value):",
+      "    return value",
+      "",
+    ].join("\n"));
+    await writeFile(join(root, "pkg", "nested", "__init__.py"), "");
+    await writeFile(join(root, "pkg", "nested", "worker.py"), [
+      "def execute_nested(value):",
+      "    return value",
+      "",
+    ].join("\n"));
+    await writeFile(join(root, "src", "__init__.py"), "");
+    await writeFile(join(root, "src", "sibling.py"), [
+      "def execute_sibling(value):",
+      "    return value",
+      "",
+    ].join("\n"));
+    await writeFile(join(root, "src", "main.py"), [
+      "import pkg.sub",
+      "import pkg.nested.worker as worker",
+      "from pkg import sub as short_sub",
+      "from . import sibling",
+      "",
+      "def run(value):",
+      "    pkg.sub.execute(value)",
+      "    worker.execute_nested(value)",
+      "    short_sub.execute(value)",
+      "    sibling.execute_sibling(value)",
+      "",
+    ].join("\n"));
+
+    const snapshot = await scanRepository(root);
+    const ast = await analyzeRepositoryAst(root, snapshot);
+    const mainAst = ast.files.find((file) => file.path === "src/main.py");
+    assert.ok(mainAst);
+    assert.ok(mainAst.imports.some((item) => item.specifier === "pkg.sub" &&
+      item.bindings?.some((binding) => binding.kind === "namespace" &&
+        binding.localName === "pkg" && binding.memberPath?.[0] === "sub")));
+    assert.ok(mainAst.imports.some((item) => item.specifier === "pkg" &&
+      item.moduleCandidates?.some((candidate) => candidate.specifier === "pkg.sub")));
+
+    const graph = buildEntityGraph(snapshot, ast);
+    const run = graph.entities.find((entity) =>
+      entity.type === "symbol" && entity.name === "run" && entity.source?.path === "src/main.py");
+    const targets = [
+      graph.entities.find((entity) => entity.type === "symbol" && entity.name === "execute" &&
+        entity.source?.path === "pkg/sub.py"),
+      graph.entities.find((entity) => entity.type === "symbol" && entity.name === "execute_nested" &&
+        entity.source?.path === "pkg/nested/worker.py"),
+      graph.entities.find((entity) => entity.type === "symbol" && entity.name === "execute_sibling" &&
+        entity.source?.path === "src/sibling.py"),
+    ];
+    assert.ok(run && targets.every(Boolean));
+    const calls = graph.relations.filter((relation) => relation.type === "calls" && relation.source === run.id);
+    for (const target of targets) {
+      assert.ok(calls.some((relation) => relation.target === target!.id && relation.evidence.resolution === "resolved"));
+    }
+    assert.ok(graph.relations.some((relation) => relation.type === "imports" &&
+      relation.evidence.resolver?.id === "package-submodule-resolver" &&
+      relation.confidence === "medium"));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+

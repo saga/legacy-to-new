@@ -117,7 +117,7 @@ AST 对 JavaScript / TypeScript ES Module 保留模块绑定，而不只保存�
 - 同一公开名称存在多个定义时保留 ambiguous 与候选目标，不静默挑选 overload。
 - 文件节点保存导出表，导入关系保存绑定元数据；分片缓存合并后再执行关系解析。AST extractor 与 EntityGraph builder fingerprint 已同步升级，旧缓存会重建相应 AST / graph 产物。
 
-当前 JS / TS 强解析范围是仓库 inventory 中可解析的相对路径 ES Module。Python 支持仓库根目录下的直接模块路径：`from app.utils import normalize as clean`、`import app.utils as util` 和 `from app.utils import *`；也支持具有 `__init__.py` 包上下文的相对模块导入，如 `from .utils import normalize` 与 `from ..common import shared`。顶层显式命名 `from ... import ...` 会作为模块再导出关系参与跨文件解析，包括 `__init__.py` 中的别名导出；导出可见性遵守字面量 `__all__`，未声明时取公开顶层符号，显式命名导入仍可访问源模块中的下划线顶层符号。`from . import name` 因其目标可能是包属性或子模块而保持 unresolved；star-import 再导出、动态计算的 `__all__`、namespace package、`sys.path` 和已安装第三方包尚未解析。其他语言如 Java、Go、C# 等仍缺少同等的 imported/local/exported 绑定合同；已有同名启发式继续保持 inferred，不升级为 resolved。JS/TS 的 bare package specifier、`tsconfig` path mapping、条件导出、CommonJS `require` 与运行时 `import()` 也尚未实现。
+模块绑定由语言适配器生成统一的 import/export contract，EntityGraph 不按语言分叉调用解析，而是使用导出策略、声明查找权限、命名空间限定路径和再导出边。Python 适配器支持仓库绝对/相对导入、显式命名再导出、模块级 star-import 再导出、静态 `__all__`、dotted import 和 from-list 子模块候选；动态 `__all__` 保持不可解析，from-list 子模块边标记为 inferred，未执行 Python 包属性优先级或运行时导入副作用。namespace package、`sys.path` 和已安装第三方包仍不解析。
 
 ## 11. Resolver 来源、版本与置信度
 

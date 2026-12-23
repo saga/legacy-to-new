@@ -4,6 +4,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { getAvailableQueries, getWasmPath } from "tree-sitter-wasm";
 import { Language, Parser, Query, type Node as SyntaxNode } from "web-tree-sitter";
 import { getLanguageAdapter, languageAdapterRegistry } from "../languages/registry.js";
+import { parsePythonModuleExports, parsePythonModuleImport } from "../languages/python-modules.js";
 import type { DiscoverySnapshot, ScannedFile } from "./scanner.js";
 
 export interface AstSymbol {
@@ -20,16 +21,28 @@ export interface AstModuleBinding {
   importedName: string;
   localName: string;
   exportedName?: string;
+  /** 声明查找可绕过模块公开导出表；模块导入适配器负责提供此语义。 */
+  targetResolution?: "export" | "declaration";
+  /** 命名空间导入中，调用者访问该模块前还需经过的限定路径。 */
+  memberPath?: string[];
 }
+
+export interface AstModuleCandidateBinding {
+  specifier: string;
+  binding: AstModuleBinding;
+}
+
+export type AstModuleExportPolicy = "public" | "restricted" | "unknown";
 
 export interface AstImport {
   specifier: string;
   kind: string;
   line: number;
-  /** JavaScript / TypeScript / Python 的模块绑定；空数组表示副作用导入。 */
   bindings?: AstModuleBinding[];
-  /** Python 导入语句是否直接位于模块顶层；函数体和条件块中的导入不参与模块导出。 */
-  topLevel?: boolean;
+  /** 导入语句是否属于模块作用域；供语言适配器规范化再导出语义。 */
+  moduleLevel?: boolean;
+  /** 语法适配器识别出的潜在子模块导入；只有 inventory 命中后才创建图关系。 */
+  moduleCandidates?: AstModuleCandidateBinding[];
 }
 
 export interface AstExportBinding {
@@ -51,6 +64,7 @@ export interface AstFileResult {
   symbols: AstSymbol[];
   imports: AstImport[];
   exports?: AstExportBinding[];
+  moduleExportPolicy?: AstModuleExportPolicy;
   calls: AstCall[];
   diagnostics: string[];
 }
@@ -417,37 +431,6 @@ function parseExports(
   symbols: AstSymbol[],
   imports: AstImport[] = [],
 ): AstExportBinding[] {
-  if (grammar === "python") {
-    const hasAll = /^\s*__all__\s*=/m.test(source);
-    const allMatch = /^\s*__all__\s*=\s*(\[[\s\S]*?\]|\([\s\S]*?\))/m.exec(source);
-    const topLevelImports = imports.filter((item) => item.topLevel);
-    const importedNames = topLevelImports.flatMap((item) => item.bindings ?? [])
-      .filter((binding) => binding.kind === "named" && !binding.localName.startsWith("_"))
-      .map((binding) => binding.localName);
-    const exportedNames = hasAll
-      ? [...(allMatch?.[1] ?? "").matchAll(/["']([A-Za-z_]\w*)["']/g)].map((match) => match[1]!)
-      : [
-          ...symbols.filter((symbol) =>
-            symbol.qualifiedName === symbol.name && !symbol.name.startsWith("_"))
-            .map((symbol) => symbol.name),
-          ...importedNames,
-        ];
-    const allLine = hasAll
-      ? Math.max(1, source.slice(0, source.indexOf("__all__")).split(/\r?\n/).length)
-      : 1;
-    return [...new Set(exportedNames)].map((name) => {
-      const symbol = symbols.find((item) =>
-        item.qualifiedName === item.name && item.name === name);
-      const imported = topLevelImports.find((item) =>
-        item.bindings?.some((binding) => binding.kind === "named" && binding.localName === name));
-      return {
-        localName: name,
-        exportedName: name,
-        kind: "named" as const,
-        line: symbol?.startLine ?? imported?.line ?? allLine,
-      };
-    }).sort((left, right) => left.line - right.line || left.exportedName.localeCompare(right.exportedName));
-  }
   if (grammar !== "javascript" && grammar !== "typescript" && grammar !== "tsx") return [];
   const exports: AstExportBinding[] = [];
   const seen = new Set<string>();
@@ -604,35 +587,6 @@ function parseTags(
   return { symbols, calls, diagnostics };
 }
 
-function parsePythonModuleBindings(source: string, specifier: string): AstModuleBinding[] {
-  const fromImport = /^\s*from\s+([.\w]+)\s+import\s+([\s\S]+?)\s*$/m.exec(source);
-  if (fromImport?.[1] === specifier) {
-    const clause = (fromImport[2] ?? "").replace(/^\(|\)$/g, "").replace(/\)\s*$/, "");
-    return clause.split(",").flatMap((raw): AstModuleBinding[] => {
-      const entry = raw.trim().replace(/^type\s+/, "");
-      if (!entry) return [];
-      if (entry === "*") return [{ kind: "star" as const, importedName: "*", localName: "*" }];
-      const parts = entry.split(/\s+as\s+/);
-      const importedName = (parts[0] ?? "").trim();
-      const localName = (parts[1] ?? parts[0] ?? "").trim();
-      if (!/^[A-Za-z_]\w*$/.test(importedName) || !/^[A-Za-z_]\w*$/.test(localName)) return [];
-      return [{ kind: "named" as const, importedName, localName }];
-    });
-  }
-
-  const plainImport = /^\s*import\s+([^;\n]+)/m.exec(source);
-  if (!plainImport?.[1]) return [];
-  return plainImport[1].split(",").flatMap((raw): AstModuleBinding[] => {
-    const match = /^\s*([.\w]+)(?:\s+as\s+([A-Za-z_]\w*))?\s*$/.exec(raw);
-    if (match?.[1] !== specifier) return [];
-    const moduleName = match[1]!;
-    const localName = match[2] ?? moduleName.split(".")[0] ?? moduleName;
-    return /^[A-Za-z_]\w*$/.test(localName)
-      ? [{ kind: "namespace" as const, importedName: "*", localName }]
-      : [];
-  });
-}
-
 function parseImports(root: SyntaxNode, grammar: string): AstImport[] {
   const nodeTypes = IMPORT_NODE_TYPES[grammar];
   if (!nodeTypes) return [];
@@ -649,16 +603,23 @@ function parseImports(root: SyntaxNode, grammar: string): AstImport[] {
           : grammar === "c" || grammar === "cpp"
             ? (/^\s*#\s*include\s*"/.test(node.text) ? "quoted-include" : "system-include")
             : grammar === "cobol" ? "copy" : "import";
+        const moduleLevel = node.parent?.type === "module";
+        const pythonImport = grammar === "python"
+          ? parsePythonModuleImport(node.text, specifier, moduleLevel)
+          : undefined;
         const key = [specifier, kind, line].join(":");
         if (!seen.has(key)) {
           seen.add(key);
           imports.push({
-            specifier, kind, line,
+            specifier,
+            kind: pythonImport?.kind ?? kind,
+            line,
             ...(grammar === "javascript" || grammar === "typescript" || grammar === "tsx"
               ? { bindings: parseModuleBindings(node.text, node.type) ?? [] }
-              : grammar === "python" ? {
-                  bindings: parsePythonModuleBindings(node.text, specifier),
-                  topLevel: node.parent?.type === "module",
+              : pythonImport ? {
+                  bindings: pythonImport.bindings,
+                  moduleLevel: pythonImport.moduleLevel,
+                  ...(pythonImport.moduleCandidates.length ? { moduleCandidates: pythonImport.moduleCandidates } : {}),
                 } : {}),
           });
         }
@@ -720,7 +681,12 @@ function parseFile(filePath: string, grammar: string, source: string, bundle: Pa
       ...tags.diagnostics,
     ].slice(0, MAX_DIAGNOSTICS_PER_FILE);
     const imports = parseImports(root, grammar);
-    const exports = parseExports(root, grammar, source, tags.symbols, imports);
+    const pythonModule = grammar === "python"
+      ? parsePythonModuleExports(source, tags.symbols, imports)
+      : undefined;
+    const exports = pythonModule?.exports ?? parseExports(root, grammar, source, tags.symbols);
+    const moduleExportPolicy = pythonModule?.policy ??
+      (grammar === "javascript" || grammar === "typescript" || grammar === "tsx" ? "public" as const : undefined);
     const moduleSymbols = grammar === "javascript" || grammar === "typescript" || grammar === "tsx"
       ? addExportedVariableSymbols(root, tags.symbols, exports) : tags.symbols;
     const symbols = grammar === "cobol" ? extendCobolSymbolRanges(moduleSymbols, source) : moduleSymbols;
@@ -732,6 +698,7 @@ function parseFile(filePath: string, grammar: string, source: string, bundle: Pa
       symbols,
       imports,
       exports,
+      ...(moduleExportPolicy ? { moduleExportPolicy } : {}),
       calls: tags.calls,
       diagnostics,
     };
