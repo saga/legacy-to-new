@@ -2,14 +2,17 @@
 
 ## Visual diagrams
 
-- **[Current implementation architecture (HTML/SVG)](./legacy-to-new-current-architecture.html)** — current components, evidence pipeline, Business Function extraction, model routing, and governance boundaries.
-- **[Execution sequences (HTML/SVG)](./legacy-to-new-sequence-diagrams.html)** — shard analysis, Business Function incremental extraction, and Advisor multiple-eyes review.
-- **[Detailed architecture deep dives (HTML/SVG)](./legacy-to-new-detailed-architecture.html)** — five implementation-level views: repository discovery and CodeEvidenceGraph, Business Function extraction, Smart Function/provider routing, long-running task concurrency, and Advisor governance.
+以下 HTML/SVG 是历史可视化快照，保留用于查看当时的布局和执行过程，不再作为当前产物边界或持久化图模型的权威说明。
+
+- [当前架构与组件边界（Markdown）](./legacy-to-new-current-architecture.md) — 当前代码和数据流的权威说明。
+- **[Current implementation architecture（历史 HTML/SVG）](./legacy-to-new-current-architecture.html)** — 2026-12-21 的可视化快照；当前关系图持久化边界以 ADR-0020 为准。
+- **[Execution sequences（历史 HTML/SVG）](./legacy-to-new-sequence-diagrams.html)** — 2026-12-21 的时序快照；对应 Markdown 已标注历史状态。
+- **[Detailed architecture deep dives（历史 HTML/SVG）](./legacy-to-new-detailed-architecture.html)** — 实现级历史视图，尚未按 ADR-0020 重新生成。
 
 ## Detailed implementation notes
 
-- [Current architecture and component boundaries](./legacy-to-new-current-architecture.md)
 - [CLI and agent execution sequence details](./legacy-to-new-sequence-diagrams.md)
+- [ADR-0020：统一代码证据图是唯一持久化关系图](../adr/0020-single-persisted-code-evidence-graph.md)
 - [Diagram Design installation and authoring conventions](./diagram-design.md)
 
-The HTML/SVG files are the visual deliverables. The Markdown files remain the detailed textual source and implementation caveats.
+当前 Markdown 架构说明和 ADR 是事实来源；HTML/SVG 仅作为历史视觉参考。
