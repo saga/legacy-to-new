@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { AstExportBinding, AstModuleBinding, AstModuleExportPolicy } from "./ast.js";
 import type { EntityGraph, KnowledgeEntity, KnowledgeRelation } from "./entity-graph.js";
 import type { SemanticGraph, SemanticEdge, SemanticNode } from "../semantic/graph.js";
 
@@ -27,6 +28,9 @@ export interface EvidenceProvenance {
   artifact?: string;
   revision?: string;
   detail?: string;
+  resolver?: { id: string; version: string; strategy: string };
+  moduleBindings?: AstModuleBinding[];
+  moduleKind?: string;
   confidence: "high" | "medium" | "low";
   resolution: EvidenceResolution;
 }
@@ -38,6 +42,8 @@ export interface CodeEvidenceNode {
   aliases: string[];
   source?: { path: string; line?: number; endLine?: number };
   attributes?: Record<string, string | number | boolean>;
+  moduleExports?: AstExportBinding[];
+  moduleExportPolicy?: AstModuleExportPolicy;
   provenance: EvidenceProvenance[];
 }
 
@@ -140,19 +146,27 @@ function entityEdgeProvenance(edge: KnowledgeRelation): EvidenceProvenance {
     path: edge.evidence.path,
     ...(edge.evidence.line ? { line: edge.evidence.line } : {}),
     ...(detail ? { detail } : {}),
+    ...(edge.evidence.resolver ? { resolver: edge.evidence.resolver } : {}),
+    ...(edge.evidence.moduleBindings ? { moduleBindings: edge.evidence.moduleBindings } : {}),
+    ...(edge.evidence.moduleKind ? { moduleKind: edge.evidence.moduleKind } : {}),
     confidence: edge.confidence,
     resolution: resolution === "ambiguous" ? "ambiguous" : resolution,
   };
 }
 function semanticProvenance(edge: SemanticEdge): EvidenceProvenance {
   const kind = edge.evidence.kind;
-  const evidenceClass: EvidenceClass = kind === "runtime" ? "RUNTIME_OBSERVED"
-    : kind === "compiler" || kind === "lsp" ? "RESOLVED"
-    : kind === "static-pattern" ? "INFERRED" : "EXTRACTED";
-  const resolution: EvidenceResolution = kind === "runtime" ? "observed"
+  const inferredResolution: EvidenceResolution = kind === "runtime" ? "observed"
     : kind === "compiler" || kind === "lsp" ? "resolved"
     : kind === "static-pattern" ? "inferred"
     : edge.type === "calls" ? "syntactic" : "inferred";
+  const resolution = edge.evidence.resolution ?? inferredResolution;
+  const evidenceClass: EvidenceClass = resolution === "unresolved" || resolution === "ambiguous" ? "UNKNOWN"
+    : resolution === "observed" ? "RUNTIME_OBSERVED"
+    : resolution === "resolved" ? "RESOLVED"
+    : resolution === "inferred" ? "INFERRED"
+    : kind === "runtime" ? "RUNTIME_OBSERVED"
+    : kind === "compiler" || kind === "lsp" ? "RESOLVED"
+    : kind === "static-pattern" ? "INFERRED" : "EXTRACTED";
   return {
     source: "semantic-graph", evidenceClass, parserOrProducer: kind,
     ...(edge.evidence.path ? { path: edge.evidence.path } : {}),
@@ -160,6 +174,7 @@ function semanticProvenance(edge: SemanticEdge): EvidenceProvenance {
     ...(edge.evidence.artifact ? { artifact: edge.evidence.artifact } : {}),
     ...(edge.evidence.revision ? { revision: edge.evidence.revision } : {}),
     ...(edge.evidence.detail ? { detail: edge.evidence.detail } : {}),
+    ...(edge.evidence.resolver ? { resolver: edge.evidence.resolver } : {}),
     confidence: edge.confidence, resolution,
   };
 }
@@ -171,18 +186,29 @@ export function buildCodeEvidenceGraph(entityGraph: EntityGraph, semanticGraph?:
 
   const addNode = (kind: EvidenceNodeKind, name: string, path: string | undefined,
     provenance: EvidenceProvenance, aliases: string[] = [],
-    source?: CodeEvidenceNode["source"], attributes?: CodeEvidenceNode["attributes"]): string => {
+    source?: CodeEvidenceNode["source"], attributes?: CodeEvidenceNode["attributes"],
+    moduleMetadata?: Pick<CodeEvidenceNode, "moduleExports" | "moduleExportPolicy">): string => {
     const key = nodeKey(kind, name, path);
     const id = hashId("evidence_node", key);
     const previous = nodes.get(id);
     const mergedSource = source ?? previous?.source;
     const provenanceList = previous?.provenance ?? [];
     if (!provenanceList.some((item) => JSON.stringify(item) === JSON.stringify(provenance))) provenanceList.push(provenance);
+    const moduleExports = [...(previous?.moduleExports ?? [])];
+    for (const exported of moduleMetadata?.moduleExports ?? []) {
+      if (!moduleExports.some((item) => JSON.stringify(item) === JSON.stringify(exported))) moduleExports.push(exported);
+    }
+    const moduleExportPolicy = previous?.moduleExportPolicy === undefined
+      ? moduleMetadata?.moduleExportPolicy
+      : moduleMetadata?.moduleExportPolicy === undefined || previous.moduleExportPolicy === moduleMetadata.moduleExportPolicy
+        ? previous.moduleExportPolicy : "unknown";
     nodes.set(id, {
       id, kind, name: previous?.name ?? name,
       aliases: [...new Set([...(previous?.aliases ?? []), ...aliases])].sort(),
       ...(mergedSource ? { source: mergedSource } : {}),
       ...(attributes ?? previous?.attributes ? { attributes: { ...(previous?.attributes ?? {}), ...(attributes ?? {}) } } : {}),
+      ...(moduleExports.length ? { moduleExports } : {}),
+      ...(moduleExportPolicy !== undefined ? { moduleExportPolicy } : {}),
       provenance: provenanceList,
     });
     return id;
@@ -209,7 +235,10 @@ export function buildCodeEvidenceGraph(entityGraph: EntityGraph, semanticGraph?:
     const id = addNode(kind, entity.name, entity.source?.path, entityProvenance(entity), entity.aliases,
       entity.source ? { path: entity.source.path, ...(entity.source.startLine ? { line: entity.source.startLine } : {}),
         ...(entity.source.endLine ? { endLine: entity.source.endLine } : {}) } : undefined,
-      { description: entity.description });
+      { description: entity.description }, {
+        ...(entity.moduleExports ? { moduleExports: entity.moduleExports } : {}),
+        ...(entity.moduleExportPolicy ? { moduleExportPolicy: entity.moduleExportPolicy } : {}),
+      });
     entityIds.set(entity.id, id);
   }
   for (const edge of entityGraph.relations) {
@@ -233,7 +262,8 @@ export function buildCodeEvidenceGraph(entityGraph: EntityGraph, semanticGraph?:
     }
     for (const edge of semanticGraph.edges) {
       const source = semanticIds.get(edge.source), target = semanticIds.get(edge.target);
-      if (source && target) addEdge(source, target, relationType(edge.type), semanticProvenance(edge));
+      if (source && target) addEdge(source, target, relationType(edge.type), semanticProvenance(edge),
+        (edge.evidence.candidateTargets ?? []).map((id) => semanticIds.get(id)).filter((id): id is string => Boolean(id)));
     }
   }
 

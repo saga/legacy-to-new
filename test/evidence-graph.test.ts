@@ -178,3 +178,68 @@ test("missing COBOL copybook references remain UNKNOWN in the unified graph", ()
   assert.equal(node?.provenance[0]?.evidenceClass, "UNKNOWN");
   assert.equal(node?.provenance[0]?.resolution, "unresolved");
 });
+
+
+test("Evidence Graph 保留模块导出、导入绑定和 resolver 证据", () => {
+  const binding = {
+    kind: "named" as const,
+    importedName: "publicRun",
+    localName: "run",
+    exportedName: "publicRun",
+    targetResolution: "export" as const,
+    memberPath: ["api"],
+  };
+  const exported = { localName: "runImpl", exportedName: "publicRun", kind: "named" as const, line: 7 };
+  const resolver = { id: "module-binding-resolver", version: "2", strategy: "explicit-export-table" };
+  const extendedEntities: EntityGraph = {
+    ...entities,
+    entities: [...entities.entities, {
+      id: "module-file", type: "file", name: "src/lib.ts", aliases: [], description: "public module",
+      source: { path: "src/lib.ts", parser: "tree-sitter" },
+      provenance: { method: "ast", confidence: "high" },
+      moduleExports: [exported],
+      moduleExportPolicy: "public",
+    }],
+    relations: [...entities.relations, {
+      id: "module-import", source: "f1", target: "module-file", type: "imports",
+      evidence: {
+        path: "src/main.ts", line: 4, resolution: "resolved",
+        moduleBindings: [binding], moduleKind: "typescript", resolver,
+      },
+      confidence: "high",
+    }],
+    stats: { ...entities.stats, entities: entities.stats.entities + 1, relations: entities.stats.relations + 1 },
+  };
+  const semanticTarget = {
+    id: "semantic-target", kind: "symbol" as const, name: "target", repositoryId: "repo",
+    source: { path: "src/target.ts", line: 1 },
+  };
+  const extendedSemantic: SemanticGraph = {
+    ...semantic,
+    nodes: [...semantic.nodes, semanticTarget],
+    edges: [...semantic.edges, {
+      id: "unresolved-compiler-call", source: "sf", target: "semantic-target", type: "calls",
+      evidence: { kind: "compiler", resolution: "unresolved", resolver, candidateTargets: ["semantic-target"] },
+      confidence: "low",
+    }],
+  };
+
+  const graph = buildCodeEvidenceGraph(extendedEntities, extendedSemantic);
+  const moduleNode = graph.nodes.find((node) => node.name === "src/lib.ts");
+  assert.deepEqual(moduleNode?.moduleExports, [exported]);
+  assert.equal(moduleNode?.moduleExportPolicy, "public");
+
+  const importEdge = graph.edges.find((edge) => edge.provenance.some((item) => item.moduleKind === "typescript"));
+  assert.ok(importEdge);
+  assert.deepEqual(importEdge.provenance[0]?.moduleBindings, [binding]);
+  assert.equal(importEdge.provenance[0]?.moduleKind, "typescript");
+  assert.deepEqual(importEdge.provenance[0]?.resolver, resolver);
+
+  const compilerEdge = graph.edges.find((edge) => edge.provenance.some((item) => item.parserOrProducer === "compiler"));
+  assert.ok(compilerEdge);
+  const compilerProvenance = compilerEdge.provenance.find((item) => item.parserOrProducer === "compiler");
+  assert.equal(compilerProvenance?.resolution, "unresolved");
+  assert.equal(compilerProvenance?.evidenceClass, "UNKNOWN");
+  assert.deepEqual(compilerProvenance?.resolver, resolver);
+  assert.deepEqual(compilerEdge.candidateTargetIds, [moduleNode?.id, graph.nodes.find((node) => node.name === "target")?.id].filter(Boolean).slice(1));
+});
