@@ -890,7 +890,7 @@ export async function createAssessment(
       languageCounts: astPack.languageCounts, unsupportedExtensions: astPack.unsupportedExtensions,
     }, 3_000),
     evidenceSection("entity graph summary", {
-      generator: evidenceGraph.generator, stats: entities.stats, truncated: graphPack.truncated,
+      generator: evidenceGraph.generator, stats: evidenceGraph.coverage, truncated: graphPack.truncated,
     }, 2_000),
     evidenceSection("unified code evidence graph summary", evidenceGraphSummary(evidenceGraph), 4_000),
     ...businessSections,

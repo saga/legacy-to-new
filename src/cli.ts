@@ -587,7 +587,7 @@ async function runBusinessReverseEngineering(
   const state = await loadWorkspace(root);
   const snapshot = await readJsonArtifact<DiscoverySnapshot>(root, "discovery.json");
   const ast = await readJsonArtifact<AstSnapshot>(root, "ast.json");
-  const entities = await readJsonArtifact<EntityGraph>(root, "entities.json");
+  const evidenceGraph = await readJsonArtifact<CodeEvidenceGraph>(root, "code-evidence-graph.json");
   await assertDiscoveryFresh(root, snapshot);
   await assertApprovalFresh(state, "preflight-review", "PREFLIGHT.md");
   const semanticRaw = await readArtifact(root, "semantic-graph.json");
@@ -763,8 +763,6 @@ async function runAssessment(root: string, providerName?: string, model?: string
   await invalidateTasksFrom(state, "assessment",
     "评估重新生成，必须重新审阅评估并重新批准计划。",
     ["ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
-  const semanticText = await readArtifact(root, "semantic-graph.json");
-  const semanticGraph = semanticText ? JSON.parse(semanticText) as SemanticGraph : undefined;
   const assessmentSkill = await loadCapabilitySkill(APP_ROOT, step.skill);
   const config = loadConfig({
     ...(providerName ? { provider: providerName } : {}), ...(model ? { model } : {}),
@@ -783,16 +781,16 @@ async function runAssessment(root: string, providerName?: string, model?: string
       provider: synthesis.selection.provider, model: synthesis.selection.model,
       modelProfile: synthesis.selection.profile, modelSource: synthesis.selection.modelSource,
       inventoryFiles: snapshot.totalFiles,
-      inventoryTruncated: snapshot.truncated, astFiles: ast.analyzedFiles, graph: entities.stats });
+      inventoryTruncated: snapshot.truncated, astFiles: ast.analyzedFiles, graph: evidenceGraph.coverage });
     await logger.emit("stage.started", { stage: step.id, skill: step.skill,
       specialistCount: 4, maxParallelAgents: routing.maxParallelAgents });
     console.log("正在使用 " + synthesis.selection.provider + "/" +
       synthesis.selection.model + "，隔离专家子代理执行中...");
-    const result = await createAssessment(root, snapshot, ast, entities, workflow.body, assessmentSkill.body,
+    const result = await createAssessment(root, snapshot, ast, evidenceGraph, workflow.body, assessmentSkill.body,
       synthesis.provider, stageConfig, {
         resolveAgent, logger, maxParallelAgents: routing.maxParallelAgents,
         maxSummaryChars: routing.maxSummaryChars,
-        ...(semanticGraph ? { semanticGraph } : {}),
+
       });
     const artifact = ".legacy-modernization/ASSESSMENT.md";
     await writeWorkspaceArtifact(state, "ASSESSMENT.md", result);
@@ -910,7 +908,7 @@ async function runPlan(root: string, providerName?: string, model?: string, time
   const state = await loadWorkspace(root);
   const snapshot = await readJsonArtifact<DiscoverySnapshot>(root, "discovery.json");
   const ast = await readJsonArtifact<AstSnapshot>(root, "ast.json");
-  const entities = await readJsonArtifact<EntityGraph>(root, "entities.json");
+  const evidenceGraph = await readJsonArtifact<CodeEvidenceGraph>(root, "code-evidence-graph.json");
   await assertDiscoveryFresh(root, snapshot);
   await assertApprovalFresh(state, "assessment-review", "ASSESSMENT.md");
   await assertBusinessApprovalFresh(state, root);
@@ -919,8 +917,6 @@ async function runPlan(root: string, providerName?: string, model?: string, time
   await invalidateTasksFrom(state, "migration-planning",
     "迁移计划重新生成，必须重新审阅并批准。",
     ["MODERNIZATION_BRIEF.md"]);
-  const semanticText = await readArtifact(root, "semantic-graph.json");
-  const semanticGraph = semanticText ? JSON.parse(semanticText) as SemanticGraph : undefined;
   const assessment = await readArtifact(root, "ASSESSMENT.md");
   if (!assessment) throw new Error("评估产物不存在。");
   const planningSkill = await loadCapabilitySkill(APP_ROOT, step.skill);
@@ -941,16 +937,16 @@ async function runPlan(root: string, providerName?: string, model?: string, time
       provider: synthesis.selection.provider, model: synthesis.selection.model,
       modelProfile: synthesis.selection.profile, modelSource: synthesis.selection.modelSource,
       inventoryFiles: snapshot.totalFiles,
-      inventoryTruncated: snapshot.truncated, astFiles: ast.analyzedFiles, graph: entities.stats });
+      inventoryTruncated: snapshot.truncated, astFiles: ast.analyzedFiles, graph: evidenceGraph.coverage });
     await logger.emit("stage.started", { stage: step.id, skill: step.skill,
       specialistCount: 3, maxParallelAgents: routing.maxParallelAgents });
     console.log("正在使用 " + synthesis.selection.provider + "/" +
       synthesis.selection.model + "，隔离专家子代理执行中...");
-    const result = await createMigrationPlan(root, snapshot, ast, entities, assessment,
+    const result = await createMigrationPlan(root, snapshot, ast, evidenceGraph, assessment,
       workflow.body, planningSkill.body, synthesis.provider, stageConfig, {
         resolveAgent, logger, maxParallelAgents: routing.maxParallelAgents,
         maxSummaryChars: routing.maxSummaryChars,
-        ...(semanticGraph ? { semanticGraph } : {}),
+
       });
     const artifact = ".legacy-modernization/MODERNIZATION_BRIEF.md";
     await writeWorkspaceArtifact(state, "MODERNIZATION_BRIEF.md", result);

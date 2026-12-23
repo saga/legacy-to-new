@@ -323,13 +323,16 @@ export function buildCodeEvidenceGraph(entityGraph: EntityGraph, semanticGraph?:
         repository: semanticGraph.repository,
         coverage: semanticGraph.coverage,
         platforms: semanticGraph.platforms,
-        unresolved: semanticGraph.unresolved.map((item) => ({
-          ...item,
-          ...(item.source && semanticIds.has(item.source) ? { sourceNodeId: semanticIds.get(item.source) } : {}),
-          ...(item.candidateTargets?.length ? {
-            candidateNodeIds: item.candidateTargets.map((id) => semanticIds.get(id)).filter((id): id is string => Boolean(id)),
-          } : {}),
-        })),
+        unresolved: semanticGraph.unresolved.map((item) => {
+          const sourceNodeId = item.source ? semanticIds.get(item.source) : undefined;
+          const candidateNodeIds = item.candidateTargets?.map((id) => semanticIds.get(id))
+            .filter((id): id is string => Boolean(id));
+          return {
+            ...item,
+            ...(sourceNodeId ? { sourceNodeId } : {}),
+            ...(item.candidateTargets?.length ? { candidateNodeIds: candidateNodeIds ?? [] } : {}),
+          };
+        }),
         cobolFindings: semanticGraph.cobolFindings,
         stats: semanticGraph.stats,
       },
