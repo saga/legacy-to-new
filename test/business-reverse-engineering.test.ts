@@ -8,7 +8,6 @@ import type { AppConfig } from "../src/config.js";
 import type { AgentProvider, TextGenerationRequest, TextGenerationResult } from "../src/agents/types.js";
 import type { AstSnapshot } from "../src/discovery/ast.js";
 import type { EntityGraph } from "../src/discovery/entity-graph.js";
-import type { CodeEvidenceGraph } from "../src/discovery/evidence-graph.js";
 import { buildCodeEvidenceGraph } from "../src/discovery/evidence-graph.js";
 import type { DiscoverySnapshot } from "../src/discovery/scanner.js";
 import { createBusinessReverseEngineeringArtifacts, verifyBusinessArtifacts } from "../src/modernization/business-reverse-engineering.js";
@@ -290,7 +289,6 @@ test("生成五项 AS-IS 业务 artifacts，校验 Enhanced Markdown 和来源�
     const prompts: string[] = [];
     const provider = makeProvider(makeJsonOutput(), { prompts });
     const config: AppConfig = { provider: "tencent", model: "test-model", timeoutMs: 10_000 };
-    const codeEvidenceGraph: CodeEvidenceGraph = buildCodeEvidenceGraph(makeEntities());
     const result = await createBusinessReverseEngineeringArtifacts(
       root, snapshot, makeAst(), provider, config,
     );
