@@ -29,7 +29,7 @@ test("JCL EXEC PROC 与裸 EXEC procname 绑定唯一仓库定义，缺失和重
     await writeFile(join(root, "jobs", "driver.jcl"), [
       "//BILLJOB JOB (ACCT),'BILLING'",
       "//STEP1 EXEC PAYPROC",
-      "//STEP2 EXEC PROC=REFUND",
+      "//STEP2 EXEC PROC=REFUND,MODE=FAST",
       "//STEP3 EXEC MISSINGP",
       "//STEP4 EXEC DUPROC",
       "",
@@ -78,6 +78,14 @@ test("JCL EXEC PROC 与裸 EXEC procname 绑定唯一仓库定义，缺失和重
     assert.ok(hasEdge(billJob.id, refundProc.id), "EXEC PROC= 应解析到唯一 PROC");
     assert.ok(hasEdge(payProc.id, paymentProgram.id), "PROC 定义中的 EXEC PGM 应保留");
     assert.ok(hasEdge(refundProc.id, refundProgram.id), "第二个 PROC 的执行步骤应保留");
+
+    const override = graph.unresolved.find((item) => item.category === "jcl-proc-parameter-override");
+    assert.ok(override);
+    assert.equal(override.resolution, "unresolved");
+    assert.equal(override.confidence, "low");
+    assert.equal(override.path, "jobs/driver.jcl");
+    assert.equal(override.line, 3);
+    assert.match(override.detail, /MODE=FAST/);
 
     const missing = graph.unresolved.find((item) => item.category === "jcl-proc-not-found");
     assert.ok(missing);

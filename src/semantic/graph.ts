@@ -643,10 +643,12 @@ export async function buildSemanticGraph(
 
   // 在分析调用点之前建立仓库级 PROC 定义索引；只收录当前扫描清单内可安全读取的 JCL 资产。
   const jclProcDefinitions = new Map<string, Array<{ path: string; line: number }>>();
+  const jclSourceCache = new Map<string, string>();
   for (const candidate of snapshot.files) {
     if (![".jcl", ".proc", ".prc"].includes(candidate.extension.toLowerCase())) continue;
     const source = await readLocalFile(candidate.path);
     if (source === undefined) continue;
+    jclSourceCache.set(candidate.path, source);
     for (const record of parseJclRecords(source)) {
       if (record.operation !== "PROC") continue;
       const key = record.name.toUpperCase();
@@ -670,7 +672,7 @@ export async function buildSemanticGraph(
     if (!semanticCandidate) continue;
 
     if (file.sizeBytes > 512 * 1024) { skippedOversizeFiles += 1; continue; }
-    const content = await readLocalFile(file.path);
+    const content = jclSourceCache.get(file.path) ?? await readLocalFile(file.path);
     if (content === undefined) {
       unresolved.push({ category: "source-unavailable", source: file.path,
         detail: "File could not be safely read or exceeded the semantic evidence size cap.", path: file.path });
@@ -1080,6 +1082,13 @@ export async function buildSemanticGraph(
                 detail: "JCL EXEC " + record.name + " PGM=" + program }, "high");
           } else if (proc) {
             const definitions = jclProcDefinitions.get(proc.toUpperCase()) ?? [];
+            const procOperand = explicitProc
+              ? operand.replace(/\bPROC\s*=\s*[A-Z0-9#$@.-]+\.?/i, "")
+              : operand.replace(/^\s*[A-Z0-9#$@-]{1,8}/, "");
+            const procOverrides = [...procOperand.matchAll(/\b([A-Z0-9#$@]+)\s*=\s*([^,\s]+)/gi)]
+              .filter((item) => item[1] && item[1].toUpperCase() !== "PROC")
+              .map((item) => ({ name: item[1]!.toUpperCase(), value: item[2] ?? "" }))
+              .sort((left, right) => left.name.localeCompare(right.name));
             if (definitions.length === 1) {
               const definition = definitions[0]!;
               const target = addNamedNode("job", proc, definition, { jclKind: "procedure" }, true);
@@ -1089,6 +1098,15 @@ export async function buildSemanticGraph(
                 detail: "JCL EXEC " + record.name + " 调用仓库内 PROC " + proc +
                   "，定义位置 " + definition.path + ":" + definition.line,
               }, "high");
+              if (procOverrides.length) unresolved.push({
+                category: "jcl-proc-parameter-override",
+                source: activeJob, path: file.path, line: record.line,
+                resolution: "unresolved", confidence: "low",
+                resolver: { id: "jcl-proc-resolution", version: "1.0.0", strategy: "proc-call-parameter-override-not-expanded" },
+                detail: "JCL EXEC " + record.name + " 对 PROC " + proc + " 提供参数覆盖：" +
+                  procOverrides.map((item) => item.name + "=" + item.value).join(", ") +
+                  "；当前只解析 PROC 身份，尚未把调用点参数覆盖传播到 PROC 内部步骤。",
+              });
             } else {
               unresolved.push({
                 category: definitions.length > 1 ? "ambiguous-jcl-proc" : "jcl-proc-not-found",

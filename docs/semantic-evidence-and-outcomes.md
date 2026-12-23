@@ -130,7 +130,7 @@ SemanticGraph 在解析各 JCL / PROC 文件前，会先对当前仓库 inventor
 
 - 只有仓库内恰好存在一个同名 PROC 定义时，才建立 job -> PROC 的 high-confidence invokes 关系；关系使用 jcl-proc-resolution@1.0.0，并保留定义文件位置。
 - PROC 文件内部的 EXEC PGM=... 继续形成 PROC -> program 关系，因此可以查询 JOB -> PROC -> PGM 的静态链。
-- 仓库内没有定义时记录 jcl-proc-not-found unresolved（可能来自外部 PROCLIB）；定义重复时记录 ambiguous-jcl-proc 并列出候选路径，不静默选择。
+- 仓库内没有定义时记录 jcl-proc-not-found unresolved（可能来自外部 PROCLIB）；定义重复时记录 ambiguous-jcl-proc 并列出候选路径，不静默选择。调用点传入 PROC 参数覆盖时，额外记录 jcl-proc-parameter-override unresolved，说明参数尚未传播到 PROC 内部步骤。
 - 这里的唯一性只针对当前扫描到的仓库文件，不代表 JES 搜索顺序、系统 PROCLIB、PROC override、SET 符号覆盖和运行时调度结果。
 
 当前不递归展开 PROC 参数覆盖、嵌套外部 PROCLIB、条件执行、JCL 转换器和调度产品日历，也不推断跨系统调度链。此项仍为 Partial，需用真实企业 JCL 作业库验证。
