@@ -685,7 +685,7 @@ test("统一代码证据图变化会使业务 manifest 失效", async () => {
     await verifyBusinessArtifacts(root);
     const changed = { ...codeGraph, nodes: [{ id: "tampered", kind: "file", name: "src/changed.cbl", aliases: [], provenance: [] }] };
     await writeArtifact(root, "code-evidence-graph.json", JSON.stringify(changed));
-    await assert.rejects(() => verifyBusinessArtifacts(root), /源码版本或关系图证据已变化|分析指纹/);
+    await assert.rejects(() => verifyBusinessArtifacts(root), /关系图证据已变化|分析指纹/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
