@@ -537,6 +537,7 @@ function syntaxDiagnostics(root: SyntaxNode): string[] {
 function parseTags(
   root: SyntaxNode,
   query: Query | undefined,
+  grammar: string,
 ): { symbols: AstSymbol[]; calls: AstCall[]; diagnostics: string[] } {
   const symbols: AstSymbol[] = [];
   const calls: AstCall[] = [];
@@ -567,8 +568,9 @@ function parseTags(
 
       const callCapture = match.captures.find((capture) => capture.name === "reference.call");
       if (callCapture && calls.length < MAX_AST_CALLS_PER_FILE) {
-        // 优先保留调用节点 function 字段的完整限定表达式，避免 pkg.sub.call() 丢失 pkg.sub 前缀。
-        const callee = (callCapture.node.childForFieldName("function")?.text ?? nameCapture.node.text).slice(0, 256);
+        // Python 链式 attribute 调用需要完整限定路径；其它语法继续使用原有 tags 捕获以保持兼容。
+        const calleeNode = grammar === "python" ? callCapture.node.childForFieldName("function") : undefined;
+        const callee = (calleeNode?.text ?? nameCapture.node.text).slice(0, 256);
         const line = callCapture.node.startPosition.row + 1;
         const owner = enclosingOwner(callCapture.node, callCapture.node, true);
         const key = [callee, owner ?? "", line].join(":");
@@ -675,7 +677,7 @@ function parseFile(filePath: string, grammar: string, source: string, bundle: Pa
   try {
     const root = tree.rootNode;
     const syntaxErrors = root.hasError ? syntaxDiagnostics(root) : [];
-    const tags = parseTags(root, bundle.query);
+    const tags = parseTags(root, bundle.query, grammar);
     const diagnostics = [
       ...syntaxErrors,
       ...(bundle.queryWarning ? [bundle.queryWarning] : []),
