@@ -486,7 +486,7 @@ export async function runShardedAnalysis(
   const codeEvidenceGraph = buildCodeEvidenceGraph(entities);
   await writeWorkspaceFile(root, "code-evidence-graph.json", JSON.stringify(codeEvidenceGraph, null, 2) + "\n");
   const semanticQueue = await writeSemanticAnalysisQueue(root, codeEvidenceGraph);
-  const coverageLedger = buildCoverageLedger(snapshot, mergedAst, entities);
+  const coverageLedger = buildCoverageLedger(snapshot, mergedAst, codeEvidenceGraph);
   await writeWorkspaceFile(root, "coverage-ledger.json", JSON.stringify(coverageLedger, null, 2) + "\n");
   await logger?.emit("shard.run.completed", {
     manifestHash, cacheHits, rebuiltShards, shardCount: shards.length,
