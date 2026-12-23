@@ -341,7 +341,6 @@ test("任一业务 artifact 被修改后，manifest 校验失败", async () => {
       root,
       snapshot,
       makeAst(),
-      makeEntities(),
       makeProvider(makeJsonOutput()),
       { provider: "tencent", model: "test-model", timeoutMs: 10_000 },
     );
@@ -471,7 +470,7 @@ test("Business Function review brief 与完整索引哈希绑定，修改后不�
   try {
     const snapshot = await prepareWorkspace(root);
     const result = await createBusinessReverseEngineeringArtifacts(
-      root, snapshot, makeAst(), makeEntities(), makeProvider(makeJsonOutput()),
+      root, snapshot, makeAst(), makeProvider(makeJsonOutput()),
       { provider: "tencent", model: "test-model", timeoutMs: 10_000 },
     );
     for (const [name, value] of Object.entries(result.artifacts)) await writeArtifact(root, name, value);
@@ -493,7 +492,7 @@ test("多个独立源码单元在单次模型请求中批量提取，并逐单�
     const functionCalls: string[] = [];
     const provider = makeProvider(makeJsonOutput(), { batchSizes, functionCalls });
     const result = await createBusinessReverseEngineeringArtifacts(
-      root, snapshot, makeAst(), makeEntities(), provider,
+      root, snapshot, makeAst(), provider,
       { provider: "tencent", model: "test-model", timeoutMs: 10_000 },
     );
     assert.equal(result.functionManifest.stats.generated, 2);
@@ -501,7 +500,7 @@ test("多个独立源码单元在单次模型请求中批量提取，并逐单�
     assert.equal(functionCalls.length, 2);
 
     await createBusinessReverseEngineeringArtifacts(
-      root, snapshot, makeAst(), makeEntities(), provider,
+      root, snapshot, makeAst(), provider,
       { provider: "tencent", model: "test-model", timeoutMs: 10_000 },
     );
     assert.deepEqual(batchSizes, [2], "二次运行应复用两个独立 unit checkpoint，不再发批量请求");
