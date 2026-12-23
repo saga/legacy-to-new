@@ -587,7 +587,7 @@ async function runBusinessReverseEngineering(
   const state = await loadWorkspace(root);
   const snapshot = await readJsonArtifact<DiscoverySnapshot>(root, "discovery.json");
   const ast = await readJsonArtifact<AstSnapshot>(root, "ast.json");
-  const evidenceGraph = await readJsonArtifact<CodeEvidenceGraph>(root, "code-evidence-graph.json");
+  const entities = await readJsonArtifact<EntityGraph>(root, "entities.json");
   await assertDiscoveryFresh(root, snapshot);
   await assertApprovalFresh(state, "preflight-review", "PREFLIGHT.md");
   const semanticRaw = await readArtifact(root, "semantic-graph.json");
@@ -755,7 +755,7 @@ async function runAssessment(root: string, providerName?: string, model?: string
   const state = await loadWorkspace(root);
   const snapshot = await readJsonArtifact<DiscoverySnapshot>(root, "discovery.json");
   const ast = await readJsonArtifact<AstSnapshot>(root, "ast.json");
-  const entities = await readJsonArtifact<EntityGraph>(root, "entities.json");
+  const evidenceGraph = await readJsonArtifact<CodeEvidenceGraph>(root, "code-evidence-graph.json");
   await assertDiscoveryFresh(root, snapshot);
   await assertApprovalFresh(state, "preflight-review", "PREFLIGHT.md");
   await assertBusinessApprovalFresh(state, root);
@@ -790,7 +790,6 @@ async function runAssessment(root: string, providerName?: string, model?: string
       synthesis.provider, stageConfig, {
         resolveAgent, logger, maxParallelAgents: routing.maxParallelAgents,
         maxSummaryChars: routing.maxSummaryChars,
-
       });
     const artifact = ".legacy-modernization/ASSESSMENT.md";
     await writeWorkspaceArtifact(state, "ASSESSMENT.md", result);
@@ -946,7 +945,6 @@ async function runPlan(root: string, providerName?: string, model?: string, time
       workflow.body, planningSkill.body, synthesis.provider, stageConfig, {
         resolveAgent, logger, maxParallelAgents: routing.maxParallelAgents,
         maxSummaryChars: routing.maxSummaryChars,
-
       });
     const artifact = ".legacy-modernization/MODERNIZATION_BRIEF.md";
     await writeWorkspaceArtifact(state, "MODERNIZATION_BRIEF.md", result);
