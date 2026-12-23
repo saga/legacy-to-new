@@ -146,7 +146,7 @@
 
 - [x] F-01：新增固定 C++ 函数指针与 TypeScript 回调夹具，并覆盖多类 Census 文件角色。
 - [x] F-02：新增关系 precision / recall / F1 纯函数及重复关系去重测试。
-- [~] F-03：当前评估固定夹具上的 Dynamic Resolver 输出；尚未完成 Tree-sitter / SCIP / Clang 多前端完整对照。
+- [~] F-03：新增共享 golden 关系的 Tree-sitter / SCIP JSON / Clang AST adapter precision / recall / F1 对照 fixture，并在 CI 执行；当前输入是 adapter contract fixture，尚未覆盖真实 Tree-sitter parser、SCIP indexer、Clang 编译命令和大型多语言仓库的端到端比较。
 - [x] F-04：新增评估脚本记录固定夹具耗时和 RSS 增量；该结果不是大型仓库容量基准。
 - [ ] F-05：比较加入 Explore 前后的 Agent 文件读取数、上下文 token、调用次数、回答正确率和人工修正量。
 - [ ] F-06：对 Economy Pre-analysis 采用固定语料 A/B；统计 Claim precision / recall、输入输出 token、请求数、失败数、人工复核量、总成本和总耗时。

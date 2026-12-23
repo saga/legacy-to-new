@@ -134,3 +134,8 @@ SemanticGraph 在解析各 JCL / PROC 文件前，会先对当前仓库 inventor
 - 这里的唯一性只针对当前扫描到的仓库文件，不代表 JES 搜索顺序、系统 PROCLIB、PROC override、SET 符号覆盖和运行时调度结果。
 
 当前不递归展开 PROC 参数覆盖、嵌套外部 PROCLIB、条件执行、JCL 转换器和调度产品日历，也不推断跨系统调度链。此项仍为 Partial，需用真实企业 JCL 作业库验证。
+## 13. 多前端关系质量对照 fixture
+
+执行 npm run evaluate:frontends 会对共享 golden 调用关系分别运行 Tree-sitter AST 关系、SCIP JSON adapter 和 Clang AST adapter，并输出每个前端的 precision / recall / F1、unresolved 数及进程内耗时/RSS 增量。相同 fixture 也由顶层测试覆盖，CI push 会执行该脚本。
+
+当前 fixture 是 adapter contract fixture：Tree-sitter AST、SCIP JSON 与 Clang 报告作为确定性输入，关系目标统一到方法叶名称后再对照。它不启动真实 Tree-sitter parser、SCIP indexer 或 Clang compiler，也不验证完整符号身份、真实解析召回、编译变体或大型仓库性能。fixture 的 F1=1 只说明这些 adapter 在该输入契约上的映射一致，不能推导为项目整体准确率。F-03 仍为 Partial，后续需要真实源码、真实索引和多翻译单元构建产物的端到端语料。

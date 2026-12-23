@@ -20,7 +20,8 @@
     "test:extended": "node --import tsx src/parsers/cobol/prepare.ts && node --import tsx --test test/extended/*.test.ts",
     "test:all": "npm run test && npm run test:extended",
     "verify:all": "npm run build && npm run test:all",
-    "evaluate:analysis": "node --import tsx scripts/evaluate-analysis-fixtures.ts"
+    "evaluate:analysis": "node --import tsx scripts/evaluate-analysis-fixtures.ts",
+    "evaluate:frontends": "node --import tsx scripts/evaluate-frontend-fixtures.ts"
   },
   "dependencies": {
     "@microsoft/copilot-sdk": "2.0.16",
