@@ -13,7 +13,7 @@ metadata:
 
 ## 必需输入
 
-- discovery.json、ast.json、entities.json、可选 semantic-graph.json、ProgramIR 和有限源码摘录。
+- discovery.json、ast.json、code-evidence-graph.json、ProgramIR 和有限源码摘录。EntityGraph / SemanticGraph 只作为上游内部构建模型，不是评估服务的独立输入。
 - BUSINESS_CONTEXT.md、BUSINESS_LOGIC.md、BUSINESS_TRACEABILITY.json、BUSINESS_SCENARIOS.md、BUSINESS_GAPS.md。
 - INTENT.md、PREFLIGHT.md，以及现有系统文档、数据定义、接口契约和测试证据。
 

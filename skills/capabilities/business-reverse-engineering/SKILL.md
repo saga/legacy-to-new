@@ -20,7 +20,7 @@ metadata:
 0. 在模型抽取前运行 deterministic legacy hazard audit，检查死代码候选、宏/条件编译、文档漂移、重复源码、共享数据与图关系热点。把 `LEGACY_HAZARDS.json` 当作候选证据，不能把它当作删除许可或业务事实。
 1. 固定仓库 / 系统版本、分析范围、模块边界和证据快照；记录未纳入的源码、外部系统和运行环境。
 2. 阅读 INTENT、PREFLIGHT、系统文档、接口契约、数据字典、运维资料和已有测试，形成初始业务上下文；文档陈述不得直接当作当前实现事实。
-3. 结合 discovery、AST、EntityGraph、SemanticGraph、ProgramIR 及可用的编译器 / LSP / 运行时证据定位入口、调用链、数据读写、作业、消息、文件交换和外部副作用。
+3. 结合 discovery、AST、CodeEvidenceGraph、ProgramIR 及其 provenance / resolver / resolution / confidence，以及可用的编译器 / LSP / 运行时证据定位入口、调用链、数据读写、作业、消息、文件交换和外部副作用。EntityGraph / SemanticGraph 是内部构建模型，不作为独立业务输入。
 4. 按业务能力、交易 / 作业族、数据边界和模块分片。每个分片同时检查调用方、被调用方、数据定义、配置、测试和跨模块依赖；不得只读取孤立函数或单个文件。
 5. 调用业务规则抽取方法，识别流程、校验、计算、状态变化、权限、排序、重试、幂等、日期边界、数值精度、空值、异常、提交 / 回滚和恢复语义。
 6. 将业务描述与实现证据双向关联：既要找到每项业务规则的实现证据，也要识别没有业务映射的代码、数据对象和外部调用。
@@ -69,7 +69,7 @@ metadata:
 这是机器可读的追踪与覆盖登记。至少关联：
 - 业务能力、流程、规则、计算、状态、实体和场景的稳定 ID；
 - 源文件、symbol、行范围、语言及源码修订版本；
-- ProgramIR / EntityGraph / SemanticGraph 中的实体或关系 ID（可用时）；
+- CodeEvidenceGraph 节点/边 ID、原始来源 record ID 和来源位置；ProgramIR 中的结构 ID（可用时）；
 - Copybook、表、字段、SQL、API、消息、文件、JCL / Job、配置和外部契约；
 - 现有测试、基线样例和可获得的运行时证据；
 - 覆盖状态、证据类型、置信度 / Claim 状态和未解析原因。

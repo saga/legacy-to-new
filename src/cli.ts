@@ -165,7 +165,7 @@ function printHelp(): void {
     "  npm run dev -- shard <仓库路径>          初始化并完成清点、分片 AST 和关系图",
     "  npm run dev -- graph neighbors|impact <仓库> <节点 ID> [--direction incoming|outgoing|both] [--max-depth N]",
     "  npm run dev -- graph path <仓库> <起点 ID> <终点 ID> [--max-depth N] 查找最短证据路径",
-    "  npm run dev -- coverage <仓库路径> [--files] 查看 inventory / AST / graph / SemanticGraph 覆盖率与缺口",
+    "  npm run dev -- coverage <仓库路径> [--files] 查看 inventory / AST / CodeEvidenceGraph semantic 覆盖率与缺口",
     "  npm run dev -- migrate <仓库路径>        显式升级现有工作区到当前工作流版本",
     "  npm run dev -- semantic <仓库路径>       可选：叠加编译器、LSP、运行时和主机系统证据",
     "  npm run dev -- cpp-semantic <仓库路径> <翻译单元.cpp...> [--compilation-database 路径] [--clang clang++] [--command-index N] 运行 Clang 语义解析",

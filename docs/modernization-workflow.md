@@ -42,7 +42,7 @@ npm run dev -- migrate /path/to/repository
 
 迁移会追加新任务，并使旧评估、计划及下游审批失效。
 
-可选的 `graph` 命令用于对统一证据图执行有界邻居、影响范围和最短路径查询。`semantic` 命令会导入编译器、LSP、OpenTelemetry 和跨仓库证据，构建 SemanticGraph，并更新 CodeEvidenceGraph 与 semantic queue。Business 阶段只有在显式配置 economy model 时，才会对 unresolved / ambiguous / inferred / syntactic 候选运行前置语义分类。COBOL / Copybook 使用项目自有 Tree-sitter WASM 语法；JCL、BMS、CSD、PSB、DBD 等仍主要由平台语义证据层处理，并在覆盖报告中标记未解析源码。
+可选的 `graph` 命令用于对统一证据图执行有界邻居、影响范围和最短路径查询。`semantic` 命令会在内存中构建 SemanticGraph，将编译器、LSP、OpenTelemetry 和跨仓库证据合并到 `code-evidence-graph.json` 的 `semantic` 区域，并更新 Coverage Ledger 与 Semantic Queue；不会单独写入 `semantic-graph.json`。Business 阶段只有在显式配置 economy model 时，才会对 unresolved / ambiguous / inferred / syntactic 候选运行前置语义分类。COBOL / Copybook 使用项目自有 Tree-sitter WASM 语法；JCL、BMS、CSD、PSB、DBD 等仍主要由平台语义证据层处理，并在覆盖报告中标记未解析源码。
 
 ## 3. 阶段与门禁
 
@@ -76,10 +76,9 @@ CLI 已接入业务、风险、不确定性与 Advisor 门禁：business 生成�
 - `BUSINESS_FUNCTIONS.json`：函数/过程/模块级 Claim 明细、稳定业务 ID、输入指纹、checkpoint 状态、复用统计，以及删除/重命名和 AST 未解析候选；它是五项业务 artifacts 的支持性索引，不替代五项交付物。
 - `BUSINESS_FUNCTIONS_REVIEW.md`：绑定完整函数索引 SHA-256 的有界审查摘要，作为 Advisor business review 的输入；人工审批仍校验完整索引。
 - `shards/business-functions/`：每个 Business Function 的独立结构化抽取结果和上一轮单元清单。成功单元可在任务失败后复用；仅输入指纹变化的单元重新调用模型。
-- `discovery.json`、`ast.json`、`entities.json`：确定性清点、AST 和 EntityGraph。
-- `code-evidence-graph.json`：统一实体身份、关系、provenance 和有界查询索引。
+- `discovery.json`、`ast.json`、`entities.json`：确定性清点、AST 和 discover/shard 内部 EntityGraph 中间模型。
+- `code-evidence-graph.json`：下游唯一持久化关系图，包含统一实体身份、关系、provenance、resolver、原始来源 ID、有界查询索引及可选 `semantic` 补充区域。
 - `semantic-queue.json` 与 `semantic-preanalysis.json`：候选队列与（显式配置 economy profile 时）受引用校验的分类结果。
-- `code-evidence-graph.json`：下游唯一完整关系图；semantic 区域嵌入编译器/LSP/运行时/主机语义证据、未解析记录、平台候选、COBOL findings 与覆盖元数据。
 - `ASSESSMENT.md`、`MODERNIZATION_BRIEF.md`：评估和计划产物。
 - `RISK_REGISTER.json`、`UNCERTAINTY_REGISTER.json`、`AUDIT_TRAIL.jsonl`：风险、不确定性和人工处置审计。
 - `advisor-reviews/`：各阶段多视角独立审查、处置和追加审批历史。
