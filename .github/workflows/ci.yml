@@ -29,6 +29,6 @@ jobs:
           ref: 59cc6c2fd7ebd7ef7925cad552a01a4b8b6e4d5e
           path: .tmp/carddemo
       - name: 构建并测试
-        run: npm run verify && npm run evaluate:frontends && node dist/cli.js --help
+        run: npm run verify && npm run evaluate:analysis && npm run evaluate:frontends && node dist/cli.js --help
         env:
           CARDDEMO_REPOSITORY: .tmp/carddemo
