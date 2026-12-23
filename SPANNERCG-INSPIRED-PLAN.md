@@ -92,7 +92,7 @@
 目标：参考 SpannerCG 的多策略 Resolution 架构，解决当前静态调用图中可明确识别的动态关系缺口。
 
 - [x] C-01：已定义 `DynamicResolver` / `DynamicResolverContext` 契约和默认 resolver registry；分析入口接受调用方注入策略列表，函数指针与 callback 策略分别带独立 ID / version。
-- [~] C-02：已支持 C/C++ 文件内函数指针初始化 / 赋值的候选绑定；尚未覆盖跨函数别名与复杂控制流。
+- [~] C-02：函数指针绑定已按 AST 函数作用域隔离，同名局部变量不会跨函数污染；仍未覆盖块级遮蔽、跨函数别名、字段/容器别名和复杂控制流。
 - [x] C-03：已识别 C/C++ 文件内函数指针唯一赋值与间接调用，并保留 medium-confidence inferred 候选及歧义状态。
 - [~] C-04：Clang 报告已保留基类、virtual / pure 成员声明和 virtual 调用点，并生成报告内可见的 override 候选集合；模板实例化、跨翻译单元层次与运行时对象类型解析仍未完成。
 - [~] C-05：已为相对路径 JavaScript / TypeScript ES Module 记录 named/default/namespace import、alias、local export、named/star/namespace re-export 和导出可见性；跨 re-export 链可保留 overload 歧义。Python、Java、Go、C# 等语言的导入绑定、CommonJS、bare package、`tsconfig` path mapping、条件导出及动态 import 仍需各语言适配器。

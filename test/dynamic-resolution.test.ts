@@ -98,3 +98,34 @@ test("DynamicResolver 可由调用方注入，统一入口会附加来源与版�
   assert.equal(result.unresolved[0]?.resolverVersion, "2.3.0");
   assert.equal(result.unresolved[0]?.strategy, "callback-registration");
 });
+
+
+test("不同函数中的同名局部函数指针按 AST 作用域分别解析", () => {
+  const source = [
+    "void persistOrder(int value) {}",
+    "void persistAudit(int value) {}",
+    "void dispatchOrder() {",
+    "  void (*handler)(int) = &persistOrder;",
+    "  handler(1);",
+    "}",
+    "void dispatchAudit() {",
+    "  void (*handler)(int) = &persistAudit;",
+    "  handler(2);",
+    "}",
+  ].join("\n");
+  const ast = parsedFile("scoped-pointers.cpp", [
+    { name: "persistOrder", kind: "function", qualifiedName: "persistOrder", startLine: 1, endLine: 1 },
+    { name: "persistAudit", kind: "function", qualifiedName: "persistAudit", startLine: 2, endLine: 2 },
+    { name: "dispatchOrder", kind: "function", qualifiedName: "dispatchOrder", startLine: 3, endLine: 6 },
+    { name: "dispatchAudit", kind: "function", qualifiedName: "dispatchAudit", startLine: 7, endLine: 10 },
+  ]);
+  const result = analyzeDynamicRelations("scoped-pointers.cpp", source, ast);
+  assert.equal(result.relations.length, 2);
+  assert.equal(result.unresolved.length, 0);
+  const byCaller = new Map(result.relations.map((item) => [item.caller?.name, item.target.name]));
+  assert.equal(byCaller.get("dispatchOrder"), "persistOrder");
+  assert.equal(byCaller.get("dispatchAudit"), "persistAudit");
+  assert.ok(result.relations.every((item) =>
+    item.resolution === "inferred" && item.confidence === "medium" &&
+    item.resolverId === "function-pointer-static"));
+});
