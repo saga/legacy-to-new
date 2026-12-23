@@ -4,7 +4,7 @@
 
 `entities.json` 是由 Tree-sitter 和文件清单生成的确定性图。calls 关系会保留语法调用点，并进行有限的保守绑定：同文件且词法作用域兼容的唯一符号目标标记 resolved；直接导入文件中的唯一名称匹配标记 inferred；多目标标记 ambiguous 并保留候选 ID；其余为 unresolved。该过程不是完整语言服务器或编译器语义分析。
 
-`semantic-graph.json` 是独立证据叠加层。每条边保留证据来源、位置、版本和置信度，不会覆盖原始 AST 图。两层图还会合并为 `code-evidence-graph.json`，作为统一查询视图；它保留原始来源，不取代原始图。
+SemanticGraph 是 semantic builder 的内存中间模型，不再单独持久化。命令完成后，所有语义节点、边、unresolved、platforms、COBOL findings、coverage/statistics 都合并到 `code-evidence-graph.json` 的 `semantic` 区域；统一图保留原始来源记录 ID、来源、位置、版本、resolution 和 confidence。
 
 对尚无 imported/local/exported 绑定模型的语言，直接导入文件中的同名匹配继续保持 inferred；JavaScript / TypeScript 相对路径 ES Module 则按显式导入别名、公开导出和 re-export 链解析，具体范围见第 10 节。
 

@@ -49,7 +49,7 @@ COBOL / Copybook 已接入项目自有 Tree-sitter WASM 语法（语法源码为
 |---|---|
 | `npm run dev -- shard <仓库>` | 默认入口：清点、分片、AST 和依赖图 |
 | `npm run dev -- graph neighbors|impact <仓库> <节点 ID>` | 查询统一证据图的有界邻居或影响范围 |
-| `npm run dev -- coverage <仓库> [--files]` | 查看同一份 inventory / AST / EntityGraph / SemanticGraph coverage ledger；`--files` 展开逐文件状态 |
+| `npm run dev -- coverage <仓库> [--files]` | 查看同一份 inventory / AST / CodeEvidenceGraph semantic coverage ledger；`--files` 展开逐文件状态 |
 | `npm run dev -- graph path <仓库> <起点 ID> <终点 ID>` | 查询有界最短证据路径，并返回搜索预算 / 截断状态 |
 | `npm run dev -- semantic <仓库>` | 构建可选语义证据图，并合并统一证据图 |
 | `npm run dev -- cpp-semantic <仓库> <翻译单元.cpp...>` | 使用 compile_commands.json 执行 Clang C++ 语义解析 |
@@ -83,7 +83,7 @@ npm run dev -- semantic "$REPOSITORY"
 
 适配器只读取 JSON 导出，不读取原始 Protobuf `.scip`；仅在仓库内存在唯一目标定义时生成 compiler 关系，未覆盖、外部符号和歧义目标保留为 unresolved。只有 SCIP revision 与当前 Git HEAD 可验证一致时，覆盖文件才取得调用 / 符号引用关系的 authority，并抑制同文件较弱的语法 / 模式猜测；revision 不一致时拒绝导入索引关系，revision 缺失或仓库 revision 不可用时只作附加证据、不取得 authority。
 
-C++ 项目可先运行 `npm run dev -- cpp-semantic <仓库路径> <翻译单元.cpp...>`，再运行 `semantic`。Clang AST 报告中的继承和成员声明会作为 compiler 证据进入 SemanticGraph；对可绑定到 virtual 方法声明的调用点，工具会按当前报告中的类层次输出可能的 override 候选集合，使用 medium confidence，并在多候选时保留歧义。这仍不证明运行时对象类型、实际派发目标或跨翻译单元完整调用图。
+C++ 项目可先运行 `npm run dev -- cpp-semantic <仓库路径> <翻译单元.cpp...>`，再运行 `semantic`。Clang AST 报告中的继承和成员声明会作为 compiler 证据写入 CodeEvidenceGraph 的 `semantic` 区域；对可绑定到 virtual 方法声明的调用点，工具会按当前报告中的类层次输出可能的 override 候选集合，使用 medium confidence，并在多候选时保留歧义。这仍不证明运行时对象类型、实际派发目标或跨翻译单元完整调用图。
 
 运行固定夹具的关系 precision / recall / F1、耗时和 RSS 评估：
 
@@ -109,9 +109,9 @@ npm run evaluate:analysis
 
 ## 统一代码证据图与 Economy 预分析
 
-`shard` 会在 EntityGraph 与可选 SemanticGraph 之上生成项目内 CodeEvidenceGraph，支持节点/路径索引、受限邻居和最短路径查询。语法调用点会尝试做保守绑定：同文件、词法作用域唯一目标可以标记为 resolved；相对路径 JavaScript / TypeScript ES Module 支持 named/default/namespace import、别名、re-export 链和公开导出可见性；模块绑定由语言适配器规范化为统一的 import/export contract；通用 EntityGraph 根据导出策略、声明查找权限、命名空间限定路径和再导出边绑定调用。Python 适配器支持静态 `__all__`、模块级 star-import 再导出、包相对导入、`import package.submodule`、`import package.submodule as alias`、`from package import submodule` 与 `from . import submodule` 的仓库子模块候选。动态 `__all__`、namespace package、`sys.path` 和已安装第三方包仍不解析；JS/TS bare package、tsconfig path mapping、CommonJS require、条件导出和运行时 import() 也未支持。C/C++ 双引号 include 会按包含文件目录查找；扫描器识别 `.c/.cc/.cpp/.cxx/.C`、`.h/.hh/.hpp/.hxx/.H`、`.ipp/.tpp/.inl` 和 `.cppm/.ixx`。系统头文件、宏、跨函数指针别名和虚派发仍需要编译器或更强证据；当前对文件内唯一函数指针赋值和常见回调注册只生成带置信度的静态候选。COBOL `CALL identifier` 也会尝试绑定调用点之前同文件唯一的 `MOVE` 字面量赋值；多个候选、未声明字段或未知数据来源继续 unresolved。所有 SemanticGraph 边统一记录 resolver ID、版本、策略、resolution 和 confidence；运行时 observed 只用于 OpenTelemetry 轨迹，静态关系不能升级成运行时事实。详见 [语义证据契约](docs/semantic-evidence-and-outcomes.md)。
+`shard` 会先生成内部 EntityGraph，再生成持久化 CodeEvidenceGraph；`semantic` 将编译器、LSP、OpenTelemetry 和跨仓库证据合并进同一份 CodeEvidenceGraph 的 `semantic` 区域，不单独持久化 SemanticGraph。统一图支持节点/路径索引、受限邻居和最短路径查询。语法调用点会尝试做保守绑定：同文件、词法作用域唯一目标可以标记为 resolved；相对路径 JavaScript / TypeScript ES Module 支持 named/default/namespace import、别名、re-export 链和公开导出可见性；模块绑定由语言适配器规范化为统一的 import/export contract；通用 EntityGraph 根据导出策略、声明查找权限、命名空间限定路径和再导出边绑定调用。Python 适配器支持静态 `__all__`、模块级 star-import 再导出、包相对导入、`import package.submodule`、`import package.submodule as alias`、`from package import submodule` 与 `from . import submodule` 的仓库子模块候选。动态 `__all__`、namespace package、`sys.path` 和已安装第三方包仍不解析；JS/TS bare package、tsconfig path mapping、CommonJS require、条件导出和运行时 import() 也未支持。C/C++ 双引号 include 会按包含文件目录查找；扫描器识别 `.c/.cc/.cpp/.cxx/.C`、`.h/.hh/.hpp/.hxx/.H`、`.ipp/.tpp/.inl` 和 `.cppm/.ixx`。系统头文件、宏、跨函数指针别名和虚派发仍需要编译器或更强证据；当前对文件内唯一函数指针赋值和常见回调注册只生成带置信度的静态候选。COBOL `CALL identifier` 也会尝试绑定调用点之前同文件唯一的 `MOVE` 字面量赋值；多个候选、未声明字段或未知数据来源继续 unresolved。所有 SemanticGraph 边统一记录 resolver ID、版本、策略、resolution 和 confidence；运行时 observed 只用于 OpenTelemetry 轨迹，静态关系不能升级成运行时事实。详见 [语义证据契约](docs/semantic-evidence-and-outcomes.md)。
 
-每次 `shard` 都会生成 `coverage-ledger.json`，记录文件 inventory、AST 每文件状态、EntityGraph 关系解析状态、排除/截断原因及当前语义缺口；`semantic` 执行后会在同一账本上追加 SemanticGraph 覆盖信息。可通过 `npm run dev -- coverage <仓库>` 查看摘要，追加 `--files` 可查看逐文件状态。静态分析会把 unresolved、ambiguous、inferred 和语法调用点整理成有界 evidence packets。只有 `.legacy-modernization/agent-routing.json` 或相应 `<PROVIDER>_MODEL_ECONOMY` 明确配置低成本模型后，Business 阶段才会调用 Economy 预分析；未配置时不会自动调用主模型。模型结果只能作为待复核候选，不能自动确认业务事实。详见 [ADR-0018](docs/adr/0018-deterministic-code-evidence-graph-and-economy-preanalysis.md) 和 [静态分析 Action List](docs/static-analysis-graph-action-list.md)。
+每次 `shard` 都会生成 `coverage-ledger.json`，记录文件 inventory、AST 每文件状态、统一图关系解析状态、排除/截断原因及当前语义缺口；`semantic` 执行后会在同一账本上追加 CodeEvidenceGraph `semantic` 区域的覆盖信息。可通过 `npm run dev -- coverage <仓库>` 查看摘要，追加 `--files` 可查看逐文件状态。静态分析会把 unresolved、ambiguous、inferred 和语法调用点整理成有界 evidence packets。只有 `.legacy-modernization/agent-routing.json` 或相应 `<PROVIDER>_MODEL_ECONOMY` 明确配置低成本模型后，Business 阶段才会调用 Economy 预分析；未配置时不会自动调用主模型。模型结果只能作为待复核候选，不能自动确认业务事实。详见 [ADR-0018](docs/adr/0018-deterministic-code-evidence-graph-and-economy-preanalysis.md)、[ADR-0020](docs/adr/0020-single-persisted-code-evidence-graph.md) 和 [静态分析 Action List](docs/static-analysis-graph-action-list.md)。
 
 ## 验证
 

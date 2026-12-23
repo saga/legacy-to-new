@@ -28,3 +28,4 @@
 | [ADR-0018](0018-deterministic-code-evidence-graph-and-economy-preanalysis.md) | 确定性代码证据图、分片图缓存与 Economy 语义预分析 | 已接受 |
 
 | [ADR-0019](0019-smart-func-shared-provider-and-context.md) | SmartFunc 复用项目 Provider 配置、文件 / 图片上下文和结构化输出门禁 | 已接受 |
+| [ADR-0020](0020-single-persisted-code-evidence-graph.md) | CodeEvidenceGraph 是唯一持久化关系图；SemanticGraph 仅作为内存构建模型 | 已接受 |
