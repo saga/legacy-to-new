@@ -75,7 +75,7 @@ function resolveRelativeImport(fromPath: string, specifier: string, paths: Set<s
 function resolvePythonImport(fromPath: string, specifier: string, paths: Set<string>): string | undefined {
   if (!specifier) return undefined;
 
-  const relativeImport = /^(\\.+)(.*)$/.exec(specifier);
+  const relativeImport = /^(\.+)(.*)$/.exec(specifier);
   let candidate: string;
   if (relativeImport) {
     const dotCount = relativeImport[1]!.length;
