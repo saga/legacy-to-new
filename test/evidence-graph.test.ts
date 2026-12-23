@@ -327,3 +327,26 @@ test("统一图 provenance 保留 EntityGraph 与 SemanticGraph 的原始记录 
   assert.ok(entityCall?.provenance.some((item) => item.source === "entity-graph" && item.sourceRecordId === "r2"));
   assert.ok(semanticRead?.provenance.some((item) => item.source === "semantic-graph" && item.sourceRecordId === "se1"));
 });
+
+
+test("固定图夹具的统一关系图构建结果稳定且覆盖统计可复现", () => {
+  const first = buildCodeEvidenceGraph(entities, semantic);
+  const second = buildCodeEvidenceGraph(entities, semantic);
+  assert.deepEqual(first, second);
+  assert.deepEqual(first.coverage, {
+    entityGraphNodes: 3,
+    entityGraphEdges: 2,
+    semanticGraphNodes: 2,
+    semanticGraphEdges: 1,
+    semanticUnresolved: 1,
+    semanticPlatforms: 1,
+    semanticCobolFindings: 1,
+    mergedNodes: 4,
+    mergedEdges: 3,
+    unresolvedEdges: 0,
+    syntacticEdges: 0,
+  });
+  assert.deepEqual(first.nodes.map((node) => node.id), [...first.nodes.map((node) => node.id)].sort());
+  assert.deepEqual(first.edges.map((edge) => edge.id), [...first.edges.map((edge) => edge.id)].sort());
+  assert.equal(first.semantic?.unresolved[0]?.sourceNodeId, first.nodes.find((node) => node.name === "src/main.ts")?.id);
+});
