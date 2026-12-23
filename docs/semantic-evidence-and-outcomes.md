@@ -44,7 +44,7 @@ COBOL 规则候选只保留 88 条件名、01/77 记录级数据项、条件分�
 
 这些模式不是完整语言解析器。动态分派、宏、存储过程内部、注入资源名称、JCL PROC 展开、调度日历、COPY REPLACING、COBOL 复杂/跨程序数据流和业务规则真值均无法据此确认。
 
-COBOL `CALL identifier` 新增受限值解析：仅在同一源码文件 Procedure Division 中，接受调用点之前可见的 `MOVE` 字面量赋值，并要求标识符在当前程序数据声明中唯一。唯一目标形成 medium-confidence `invokes` 候选；多种字面量赋值产生 `ambiguous-dynamic-cobol-call`；未声明、未知来源、跨程序或无法证明的目标保留 unresolved。该结果使用 `cobol-dynamic-call@1.0.0`，SemanticGraph 中记录 `resolver`、`resolution`、源码位置和歧义候选目标。当前不分析分支可达性、重定义存储、COPY/REPLACING、复杂表达式、CALL 参数 / 返回传播或运行时执行，因此这不是完整 COBOL 数据流解析。
+COBOL `CALL identifier` 新增受限值解析：仅在同一源码文件 Procedure Division 中，接受调用点之前可见的 `MOVE` 字面量和简单标识符到标识符传播，并要求调用标识符在当前程序数据声明中唯一。直线语句按顺序覆盖先前值；IF/EVALUATE 作用域中的赋值合并可能值，多个候选形成 `ambiguous-dynamic-cobol-call`；未知来源、未声明字段或复杂 MOVE 表达式保留 unresolved。唯一目标形成 medium-confidence `invokes` 候选。该结果使用 `cobol-dynamic-call@1.0.0`，SemanticGraph 中记录 `resolver`、`resolution`、源码位置和歧义候选目标。当前只用 IF/EVALUATE 的保守范围合并近似分支，不建完整 CFG，也不分析循环可达性、重定义存储、COPY/REPLACING、复合表达式、CALL 参数/返回传播或运行时执行，因此这不是完整 COBOL 数据流解析。
 
 COBOL 已接入项目自有 Tree-sitter WASM 语法；JCL / BMS / CSD / DDL / DCL / PSB / DBD 等仍通过语义证据层和未解析源码清单提供线索。AST 覆盖为 0 时，`shards/portfolio.json` 的 `coverage.unparsedSourceFiles` 会记录未解析源码数量与扩展名；主机仓库应执行 `semantic` 获取静态线索。
 

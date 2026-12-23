@@ -23,8 +23,8 @@ function stripCobolSourceLine(raw: string): string | undefined {
 }
 
 /**
- * 只解析同一源码文件、CALL 之前可见的 MOVE 字面量赋值。
- * 多个可能值、未知来源、分支和跨程序数据流均保留为歧义或未解析。
+ * 只解析同一源码文件、CALL 之前可见的 MOVE 字面量与简单标识符传播。
+ * 直线赋值按顺序覆盖；条件分支合并可能值，未知来源和复杂表达式保留为未解析。
  */
 export function analyzeCobolDynamicCalls(
   content: string,
@@ -35,6 +35,7 @@ export function analyzeCobolDynamicCalls(
   const lines = content.split(/\r?\n/);
   let inProcedureDivision = false;
   let inExecBlock = false;
+  let conditionalDepth = 0;
 
   for (const [index, raw] of lines.entries()) {
     const statement = stripCobolSourceLine(raw);
@@ -46,6 +47,11 @@ export function analyzeCobolDynamicCalls(
     }
     if (!inProcedureDivision) continue;
 
+    if (/^\s*END-(?:IF|EVALUATE)\b/i.test(statement)) {
+      conditionalDepth = Math.max(0, conditionalDepth - 1);
+    }
+    if (/^\s*(?:IF|EVALUATE)\b/i.test(statement)) conditionalDepth += 1;
+
     if (/\bEXEC\s+(?:SQL|CICS|DLI)\b/i.test(statement)) inExecBlock = true;
     const insideExecBlock = inExecBlock;
     if (/\bEND-EXEC\b/i.test(statement)) inExecBlock = false;
@@ -56,21 +62,22 @@ export function analyzeCobolDynamicCalls(
       const source = move[1].trim();
       const literal = /^(['"])([A-Z0-9#$@-]+)\1$/i.exec(source)?.[2]?.toUpperCase();
       const sourceIdentifier = /^([A-Z][A-Z0-9-]*)$/i.exec(source)?.[1]?.toUpperCase();
+      const inherited = sourceIdentifier
+        ? new Set(valuesByIdentifier.get(sourceIdentifier) ?? ["?"])
+        : undefined;
+      const incoming = literal ? new Set([literal]) : inherited ?? new Set(["?"]);
       const targets = move[2].replace(/\.$/, "").trim().split(/\s+/)
         .map((name) => name.toUpperCase())
         .filter((name) => /^[A-Z][A-Z0-9-]*$/.test(name));
       for (const target of targets) {
-        const current = valuesByIdentifier.get(target) ?? new Set<string>();
-        if (literal) {
-          current.add(literal);
-        } else if (sourceIdentifier) {
-          const inherited = valuesByIdentifier.get(sourceIdentifier);
-          if (inherited?.size) for (const value of inherited) current.add(value);
-          else current.add("?");
+        if (conditionalDepth > 0) {
+          const merged = new Set(valuesByIdentifier.get(target) ?? []);
+          for (const value of incoming) merged.add(value);
+          valuesByIdentifier.set(target, merged);
         } else {
-          current.add("?");
+          // 直线语句具有顺序语义：后续 MOVE 覆盖此前值，而不是制造伪歧义。
+          valuesByIdentifier.set(target, new Set(incoming));
         }
-        valuesByIdentifier.set(target, current);
       }
       continue;
     }
@@ -104,7 +111,7 @@ export function analyzeCobolDynamicCalls(
       resolverId: COBOL_DYNAMIC_CALL_RESOLVER_ID,
       resolverVersion: COBOL_DYNAMIC_CALL_RESOLVER_VERSION,
       line, variable, status: "resolved", confidence: "medium", targets: values,
-      detail: "CALL 标识符唯一绑定到此前同文件 MOVE 字面量；仍未证明控制流可达或运行时实际执行。",
+      detail: "CALL 标识符唯一绑定到此前同文件 MOVE 字面量；仍未证明复杂分支、存储重定义或运行时实际执行。",
     });
   }
 
