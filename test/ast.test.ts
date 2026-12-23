@@ -706,7 +706,14 @@ test("Python 子模块导入支持 dotted import、别名 from-list 与相对 fr
     const calls = graph.relations.filter((relation) => relation.type === "calls" && relation.source === run.id);
     for (const target of targets) {
       assert.ok(calls.some((relation) => relation.target === target!.id && relation.evidence.resolution === "resolved"),
-        "未解析子模块目标：" + target!.source?.path + "；调用：" + calls.map((relation) => relation.evidence.detail).join(" | "));
+        "未解析子模块目标：" + target!.source?.path +
+        "；调用：" + calls.map((relation) =>
+          (graph.entities.find((entity) => entity.id === relation.target)?.name ?? relation.target) +
+          " => " + (relation.evidence.detail ?? "")).join(" | ") +
+        "；导入：" + graph.relations.filter((relation) => relation.type === "imports" &&
+          graph.entities.find((entity) => entity.id === relation.source)?.source?.path === "src/main.py")
+          .map((relation) => (graph.entities.find((entity) => entity.id === relation.target)?.name ?? relation.target) +
+            " => " + JSON.stringify(relation.evidence.moduleBindings)).join(" | "));
     }
     assert.ok(graph.relations.some((relation) => relation.type === "imports" &&
       relation.evidence.resolver?.id === "package-submodule-resolver" &&

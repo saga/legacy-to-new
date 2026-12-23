@@ -267,12 +267,17 @@ function resolveCallRelations(
         } else if (!namespaceCall && binding.kind !== "namespace" && binding.kind !== "star" &&
             binding.localName === callee) {
           attempted = true;
+          const hasReExportChain = (importsByPath.get(item.path) ?? []).some((nested) => nested.kind === "re-export");
           if (binding.targetResolution === "declaration") {
             strategies.add("explicit-declaration-import");
             candidates.push(...matches(item.path, binding.importedName, new Set(), true));
           }
           candidates.push(...resolveExported(item.path, binding.importedName));
-          if (binding.targetResolution !== "declaration") strategies.add("named-export-import");
+          if (binding.targetResolution !== "declaration") {
+            strategies.add(hasReExportChain
+              ? (binding.kind === "default" ? "default-import-reexport-chain" : "named-import-reexport-chain")
+              : (binding.kind === "default" ? "default-import" : "named-export-import"));
+          }
         }
       }
     }
