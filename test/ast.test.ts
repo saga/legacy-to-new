@@ -271,7 +271,7 @@ test("TypeScript import alias、default、namespace 与 re-export 按模块可�
       relation.evidence.resolver?.id === "module-export-call-resolver" &&
       relation.evidence.resolver.version === "1.0.0" && Boolean(relation.evidence.resolver.strategy)));
     const invisibleCall = calls.find((relation) =>
-      graph.entities.find((entity) => entity.id === relation.target)?.name === "hiddenImplementation");
+      graph.entities.find((entity) => entity.id === relation.target)?.name === "invisible");
     assert.ok(invisibleCall);
     assert.equal(invisibleCall.evidence.resolution, "unresolved");
     assert.equal(graph.entities.some((entity) =>

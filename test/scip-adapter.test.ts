@@ -61,7 +61,7 @@ test("SCIP 缺失目标定义时显式保留 unresolved", () => {
   assert.equal(result.issues[0]?.resolution, "unresolved");
   assert.equal(result.issues[0]?.confidence, "low");
   assert.deepEqual(result.issues[0]?.resolver, {
-    id: "scip-json-adapter", version: "1.0.0", strategy: "scip-unresolved-reference",
+    id: "scip-json-adapter", version: "1.0.0", strategy: "unique-definition-binding",
   });
 });
 
