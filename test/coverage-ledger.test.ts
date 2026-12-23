@@ -158,3 +158,32 @@ test("Coverage Ledger 从统一图 semantic 区域读取外部证据覆盖和 un
   assert.equal(ledger.semantic?.externalEvidence.compiler?.loaded, true);
   assert.ok(ledger.gaps.some((gap) => gap.code === "SEMANTIC_EVIDENCE_UNRESOLVED" && gap.count === 1));
 });
+
+
+test("合并边存在 resolved 与 unresolved 来源时，Coverage 保守地报告 unresolved", () => {
+  const multiSource = {
+    ...entities,
+    relations: [
+      ...entities.relations,
+      {
+        id: "r2-resolved",
+        source: "f1",
+        target: "missing",
+        type: "depends_on" as const,
+        evidence: { path: "src/main.ts", line: 2, resolution: "resolved" as const },
+        confidence: "high" as const,
+      },
+    ],
+    stats: { ...entities.stats, relations: entities.relations.length + 1 },
+  };
+  const graph = buildCodeEvidenceGraph(multiSource);
+  const mergedEdge = graph.edges.find((edge) => edge.type === "depends_on");
+  assert.ok(mergedEdge);
+  assert.ok(mergedEdge.provenance.some((item) => item.resolution === "resolved"));
+  assert.ok(mergedEdge.provenance.some((item) => item.resolution === "unresolved"));
+
+  const ledger = buildCoverageLedger(snapshot, ast, graph);
+  assert.equal(ledger.codeEvidenceGraph.byResolution.unresolved, 1);
+  assert.equal(ledger.codeEvidenceGraph.byResolution.resolved ?? 0, 1);
+  assert.ok(ledger.gaps.some((gap) => gap.code === "RELATIONS_UNRESOLVED_OR_AMBIGUOUS" && gap.count === 1));
+});
