@@ -20,7 +20,7 @@ import { createBusinessReverseEngineeringArtifacts, verifyBusinessArtifacts } fr
 import { analyzeLegacyHazards, verifyLegacyHazards } from "./modernization/legacy-hazards.js";
 import { importBehaviorRun, compareBehaviorRun } from "./modernization/behavior-baseline.js";
 import { loadCapabilitySkill, loadWorkflowSkill } from "./skills/loader.js";
-import { readArtifact, readWorkspaceFile, writeWorkspaceFile } from "./storage/artifacts.js";
+import { readArtifact, readWorkspaceFile, removeArtifact, writeWorkspaceFile } from "./storage/artifacts.js";
 import { generateCobolJavaRecord } from "./transformation/cobol-java.js";
 import { generateCppProject, type CppTargetOptions } from "./transformation/cpp.js";
 import { analyzeCppWithClang, type CppClangAnalysisReport } from "./parsers/cpp/clang-frontend.js";
@@ -309,7 +309,7 @@ async function runDiscovery(root: string): Promise<void> {
   const state = await initializeWorkspace(root, workflow);
   await invalidateTasksFrom(state, "preflight-review",
     "源码清点、AST 或关系图重新生成，必须重新填写并批准预检。",
-    ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json", "semantic-graph.json", "semantic-analysis-queue.json", "semantic-pre-analysis.json", "SEMANTIC_PREANALYSIS_REVIEW.md", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
+    ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json", "code-evidence-graph.json", "coverage-ledger.json", "semantic-analysis-queue.json", "semantic-pre-analysis.json", "SEMANTIC_PREANALYSIS_REVIEW.md", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
   const logger = new RunLogger(root, { command: "discover", workflowVersion: workflow.version });
   try {
     await logger.emit("run.started", { command: "discover", workflowVersion: workflow.version });
@@ -348,7 +348,7 @@ async function runShardedDiscovery(root: string, parsed: ParsedArgs): Promise<vo
   const state = await initializeWorkspace(root, workflow);
   await invalidateTasksFrom(state, "preflight-review",
     "源码清点、AST 或关系图重新生成，必须重新填写并批准预检。",
-    ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json", "semantic-graph.json", "semantic-analysis-queue.json", "semantic-pre-analysis.json", "SEMANTIC_PREANALYSIS_REVIEW.md", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
+    ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json", "code-evidence-graph.json", "coverage-ledger.json", "semantic-analysis-queue.json", "semantic-pre-analysis.json", "SEMANTIC_PREANALYSIS_REVIEW.md", "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
   const logger = new RunLogger(root, { command: "shard", workflowVersion: workflow.version });
   try {
     await logger.emit("run.started", {
@@ -445,34 +445,37 @@ async function runSemantic(root: string): Promise<void> {
     const entities = await readJsonArtifact<EntityGraph>(root, "entities.json");
     const codeEvidenceGraph = buildCodeEvidenceGraph(entities, graph);
     const coverageLedger = buildCoverageLedger(snapshot, ast, entities, graph);
-    await writeWorkspaceArtifact(state, "coverage-ledger.json", JSON.stringify(coverageLedger, null, 2) + "\n");
-    const output = JSON.stringify(graph, null, 2) + "\n";
-    const artifact = ".legacy-modernization/semantic-graph.json";
-    // 新语义证据成功构建后才撤销依赖旧证据的下游审批与产物，避免失败时丢失旧评估。
+    const artifact = ".legacy-modernization/code-evidence-graph.json";
+    // 新统一图成功构建后才撤销依赖旧证据的下游审批与产物，避免失败时丢失旧评估。
     await invalidateTasksFrom(state, "business-reverse-engineering",
       "语义证据重新生成；业务 Claim 和来源追踪依赖的输入已变化，必须重新执行并审批业务反向工程。",
       ["BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json",
-        "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json", "semantic-analysis-queue.json", "semantic-pre-analysis.json", "SEMANTIC_PREANALYSIS_REVIEW.md",
+        "BUSINESS_SCENARIOS.md", "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json",
+        "code-evidence-graph.json", "coverage-ledger.json", "semantic-analysis-queue.json", "semantic-pre-analysis.json", "SEMANTIC_PREANALYSIS_REVIEW.md",
         "ASSESSMENT.md", "MODERNIZATION_BRIEF.md"]);
-    await writeWorkspaceArtifact(state, "semantic-graph.json", output);
     await writeWorkspaceArtifact(state, "code-evidence-graph.json", JSON.stringify(codeEvidenceGraph, null, 2) + "\n");
+    await writeWorkspaceArtifact(state, "coverage-ledger.json", JSON.stringify(coverageLedger, null, 2) + "\n");
+    // 统一图已完整承载语义增强；删除旧工作区遗留的重复图文件。
+    await removeArtifact(root, "semantic-graph.json");
     const semanticQueue = await writeSemanticAnalysisQueue(root, codeEvidenceGraph);
     await logger.emit("semantic.queue.generated", { ...semanticQueue.coverage, artifact: ".legacy-modernization/semantic-analysis-queue.json" });
     await logger.emit("artifact.written", {
-      artifact, nodes: graph.stats.nodes, edges: graph.stats.edges,
-      cobolFindings: graph.cobolFindings.length,
-      unresolved: graph.unresolved.length,
+      artifact, nodes: codeEvidenceGraph.coverage.mergedNodes, edges: codeEvidenceGraph.coverage.mergedEdges,
+      semanticNodes: codeEvidenceGraph.coverage.semanticGraphNodes,
+      semanticEdges: codeEvidenceGraph.coverage.semanticGraphEdges,
+      cobolFindings: codeEvidenceGraph.coverage.semanticCobolFindings,
+      unresolved: codeEvidenceGraph.coverage.semanticUnresolved,
       evidence: graph.coverage.evidenceCounts,
     });
     await logger.emit("stage.completed", { stage: "semantic-evidence", artifact });
     await logger.emit("run.completed", { artifact, logPath: ".legacy-modernization/" + logger.path });
-    console.log("语义证据图：" + graph.stats.nodes + " 个节点 / " + graph.stats.edges + " 条关系");
+    console.log("语义证据已合并到统一代码证据图。");
     console.log("统一代码证据图：" + codeEvidenceGraph.coverage.mergedNodes + " 个节点 / " + codeEvidenceGraph.coverage.mergedEdges + " 条关系");
     console.log("编译器 / LSP 关系：" + graph.coverage.compilerLspEdges);
     console.log("运行时轨迹：" + graph.coverage.runtimeSpans);
     console.log("COBOL 业务规则候选：" + graph.cobolFindings.length);
     console.log("未解析证据：" + graph.unresolved.length);
-    console.log("产物：" + resolve(root, ".legacy-modernization/semantic-graph.json"));
+    console.log("产物：" + resolve(root, ".legacy-modernization/code-evidence-graph.json"));
     console.log("运行日志：" + resolve(root, ".legacy-modernization", logger.path));
   } catch (error) {
     await logger.emit("run.failed", { error: describeError(error) }, "error").catch(() => undefined);

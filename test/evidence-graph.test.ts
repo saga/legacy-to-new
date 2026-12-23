@@ -313,3 +313,17 @@ test("SemanticGraph 单行定位不得覆盖 EntityGraph 的完整 AST 源码范
   assert.ok(main);
   assert.deepEqual(main.source, { path: "src/main.ts", line: 1, endLine: 3 });
 });
+
+test("统一图 provenance 保留 EntityGraph 与 SemanticGraph 的原始记录 ID", () => {
+  const graph = buildCodeEvidenceGraph(entities, semantic);
+  const entityFile = graph.nodes.find((node) => node.kind === "file" && node.name === "src/main.ts");
+  const semanticLedger = graph.nodes.find((node) => node.kind === "table" && node.name === "LEDGER");
+  assert.ok(entityFile);
+  assert.ok(semanticLedger);
+  assert.ok(entityFile.provenance.some((item) => item.source === "entity-graph" && item.sourceRecordId === "f1"));
+  assert.ok(semanticLedger.provenance.some((item) => item.source === "semantic-graph" && item.sourceRecordId === "st"));
+  const entityCall = graph.edges.find((edge) => edge.type === "calls");
+  const semanticRead = graph.edges.find((edge) => edge.type === "reads_data");
+  assert.ok(entityCall?.provenance.some((item) => item.source === "entity-graph" && item.sourceRecordId === "r2"));
+  assert.ok(semanticRead?.provenance.some((item) => item.source === "semantic-graph" && item.sourceRecordId === "se1"));
+});

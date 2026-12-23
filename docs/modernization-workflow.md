@@ -79,7 +79,7 @@ CLI 已接入业务、风险、不确定性与 Advisor 门禁：business 生成�
 - `discovery.json`、`ast.json`、`entities.json`：确定性清点、AST 和 EntityGraph。
 - `code-evidence-graph.json`：统一实体身份、关系、provenance 和有界查询索引。
 - `semantic-queue.json` 与 `semantic-preanalysis.json`：候选队列与（显式配置 economy profile 时）受引用校验的分类结果。
-- `semantic-graph.json`：可选编译器/LSP/运行时/主机语义证据叠加层。
+- `code-evidence-graph.json`：下游唯一完整关系图；semantic 区域嵌入编译器/LSP/运行时/主机语义证据、未解析记录、平台候选、COBOL findings 与覆盖元数据。
 - `ASSESSMENT.md`、`MODERNIZATION_BRIEF.md`：评估和计划产物。
 - `RISK_REGISTER.json`、`UNCERTAINTY_REGISTER.json`、`AUDIT_TRAIL.jsonl`：风险、不确定性和人工处置审计。
 - `advisor-reviews/`：各阶段多视角独立审查、处置和追加审批历史。

@@ -21,6 +21,7 @@ export type EvidenceResolution = "resolved" | "syntactic" | "inferred" | "observ
 
 export interface EvidenceProvenance {
   source: "entity-graph" | "semantic-graph";
+  sourceRecordId?: string;
   evidenceClass: EvidenceClass;
   parserOrProducer: string;
   path?: string;
@@ -156,6 +157,7 @@ function entityProvenance(entity: KnowledgeEntity): EvidenceProvenance {
     entity.provenance.method === "import-resolution";
   return {
     source: "entity-graph",
+    sourceRecordId: entity.id,
     evidenceClass: unresolvedReference ? "UNKNOWN" : "EXTRACTED",
     parserOrProducer: entity.source?.parser ?? entity.provenance.method,
     ...(entity.source?.path ? { path: entity.source.path } : {}),
@@ -177,7 +179,7 @@ function entityEdgeProvenance(edge: KnowledgeRelation): EvidenceProvenance {
   const detail = edge.evidence.detail ?? (edge.type === "calls"
     ? "AST call expression; semantic binding status is recorded separately." : undefined);
   return {
-    source: "entity-graph", evidenceClass,
+    source: "entity-graph", sourceRecordId: edge.id, evidenceClass,
     parserOrProducer: "tree-sitter/entity-graph",
     path: edge.evidence.path,
     ...(edge.evidence.line ? { line: edge.evidence.line } : {}),
@@ -204,7 +206,7 @@ function semanticProvenance(edge: SemanticEdge): EvidenceProvenance {
     : kind === "compiler" || kind === "lsp" ? "RESOLVED"
     : kind === "static-pattern" ? "INFERRED" : "EXTRACTED";
   return {
-    source: "semantic-graph", evidenceClass, parserOrProducer: kind,
+    source: "semantic-graph", sourceRecordId: edge.id, evidenceClass, parserOrProducer: kind,
     ...(edge.evidence.path ? { path: edge.evidence.path } : {}),
     ...(edge.evidence.line ? { line: edge.evidence.line } : {}),
     ...(edge.evidence.artifact ? { artifact: edge.evidence.artifact } : {}),
@@ -290,7 +292,8 @@ export function buildCodeEvidenceGraph(entityGraph: EntityGraph, semanticGraph?:
     for (const node of semanticGraph.nodes) {
       const kind = canonicalKind(node.kind);
       const id = addNode(kind, node.name, node.source?.path, {
-        source: "semantic-graph", evidenceClass: "EXTRACTED", parserOrProducer: "semantic-evidence-layer",
+        source: "semantic-graph", sourceRecordId: node.id,
+        evidenceClass: "EXTRACTED", parserOrProducer: "semantic-evidence-layer",
         ...(node.source?.path ? { path: node.source.path } : {}),
         ...(node.source?.line ? { line: node.source.line } : {}),
         ...(node.source?.endLine ? { endLine: node.source.endLine } : {}),

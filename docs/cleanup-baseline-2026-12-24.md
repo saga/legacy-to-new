@@ -49,8 +49,8 @@
 | `discovery.json` | discover / shard | semantic、business、assess、plan | 仓库清点快照、源码版本和文件清单 |
 | `ast.json` | discover | business、assess、plan、转换分析 | Tree-sitter 语法事实和源码位置 |
 | `entities.json` | discover | semantic、business、assess、plan | EntityGraph，实体、关系、别名和来源 |
-| `semantic-graph.json` | semantic | business、assess、plan | 静态、主机、编译器、SCIP / Runtime 等语义证据 |
-| `code-evidence-graph.json` | discover / semantic | graph、Semantic Queue | EntityGraph 与 SemanticGraph 的归一化查询投影 |
+| `code-evidence-graph.json.semantic` | semantic | graph、coverage、queue、business、assess、plan、legacy-hazards | 语义节点/边之外还保留 unresolved、platforms、COBOL findings、stats 和 coverage；不再单独写 code-evidence-graph.json.semantic |
+| `code-evidence-graph.json` | discover / semantic | graph、coverage、Semantic Queue、所有下游阶段 | EntityGraph 与 SemanticGraph 的归一化完整关系视图；semantic 补充信息内嵌 |
 | `coverage-ledger.json` | discover / semantic | coverage 与工作流审阅 | 文件覆盖、解析状态、关系状态和缺口 |
 | `semantic-analysis-queue.json` | discover / semantic | business 的 Economy 预分析 | 有界候选和证据片段，可从 Evidence Graph 重建 |
 | `shards/manifest.json`、`shards/portfolio.json` | shard | 分片恢复、项目级汇总 | 分片任务及汇总状态 |
@@ -65,12 +65,12 @@
 ### 3.1 图模型边界
 
 1. AST 是语法事实，不应由关系图替代。
-2. EntityGraph 和 SemanticGraph 目前仍是独立输入：business、assess、plan 直接读取 `discovery.json`、`ast.json`、`entities.json`，并可选读取 `semantic-graph.json`。
+2. EntityGraph 是 discover/shard 与 semantic builder 的内部确定性中间输入；SemanticGraph 只在 semantic builder 内存中构建。下游 business、assess、plan、Business Function extraction、legacy-hazards 统一读取 CodeEvidenceGraph。
 3. CodeEvidenceGraph 是 EntityGraph / SemanticGraph 的归一化结果；当前主要用于 graph 查询和 Semantic Queue，并未成为业务、评估和计划服务的统一输入契约。
 4. Coverage Ledger 接收 DiscoverySnapshot、AST、EntityGraph、SemanticGraph；文件覆盖和关系状态必须分清，不能把它视为图副本。
 5. Semantic Queue 是 CodeEvidenceGraph 派生的有界候选视图，不是另一份完整图。
 
-因此现在不能删除 `entities.json` 或 `semantic-graph.json`，也不能因为已有 `code-evidence-graph.json` 就声称所有下游已迁移。应先迁移消费者、验证 golden 语料，再决定持久化边界。
+因此仍需保留 `entities.json` 作为 discover/shard 到 semantic builder 的内部中间输入；`semantic-graph.json` 已停止持久化，其语义内容合并到 `code-evidence-graph.json.semantic`。下一步要验证 golden 语料与缓存/分片合并，再评估能否进一步消除 EntityGraph 的独立落盘。
 
 ## 4. Workspace State 与模板权威来源
 
