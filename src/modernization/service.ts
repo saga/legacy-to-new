@@ -5,8 +5,7 @@ import { generateStructuredOutput } from "../agents/structured.js";
 import type { AgentExecution, AgentProvider, AgentResolver, AgentSelection, TextGenerationRequest } from "../agents/types.js";
 import type { AppConfig } from "../config.js";
 import { summarizeUnparsedSourceFiles, type AstFileResult, type AstSnapshot } from "../discovery/ast.js";
-import type { EntityGraph } from "../discovery/entity-graph.js";
-import type { SemanticGraph } from "../semantic/graph.js";
+import type { CodeEvidenceGraph } from "../discovery/evidence-graph.js";
 import { collectContextFiles, DISCOVERY_CONTEXT_LIMITS, redactSensitiveValues, type DiscoverySnapshot } from "../discovery/scanner.js";
 import { readArtifact, readWorkspaceFile } from "../storage/artifacts.js";
 import { describeError, type RunLogger } from "../observability/run-logger.js";
@@ -17,7 +16,6 @@ export interface AgentRunOptions {
   logger?: RunLogger;
   maxParallelAgents?: number;
   maxSummaryChars?: number;
-  semanticGraph?: SemanticGraph;
 }
 interface EvidenceSection {
   title: string;
@@ -56,17 +54,12 @@ interface CompactAstEvidence extends Record<string, unknown> {
   unsupportedExtensions: string[];
   coverage: Record<string, unknown>;
 }
-interface CompactEntityEvidence extends Record<string, unknown> {
-  stats: EntityGraph["stats"];
-  entities: EntityGraph["entities"];
-  relations: EntityGraph["relations"];
-  coverage: Record<string, unknown>;
-}
 interface SemanticSampleLimits {
   nodes?: number;
   edges?: number;
   cobolFindings?: number;
   unresolved?: number;
+  platforms?: number;
 }
 interface AgentCallContext {
   stage: string;
@@ -213,98 +206,88 @@ function compactAst(ast: AstSnapshot): CompactAstEvidence {
     declarations: declarations.items, imports: imports.items, calls: calls.items,
   };
 }
-function compactEntities(graph: EntityGraph): CompactEntityEvidence {
-  const entities = sample(graph.entities, 1_500), relations = sample(graph.relations, 2_000);
-  return {
-    generator: graph.generator, stats: graph.stats, entities, relations,
-    coverage: {
-      entities: { total: graph.entities.length, included: entities.length,
-        omitted: Math.max(0, graph.entities.length - entities.length) },
-      relations: { total: graph.relations.length, included: relations.length,
-        omitted: Math.max(0, graph.relations.length - relations.length) },
-    },
-    truncated: entities.length < graph.entities.length || relations.length < graph.relations.length,
-  };
-}
-function compactSemanticEvidence(
-  graph: SemanticGraph, limits: SemanticSampleLimits = {},
-): Record<string, unknown> {
+function compactCodeEvidenceGraph(graph: CodeEvidenceGraph, limits: SemanticSampleLimits = {}): Record<string, unknown> {
   const nodes = sampleByGroup(graph.nodes, limits.nodes ?? 40, (item) => item.kind);
-  const edges = sampleByGroup(graph.edges, limits.edges ?? 60, (item) => item.evidence.kind);
-  const cobolFindings = sampleByGroup(graph.cobolFindings, limits.cobolFindings ?? 40, (item) => item.kind);
-  const unresolved = sampleByGroup(graph.unresolved, limits.unresolved ?? 20, (item) => item.category);
+  const edges = sampleByGroup(graph.edges, limits.edges ?? 60, (item) => item.type);
+  const semantic = graph.semantic;
+  const platforms = semantic ? sampleByGroup(semantic.platforms, limits.platforms ?? 10, (item) => item.id) : undefined;
+  const cobolFindings = semantic ? sampleByGroup(semantic.cobolFindings, limits.cobolFindings ?? 40, (item) => item.kind) : undefined;
+  const unresolved = semantic ? sampleByGroup(semantic.unresolved, limits.unresolved ?? 20, (item) => item.category) : undefined;
   return {
-    stats: graph.stats, coverage: graph.coverage,
+    supplied: true, generator: graph.generator, coverage: graph.coverage,
     nodes: nodes.items, edges: edges.items,
-    cobolFindings: cobolFindings.items, unresolved: unresolved.items,
-    included: {
-      nodes: nodes.items.length, edges: edges.items.length,
-      cobolFindings: cobolFindings.items.length, unresolved: unresolved.items.length,
-      nodesByKind: nodes.includedByGroup, edgesByEvidence: edges.includedByGroup,
-      cobolFindingsByKind: cobolFindings.includedByGroup, unresolvedByCategory: unresolved.includedByGroup,
-    },
+    semantic: semantic ? {
+      supplied: true, repository: semantic.repository, generatedAt: semantic.generatedAt,
+      stats: semantic.stats, coverage: semantic.coverage,
+      platforms: platforms?.items ?? [], unresolved: unresolved?.items ?? [], cobolFindings: cobolFindings?.items ?? [],
+      included: { platforms: platforms?.items.length ?? 0, unresolved: unresolved?.items.length ?? 0, cobolFindings: cobolFindings?.items.length ?? 0 },
+      omitted: {
+        platforms: Math.max(0, semantic.platforms.length - (platforms?.items.length ?? 0)),
+        unresolved: Math.max(0, semantic.unresolved.length - (unresolved?.items.length ?? 0)),
+        cobolFindings: Math.max(0, semantic.cobolFindings.length - (cobolFindings?.items.length ?? 0)),
+      },
+    } : { supplied: false, note: "统一图已生成，但语义增强尚未执行；编译器和运行时证据仍属未知。" },
+    included: { nodes: nodes.items.length, edges: edges.items.length, nodesByKind: nodes.includedByGroup, edgesByType: edges.includedByGroup },
     omitted: {
       nodes: Math.max(0, graph.nodes.length - nodes.items.length),
       edges: Math.max(0, graph.edges.length - edges.items.length),
-      cobolFindings: Math.max(0, graph.cobolFindings.length - cobolFindings.items.length),
-      unresolved: Math.max(0, graph.unresolved.length - unresolved.items.length),
-      nodesByKind: nodes.omittedByGroup, edgesByEvidence: edges.omittedByGroup,
-      cobolFindingsByKind: cobolFindings.omittedByGroup, unresolvedByCategory: unresolved.omittedByGroup,
+      nodesByKind: nodes.omittedByGroup, edgesByType: edges.omittedByGroup,
     },
-    note: "Semantic evidence is provenance-labelled. Static patterns and COBOL findings are candidates, not compiler proof or owner-approved business rules.",
+    truncated: nodes.items.length < graph.nodes.length || edges.items.length < graph.edges.length ||
+      Boolean(semantic && ((platforms?.items.length ?? 0) < semantic.platforms.length ||
+        (unresolved?.items.length ?? 0) < semantic.unresolved.length ||
+        (cobolFindings?.items.length ?? 0) < semantic.cobolFindings.length)),
+    note: "静态模式、未解析记录和 COBOL 候选均是证据线索，不等于编译器证明、生产观察或负责人已批准的业务规则。",
   };
 }
-function semanticSummary(graph: SemanticGraph | undefined): Record<string, unknown> {
-  if (!graph) {
-    return { supplied: false, note: "semantic-graph.json was not generated; semantic dependency inputs remain incomplete." };
-  }
+function evidenceGraphSummary(graph: CodeEvidenceGraph): Record<string, unknown> {
   return {
-    supplied: true, stats: graph.stats, coverage: graph.coverage,
-    totals: { nodes: graph.nodes.length, edges: graph.edges.length,
-      cobolFindings: graph.cobolFindings.length, unresolved: graph.unresolved.length },
-    note: "Sampled semantic records are supplied in role-specific sections. Static patterns and COBOL findings are candidates, not compiler proof or owner-approved business rules.",
+    supplied: true, generator: graph.generator, coverage: graph.coverage,
+    semantic: graph.semantic ? {
+      supplied: true, repository: graph.semantic.repository, stats: graph.semantic.stats,
+      coverage: graph.semantic.coverage,
+      totals: { platforms: graph.semantic.platforms.length, unresolved: graph.semantic.unresolved.length, cobolFindings: graph.semantic.cobolFindings.length },
+    } : { supplied: false, note: "尚未生成语义增强；不得据此推断编译器或运行时证据完整。" },
   };
 }
 function suppliedArtifacts(
-  snapshot: DiscoverySnapshot, ast: AstSnapshot, graph: EntityGraph,
-  semanticGraph: SemanticGraph | undefined, intent: string | undefined, preflight: string | undefined,
-  excerptCount: number,
+  snapshot: DiscoverySnapshot, ast: AstSnapshot, graph: CodeEvidenceGraph,
+  intent: string | undefined, preflight: string | undefined, excerptCount: number,
 ): Record<string, unknown> {
   return {
-    note: "Every artifact with supplied=true is present in this request. A supplied artifact with zero records (for example AST analyzedFiles=0 because no parser supports the repository languages) is empty, not missing. Never describe a supplied artifact as 'not supplied'.",
-    discovery: { supplied: true, totalFiles: snapshot.totalFiles,
-      observedRecords: snapshot.files.length, truncated: snapshot.truncated },
-    ast: { supplied: true, candidateFiles: ast.candidateFiles, analyzedFiles: ast.analyzedFiles,
-      parsedFiles: ast.parsedFiles, truncated: ast.truncated,
-      unparsedSourceFiles: summarizeUnparsedSourceFiles(snapshot).files },
-    entityGraph: { supplied: true, entities: graph.entities.length, relations: graph.relations.length },
-    semanticGraph: semanticGraph
-      ? { supplied: true, nodes: semanticGraph.nodes.length, edges: semanticGraph.edges.length,
-          cobolFindings: semanticGraph.cobolFindings.length, unresolved: semanticGraph.unresolved.length,
-          compilerLspEdges: semanticGraph.coverage.compilerLspEdges,
-          runtimeSpans: semanticGraph.coverage.runtimeSpans }
-      : { supplied: false, note: "semantic-graph.json was not generated for this workspace." },
-    sourceExcerpts: { supplied: excerptCount > 0, selectedFiles: excerptCount,
-      maxFiles: DISCOVERY_CONTEXT_LIMITS.files, maxCharacters: DISCOVERY_CONTEXT_LIMITS.characters },
+    note: "本节中 supplied=true 的产物均已提供。产物存在但记录数为零表示空结果，不表示未提供。",
+    discovery: { supplied: true, totalFiles: snapshot.totalFiles, observedRecords: snapshot.files.length, truncated: snapshot.truncated },
+    ast: { supplied: true, candidateFiles: ast.candidateFiles, analyzedFiles: ast.analyzedFiles, parsedFiles: ast.parsedFiles,
+      truncated: ast.truncated, unparsedSourceFiles: summarizeUnparsedSourceFiles(snapshot).files },
+    codeEvidenceGraph: {
+      supplied: true, nodes: graph.coverage.mergedNodes, edges: graph.coverage.mergedEdges,
+      entityGraphNodes: graph.coverage.entityGraphNodes, entityGraphEdges: graph.coverage.entityGraphEdges,
+      semanticEnrichment: Boolean(graph.semantic), semanticUnresolved: graph.coverage.semanticUnresolved,
+      semanticCobolFindings: graph.coverage.semanticCobolFindings, semanticPlatforms: graph.coverage.semanticPlatforms,
+    },
+    sourceExcerpts: { supplied: excerptCount > 0, selectedFiles: excerptCount, maxFiles: DISCOVERY_CONTEXT_LIMITS.files, maxCharacters: DISCOVERY_CONTEXT_LIMITS.characters },
     intent: { supplied: intent !== undefined, characters: intent?.length ?? 0 },
     preflight: { supplied: preflight !== undefined, characters: preflight?.length ?? 0 },
   };
 }
-function coverageFacts(
-  snapshot: DiscoverySnapshot, ast: AstSnapshot, graph: EntityGraph, excerptCount: number,
-): Record<string, unknown> {
-  const astPack = compactAst(ast), graphPack = compactEntities(graph);
+function coverageFacts(snapshot: DiscoverySnapshot, ast: AstSnapshot, graph: CodeEvidenceGraph, excerptCount: number): Record<string, unknown> {
+  const astPack = compactAst(ast);
   return {
-    inventory: {
-      files: snapshot.totalFiles, observedRecords: snapshot.files.length, truncated: snapshot.truncated,
-      exclusions: compactExclusions(snapshot), truncationReasons: snapshot.truncationReasons ?? [],
-    },
+    inventory: { files: snapshot.totalFiles, observedRecords: snapshot.files.length, truncated: snapshot.truncated,
+      exclusions: compactExclusions(snapshot), truncationReasons: snapshot.truncationReasons ?? [] },
     ast: astPack.coverage, unsupportedExtensions: ast.unsupportedExtensions,
     unparsedSourceFiles: summarizeUnparsedSourceFiles(snapshot),
     syntaxOrParserFailures: ast.files.filter((file) => file.status !== "parsed").length,
-    entityGraph: graphPack.coverage,
+    codeEvidenceGraph: {
+      nodes: graph.coverage.mergedNodes, edges: graph.coverage.mergedEdges,
+      unresolvedOrAmbiguousEdges: graph.coverage.unresolvedEdges, syntacticEdges: graph.coverage.syntacticEdges,
+      sourceEntityGraph: { nodes: graph.coverage.entityGraphNodes, edges: graph.coverage.entityGraphEdges },
+      semantic: { supplied: Boolean(graph.semantic), nodes: graph.coverage.semanticGraphNodes,
+        edges: graph.coverage.semanticGraphEdges, unresolved: graph.coverage.semanticUnresolved,
+        platforms: graph.coverage.semanticPlatforms, cobolFindings: graph.coverage.semanticCobolFindings },
+    },
     boundedSourceExcerpts: { selectedFiles: excerptCount, maxFiles: DISCOVERY_CONTEXT_LIMITS.files, maxCharacters: DISCOVERY_CONTEXT_LIMITS.characters,
-      note: "Ranked and size-capped excerpts; not a complete source-code read." },
+      note: "排序选择并限制大小的源码摘录，不代表完整读取仓库。" },
   };
 }
 function coverageGuardrails(): string {
@@ -344,28 +327,19 @@ function evidenceSourceRefs(section: EvidenceSection): string[] {
   if (title.includes("business gaps")) return [".legacy-modernization/BUSINESS_GAPS.md"];
   if (title.includes("business manifest")) return [".legacy-modernization/BUSINESS_ARTIFACTS.json"];
   if (title.includes("suppliedartifacts")) {
-    const value = section.value as { semanticGraph?: { supplied?: boolean } };
-    return [
-      ".legacy-modernization/discovery.json",
-      ".legacy-modernization/ast.json",
-      ".legacy-modernization/entities.json",
-      ...(value.semanticGraph?.supplied ? [".legacy-modernization/semantic-graph.json"] : []),
-    ];
+    return [".legacy-modernization/discovery.json", ".legacy-modernization/ast.json", ".legacy-modernization/code-evidence-graph.json"];
   }
   if (title.includes("scope")) {
     return [".legacy-modernization/INTENT.md", ".legacy-modernization/PREFLIGHT.md"];
   }
   if (title.includes("coverage")) {
-    return [".legacy-modernization/discovery.json", ".legacy-modernization/ast.json", ".legacy-modernization/entities.json"];
+    return [".legacy-modernization/discovery.json", ".legacy-modernization/ast.json", ".legacy-modernization/code-evidence-graph.json"];
   }
-  if (title.includes("semantic")) {
-    const value = section.value as { supplied?: boolean };
-    return value && value.supplied === false ? [] : [".legacy-modernization/semantic-graph.json"];
-  }
+  if (title.includes("evidence graph")) return [".legacy-modernization/code-evidence-graph.json"];
   if (title.includes("inventory")) return [".legacy-modernization/discovery.json"];
   if (title.includes("ast")) return [".legacy-modernization/ast.json"];
-  if (title.includes("entity graph") || title.includes("entity relation")) {
-    return [".legacy-modernization/entities.json"];
+  if (title.includes("entity graph") || title.includes("entity relation") || title.includes("unified graph")) {
+    return [".legacy-modernization/code-evidence-graph.json"];
   }
   if (title.includes("approved assessment")) return [".legacy-modernization/ASSESSMENT.md"];
   if (title.includes("shard portfolio")) return [".legacy-modernization/shards/portfolio.json"];
@@ -737,13 +711,8 @@ function renderMigrationPlanDocument(value: unknown): string {
   ].join("\n");
 }
 
-const NO_SEMANTIC_GRAPH = {
-  supplied: false,
-  note: "semantic-graph.json was not generated; semantic evidence is unavailable.",
-};
-
 export async function createAssessment(
-  rootPath: string, snapshot: DiscoverySnapshot, ast: AstSnapshot, entities: EntityGraph,
+  rootPath: string, snapshot: DiscoverySnapshot, ast: AstSnapshot, evidenceGraph: CodeEvidenceGraph,
   workflowInstructions: string, assessmentSkill: string, provider: AgentProvider, config: AppConfig,
   options?: AgentRunOptions,
 ): Promise<string> {
@@ -796,10 +765,10 @@ export async function createAssessment(
     evidenceSection("approved BUSINESS_SCENARIOS.md", redactSensitiveValues(businessScenarios), 6_000),
     evidenceSection("approved BUSINESS_GAPS.md", redactSensitiveValues(businessGaps), 5_000),
   ];
-  const inventory = compactDiscovery(snapshot, 40), astPack = compactAst(ast), graphPack = compactEntities(entities);
-  const semanticGraph = options?.semanticGraph;
-  const coverage = coverageFacts(snapshot, ast, entities, contextFiles.length);
-  const supplied = suppliedArtifacts(snapshot, ast, entities, semanticGraph, intent, preflight, contextFiles.length);
+  const inventory = compactDiscovery(snapshot, 40), astPack = compactAst(ast);
+  const graphPack = compactCodeEvidenceGraph(evidenceGraph, { nodes: 1_500, edges: 2_000, cobolFindings: 300, unresolved: 200, platforms: 30 });
+  const coverage = coverageFacts(snapshot, ast, evidenceGraph, contextFiles.length);
+  const supplied = suppliedArtifacts(snapshot, ast, evidenceGraph, intent, preflight, contextFiles.length);
   const scope = {
     intent: redactSensitiveValues(intent ?? "INTENT.md is unavailable."),
     preflight: redactSensitiveValues(preflight ?? "PREFLIGHT.md is unavailable."),
@@ -815,8 +784,8 @@ export async function createAssessment(
     path: file.path, truncated: file.truncated, excerpt: file.content.slice(0, 1_000),
   }));
   const semanticSection = (limits: SemanticSampleLimits, maxChars: number): EvidenceSection =>
-    evidenceSection("semantic evidence (sampled)",
-      semanticGraph ? compactSemanticEvidence(semanticGraph, limits) : NO_SEMANTIC_GRAPH, maxChars);
+    evidenceSection("unified code evidence graph (sampled)",
+      compactCodeEvidenceGraph(evidenceGraph, limits), maxChars);
   const businessExcerpts = excerpts.filter((item) =>
     /sql|schema|dao|repository|service|controller|job|batch|main|readme|cbl|cob|cpy|jcl|prc|bms|ddl|cobol/i
       .test(item.path)).slice(0, 6);
@@ -834,8 +803,8 @@ export async function createAssessment(
           declarations: astPack.declarations.slice(0, 120),
         }, 7_000),
         evidenceSection("entity graph sample", {
-          stats: graphPack.stats, coverage: graphPack.coverage,
-          entities: graphPack.entities.slice(0, 80), relations: graphPack.relations.slice(0, 80),
+          stats: graphPack.coverage, coverage: graphPack.coverage,
+          entities: graphPack.nodes.slice(0, 80), relations: graphPack.edges.slice(0, 80),
         }, 6_000),
         semanticSection({ nodes: 30, edges: 0, cobolFindings: 0, unresolved: 0 }, 5_000),
       ],
@@ -851,7 +820,7 @@ export async function createAssessment(
           imports: astPack.imports.slice(0, 100), calls: astPack.calls.slice(0, 120),
         }, 8_000),
         evidenceSection("entity relations (sample)", {
-          stats: graphPack.stats, relations: graphPack.relations.slice(0, 100),
+          stats: graphPack.coverage, relations: graphPack.edges.slice(0, 100),
         }, 5_000),
         semanticSection({ nodes: 25, edges: 45, cobolFindings: 0, unresolved: 0 }, 10_000),
       ],
@@ -886,8 +855,7 @@ export async function createAssessment(
   const parentSpanId = randomUUID();
   const assessmentInputRefs = [
     ".legacy-modernization/discovery.json", ".legacy-modernization/ast.json",
-    ".legacy-modernization/entities.json",
-    ...(semanticGraph ? [".legacy-modernization/semantic-graph.json"] : []),
+    ".legacy-modernization/code-evidence-graph.json",
     ".legacy-modernization/INTENT.md", ".legacy-modernization/PREFLIGHT.md",
     ".legacy-modernization/BUSINESS_CONTEXT.md", ".legacy-modernization/BUSINESS_LOGIC.md",
     ".legacy-modernization/BUSINESS_TRACEABILITY.json", ".legacy-modernization/BUSINESS_SCENARIOS.md",
@@ -922,9 +890,9 @@ export async function createAssessment(
       languageCounts: astPack.languageCounts, unsupportedExtensions: astPack.unsupportedExtensions,
     }, 3_000),
     evidenceSection("entity graph summary", {
-      generator: entities.generator, stats: entities.stats, truncated: graphPack.truncated,
+      generator: evidenceGraph.generator, stats: entities.stats, truncated: graphPack.truncated,
     }, 2_000),
-    evidenceSection("semantic evidence summary", semanticSummary(semanticGraph), 4_000),
+    evidenceSection("unified code evidence graph summary", evidenceGraphSummary(evidenceGraph), 4_000),
     ...businessSections,
   ];
   const prompt = [
@@ -952,7 +920,7 @@ export async function createAssessment(
 }
 
 export async function createMigrationPlan(
-  rootPath: string, snapshot: DiscoverySnapshot, ast: AstSnapshot, entities: EntityGraph,
+  rootPath: string, snapshot: DiscoverySnapshot, ast: AstSnapshot, evidenceGraph: CodeEvidenceGraph,
   assessment: string, workflowInstructions: string, planningSkill: string,
   provider: AgentProvider, config: AppConfig, options?: AgentRunOptions,
 ): Promise<string> {
@@ -1002,10 +970,10 @@ export async function createMigrationPlan(
     evidenceSection("approved BUSINESS_SCENARIOS.md", redactSensitiveValues(businessScenarios), 5_000),
     evidenceSection("approved BUSINESS_GAPS.md", redactSensitiveValues(businessGaps), 5_000),
   ];
-  const astPack = compactAst(ast), graphPack = compactEntities(entities);
-  const semanticGraph = options?.semanticGraph;
-  const coverage = coverageFacts(snapshot, ast, entities, 0);
-  const supplied = suppliedArtifacts(snapshot, ast, entities, semanticGraph, intent, preflight, 0);
+  const astPack = compactAst(ast);
+  const graphPack = compactCodeEvidenceGraph(evidenceGraph, { nodes: 1_500, edges: 2_000, cobolFindings: 300, unresolved: 200, platforms: 30 });
+  const coverage = coverageFacts(snapshot, ast, evidenceGraph, 0);
+  const supplied = suppliedArtifacts(snapshot, ast, evidenceGraph, intent, preflight, 0);
   const scope = {
     intent: redactSensitiveValues(intent ?? "INTENT.md is unavailable."),
     preflight: redactSensitiveValues(preflight ?? "PREFLIGHT.md is unavailable."),
@@ -1018,9 +986,9 @@ export async function createMigrationPlan(
     evidenceSection("coverage", coverage, 4_000),
     evidenceSection("inventory summary", compactDiscovery(snapshot, 25), 5_000),
     evidenceSection("entity graph summary", {
-      stats: graphPack.stats, coverage: graphPack.coverage, truncated: graphPack.truncated,
+      stats: graphPack.coverage, coverage: graphPack.coverage, truncated: graphPack.truncated,
     }, 2_000),
-    evidenceSection("semantic evidence summary", semanticSummary(semanticGraph), 4_000),
+    evidenceSection("unified code evidence graph summary", evidenceGraphSummary(evidenceGraph), 4_000),
     evidenceSection("shard portfolio", parsedPortfolio, 6_000),
   ];
   const sharedSections: EvidenceSection[] = [
@@ -1029,8 +997,8 @@ export async function createMigrationPlan(
     evidenceSection("approved assessment", assessment, 8_000),
   ];
   const semanticSection = (limits: SemanticSampleLimits, maxChars: number): EvidenceSection =>
-    evidenceSection("semantic evidence (sampled)",
-      semanticGraph ? compactSemanticEvidence(semanticGraph, limits) : NO_SEMANTIC_GRAPH, maxChars);
+    evidenceSection("unified code evidence graph (sampled)",
+      compactCodeEvidenceGraph(evidenceGraph, limits), maxChars);
   const specialists: SpecialistSpec[] = [
     {
       purpose: "planning.sequence", title: "Migration sequencing and work-package planner",
@@ -1038,7 +1006,7 @@ export async function createMigrationPlan(
       evidence: [
         ...sharedSections,
         evidenceSection("ast imports (sample)", astPack.imports.slice(0, 80), 4_000),
-        evidenceSection("entity relations (sample)", graphPack.relations.slice(0, 80), 4_000),
+        evidenceSection("entity relations (sample)", graphPack.edges.slice(0, 80), 4_000),
         semanticSection({ nodes: 0, edges: 40, cobolFindings: 0, unresolved: 0 }, 8_000),
       ],
     },
@@ -1066,13 +1034,12 @@ export async function createMigrationPlan(
   const parentSpanId = randomUUID();
   const planInputRefs = [
     ".legacy-modernization/ASSESSMENT.md", ".legacy-modernization/discovery.json",
-    ".legacy-modernization/ast.json", ".legacy-modernization/entities.json",
+    ".legacy-modernization/ast.json", ".legacy-modernization/code-evidence-graph.json",
     ".legacy-modernization/INTENT.md", ".legacy-modernization/PREFLIGHT.md",
     ".legacy-modernization/BUSINESS_CONTEXT.md", ".legacy-modernization/BUSINESS_LOGIC.md",
     ".legacy-modernization/BUSINESS_TRACEABILITY.json", ".legacy-modernization/BUSINESS_SCENARIOS.md",
     ".legacy-modernization/BUSINESS_GAPS.md", ".legacy-modernization/BUSINESS_ARTIFACTS.json",
     ".legacy-modernization/shards/portfolio.json",
-    ...(semanticGraph ? [".legacy-modernization/semantic-graph.json"] : []),
   ];
   await options?.logger?.emit("stage.subagents.started", {
     stage: "migration-planning", spanId: parentSpanId, specialistCount: specialists.length,

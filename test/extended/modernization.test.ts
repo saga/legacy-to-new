@@ -7,6 +7,7 @@ import type { AgentProvider, TextGenerationRequest, TextGenerationResult } from 
 import type { AppConfig } from "../../src/config.js";
 import { analyzeRepositoryAst } from "../../src/discovery/ast.js";
 import { buildEntityGraph } from "../../src/discovery/entity-graph.js";
+import { buildCodeEvidenceGraph } from "../../src/discovery/evidence-graph.js";
 import { scanRepository } from "../../src/discovery/scanner.js";
 import { createAssessment, createMigrationPlan } from "../../src/modernization/service.js";
 import { RunLogger } from "../../src/observability/run-logger.js";
@@ -153,7 +154,7 @@ test("assessment and planning consume AST/graph evidence and Skill instructions 
     await writeFile(join(root, "PREFLIGHT.md"), "Approved boundary: whole application\nAuthorization: Bearer do-not-send-preflight-token\n");
     const snapshot = await scanRepository(root);
     const ast = await analyzeRepositoryAst(root, snapshot);
-    const graph = buildEntityGraph(snapshot, ast);
+    const graph = buildCodeEvidenceGraph(buildEntityGraph(snapshot, ast));
     await writeApprovedBusinessArtifacts(root);
     const provider = new RecordingProvider();
     const assessment = await createAssessment(root, snapshot, ast, graph,
@@ -200,7 +201,7 @@ test("assessment labels truncated inventory and AST evidence as preliminary cove
     await writeFile(join(root, "entry.ts"), "export function start() { return true; }\n");
     const snapshot = await scanRepository(root);
     const ast = await analyzeRepositoryAst(root, snapshot);
-    const graph = buildEntityGraph(snapshot, ast);
+    const graph = buildCodeEvidenceGraph(buildEntityGraph(snapshot, ast));
     const partialSnapshot = { ...snapshot, totalFiles: 3_500, truncated: true };
     const partialAst = { ...ast, candidateFiles: 2_600, analyzedFiles: 2_000, truncated: true };
     await writeApprovedBusinessArtifacts(root);
@@ -226,7 +227,7 @@ test("assessment keeps scope and supplied-artifact facts visible when inventory 
     await writeFile(join(root, ".legacy-modernization", "PREFLIGHT.md"), "Approved boundary: whole application\n");
     const snapshot = await scanRepository(root);
     const ast = await analyzeRepositoryAst(root, snapshot);
-    const graph = buildEntityGraph(snapshot, ast);
+    const graph = buildCodeEvidenceGraph(buildEntityGraph(snapshot, ast));
     const manyFiles = Array.from({ length: 1_200 }, (_, index) => ({
       path: "src/generated/module-" + String(index).padStart(4, "0") + ".ts",
       extension: ".ts", language: "TypeScript", sizeBytes: 1_000, modifiedAtMs: 1,
@@ -248,7 +249,7 @@ test("assessment keeps scope and supplied-artifact facts visible when inventory 
     assert.match(architecturePrompt, /"supplied":true/);
     const synthesisPrompt = provider.requests[4]!.prompt;
     assert.match(synthesisPrompt, /Approved boundary: whole application/);
-    assert.match(synthesisPrompt, /### semantic evidence summary/);
+    assert.match(synthesisPrompt, /### unified code evidence graph summary/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -259,7 +260,7 @@ test("synthesis output is not truncated by the specialist summary budget", async
     await writeFile(join(root, "entry.ts"), "export function start() { return true; }\n");
     const snapshot = await scanRepository(root);
     const ast = await analyzeRepositoryAst(root, snapshot);
-    const graph = buildEntityGraph(snapshot, ast);
+    const graph = buildCodeEvidenceGraph(buildEntityGraph(snapshot, ast));
     const longText = "## Section\n\n" + "evidence ".repeat(1_500);
     await writeApprovedBusinessArtifacts(root);
     const provider = new RecordingProvider(longText);
@@ -279,7 +280,7 @@ test("specialist request retries once on transient failure and logs audit fields
     await writeFile(join(root, "entry.ts"), "export function start() { return true; }\n");
     const snapshot = await scanRepository(root);
     const ast = await analyzeRepositoryAst(root, snapshot);
-    const graph = buildEntityGraph(snapshot, ast);
+    const graph = buildCodeEvidenceGraph(buildEntityGraph(snapshot, ast));
     const logger = new RunLogger(root, { command: "assess", workflowVersion: 2 });
     await writeApprovedBusinessArtifacts(root);
     const provider = new RecordingProvider("Reviewable proposal", 1);
