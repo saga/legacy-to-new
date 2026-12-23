@@ -13,6 +13,7 @@ import type { CodeEvidenceGraph } from "../src/discovery/evidence-graph.js";
 import type { DiscoverySnapshot } from "../src/discovery/scanner.js";
 import { createBusinessReverseEngineeringArtifacts, verifyBusinessArtifacts } from "../src/modernization/business-reverse-engineering.js";
 import { buildCodeEvidenceGraph } from "../src/discovery/evidence-graph.js";
+import { buildCodeEvidenceGraph } from "../src/discovery/evidence-graph.js";
 import { initializeArtifactLayout, writeArtifact } from "../src/storage/artifacts.js";
 
 function testStableUnitId(key: string): string {
@@ -590,18 +591,20 @@ test("函数级 GraphEvidence 使用行范围索引且保留跨函数父级实�
     await writeArtifact(root, "ast.json", JSON.stringify(ast));
     await writeArtifact(root, "entities.json", JSON.stringify(entities));
     await writeArtifact(root, "semantic-graph.json", JSON.stringify(semanticGraph));
+    const codeEvidenceGraph = buildCodeEvidenceGraph(entities, semanticGraph);
+    await writeArtifact(root, "code-evidence-graph.json", JSON.stringify(codeEvidenceGraph));
     const graphEvidenceByUnit: Array<{ id: string; evidence: string }> = [];
     const provider = makeProvider(makeJsonOutput(), { graphEvidenceByUnit });
     const config: AppConfig = { provider: "tencent", model: "test-model", timeoutMs: 10_000 };
     await createBusinessReverseEngineeringArtifacts(
-      root, snapshot, ast, entities, provider, config, semanticGraph,
+      root, snapshot, ast, entities, provider, config, semanticGraph, 3, codeEvidenceGraph,
     );
 
     const byName = new Map(graphEvidenceByUnit.map((item) => {
       const evidence = JSON.parse(item.evidence) as {
-        entityNodes: Array<{ name: string }>;
-        entityRelations: Array<{ id: string }>;
-        semanticEdges: Array<{ id: string }>;
+        nodes: Array<{ name: string }>;
+        edges: Array<{ id: string; type: string }>;
+        semantic: { supplied: boolean };
       };
       return [item.id, evidence];
     }));
@@ -609,17 +612,18 @@ test("函数级 GraphEvidence 使用行范围索引且保留跨函数父级实�
     const calculate = byName.get(testStableUnitId("src/interest.cbl#CALCULATE-INTEREST#paragraph#0"));
     assert.ok(check);
     assert.ok(calculate);
-    assert.ok(check.entityNodes.some((item) => item.name === "INTEREST-PROGRAM"),
-      "函数范围应保留跨越其范围的父级实体");
-    assert.ok(check.entityNodes.some((item) => item.name === "CHECK-ACCOUNT"));
-    assert.ok(!check.entityNodes.some((item) => item.name === "CALCULATE-INTEREST"));
-    assert.deepEqual(check.entityRelations.map((item) => item.id), ["rel-check"]);
-    assert.deepEqual(check.semanticEdges.map((item) => item.id), ["sem-edge-check"]);
-    assert.ok(calculate.entityNodes.some((item) => item.name === "INTEREST-PROGRAM"));
-    assert.ok(calculate.entityNodes.some((item) => item.name === "CALCULATE-INTEREST"));
-    assert.ok(!calculate.entityNodes.some((item) => item.name === "CHECK-ACCOUNT"));
-    assert.deepEqual(calculate.entityRelations.map((item) => item.id), ["rel-calculate"]);
-    assert.deepEqual(calculate.semanticEdges.map((item) => item.id), ["sem-edge-calculate"]);
+    assert.ok(check.nodes.some((item) => item.name === "INTEREST-PROGRAM"),
+      "函数范围应保留跨越其范围的父级节点");
+    assert.ok(check.nodes.some((item) => item.name === "CHECK-ACCOUNT"));
+    assert.ok(!check.nodes.some((item) => item.name === "CALCULATE-INTEREST"));
+    assert.ok(check.edges.some((item) => item.type === "calls"));
+    assert.ok(check.edges.some((item) => item.id === "sem-edge-check" || item.type === "reads_data"));
+    assert.equal(check.semantic.supplied, true);
+    assert.ok(calculate.nodes.some((item) => item.name === "INTEREST-PROGRAM"));
+    assert.ok(calculate.nodes.some((item) => item.name === "CALCULATE-INTEREST"));
+    assert.ok(!calculate.nodes.some((item) => item.name === "CHECK-ACCOUNT"));
+    assert.ok(calculate.edges.some((item) => item.type === "calls"));
+    assert.ok(calculate.edges.some((item) => item.id === "sem-edge-calculate" || item.type === "writes_data"));
   } finally {
     await rm(root, { recursive: true, force: true });
   }

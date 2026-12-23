@@ -621,7 +621,7 @@ export async function createBusinessReverseEngineeringArtifacts(
   const analysisFingerprint = sha256(JSON.stringify({ inputFingerprints, sourceFileDigests }));
   const sourceRevision = parseSourceRevision(preflight);
   const functionExtraction = await extractBusinessFunctions(
-    rootPath, snapshot, ast, entities, semanticGraph, provider, config, sourceRevision, maxParallelAgents,
+    rootPath, snapshot, ast, unifiedEvidenceGraph, provider, config, sourceRevision, maxParallelAgents,
   );
   await assertBusinessEvidenceUnchanged(rootPath, snapshot, inputFingerprints, sourceFileDigests, intent, preflight);
   const functionReviewText = renderBusinessFunctionReviewBrief(
