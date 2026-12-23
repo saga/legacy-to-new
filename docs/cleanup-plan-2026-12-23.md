@@ -4,7 +4,7 @@
 - 日期：2026-12-23
 - 基准 CI：[51327917049](https://github.com/saga/legacy-to-new/actions/runs/51327917049)
 - 基准结果：159/159 默认测试通过；`evaluate:analysis`、`evaluate:frontends` 和 CLI 帮助检查通过
-- 状态：阶段 0 基线与依赖地图已完成（2026-12-24）；阶段 1 与阶段 8 待执行。本文件跟踪清理顺序，不代表未执行阶段已完成。
+- 状态：阶段 0 已完成；阶段 1 已完成第一批 Evidence Graph 契约补齐，消费者迁移仍待执行；阶段 4 已完成一个无消费者别名清理和状态文档修正；阶段 8 已将四类关键门禁提升默认 CI，其余覆盖仍在进行。
 
 ## 1. 目标
 
@@ -27,7 +27,7 @@
 | 范围 | 当前观察 | 初步判断 |
 |---|---|---|
 | 仓库规模 | 63 个 TypeScript 源文件、72 个测试文件（44 个默认 + 28 个扩展）、19 份 ADR、44 份一方文档、20 个 Skill、14 个模板文件 | 文件数不等于复杂度，但权威来源和启用状态需要整理 |
-| CLI | `src/cli.ts` 约 1,544 行，直接依赖多个核心域，兼任参数、命令分派、业务阶段、审批、转换和状态 | God module，应收敛为薄入口和少量命令域处理器 |
+| CLI | `src/cli.ts` 约 1,543 行，直接依赖多个核心域，兼任参数、命令分派、业务阶段、审批、转换和状态 | God module，应收敛为薄入口和少量命令域处理器 |
 | 图系统 | AST、EntityGraph、SemanticGraph、CodeEvidenceGraph、Coverage Ledger、Semantic Queue 并存 | 需要确认哪些必须持久化，避免多份完整图重复保存和映射 |
 | 模型流程 | Assessment 为 4 个 Specialist 加综合，Plan 为 3 个 Specialist 加综合；两者随后又运行 Advisor 多视角审查 | 审查轮次叠加，需用固定语料证明增量价值 |
 | 工作区 | workspace-state.json 为权威快照，context.json/tasks.json 仍写兼容镜像；store.ts 与 templates 目录重复维护模板 | 同一状态和模板有多个事实源 |
@@ -94,6 +94,8 @@
 
 ### 阶段 1：统一数据和图模型（P0）
 
+- [x] 2026-12-24 完成第一批 Evidence Graph 契约补齐：保留 moduleExports/moduleExportPolicy、moduleBindings/moduleKind、resolver、显式 resolution/candidateTargets，并按 repositoryId 隔离跨仓库同名节点；消费者迁移与完整 golden 覆盖仍待完成。
+
 - 确立一个默认持久化和查询的 Evidence Graph 契约。
 - Tree-sitter、Clang、SCIP、COBOL/JCL 和 Runtime 适配器把证据映射到统一模型。
 - 对 EntityGraph、SemanticGraph、CodeEvidenceGraph 做消费者分析；迁移消费者后再决定删除旧产物或仅保留内部结构。
@@ -125,6 +127,8 @@
 验收：默认模型请求与上下文大小下降；业务发现质量不退化；高风险门禁有效；产物可复核。
 
 ### 阶段 4：收敛工作区状态、模板和审批（P1）
+
+- [x] 2026-12-24 删除无消费者的 `ARTIFACTS.migrationPlan` 别名，并修正模板 README 对 `workspace-state.json` 权威快照及 `context.json` / `tasks.json` 兼容镜像的描述；模板唯一来源仍待确定。
 
 - workspace-state.json 继续作为唯一权威快照；context.json/tasks.json 作为有期限的兼容镜像，查明外部消费者后逐步退出。
 - 选择唯一模板维护源。优先评估 templates/working-folder 为唯一模板源，由初始化过程加载；删除 store.ts 中重复模板常量。若打包条件不支持，则反向选择代码常量并删除静态副本，不能两边同时维护。

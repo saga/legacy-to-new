@@ -18,7 +18,7 @@
 | Node.js 要求 | 26+ |
 | 默认分支 | `main` |
 
-原清理计划中的 73 个测试文件为统计误差，按当前 Git tree 重新统计后修正为 72 个。测试夹具不计入测试文件。
+原清理计划中的 73 个测试文件为统计误差，按当前 Git tree 重新统计后修正为 72 个执行套件文件。另有 6 个 `docs/reference/claude-plugins-official/code-modernization/tests/` 上游镜像测试文件，不属于项目 npm 测试脚本的执行范围，因此全仓库 `.test.ts` 文件总数为 78。
 
 ## 2. CLI 命令依赖
 
@@ -132,6 +132,10 @@ Run Lock、Workspace Lock、Task lease 分别作用于整条 CLI、短状态事�
 扩展目录中不少用例是独立故障模式，而不是重复快照。后续只可合并完全重复的断言；拒绝路径、迁移失效、安全边界和输入上限仍须保留。
 
 默认 CI 使用 Ubuntu、Node.js 26、npm ci、固定 CardDemo commit（`59cc6c2fd7ebd7ef7925cad552a01a4b8b6e4d5e`），运行 verify、analysis/frontend evaluation 和 dist CLI help smoke test。扩展 CI 为手动 workflow，运行 verify:all。
+
+### 6.3 基线后的测试门禁调整
+
+2026-12-24 将 `contracts`、`preflight`、`preservation-exceptions`、`behavior-baseline` 四个测试文件从扩展套件迁入默认套件，未删除测试。当前执行套件分布为 48 个默认测试文件、24 个扩展测试文件，合计仍为 72 个；上面的 44/28 是建立基线时的初始分布。
 
 ## 7. Parser 构建路径
 
