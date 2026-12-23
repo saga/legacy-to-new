@@ -584,7 +584,7 @@ function parsePythonModuleBindings(source: string, specifier: string): AstModule
   const fromImport = /^\s*from\s+([.\w]+)\s+import\s+([\s\S]+?)\s*$/m.exec(source);
   if (fromImport?.[1] === specifier) {
     const clause = (fromImport[2] ?? "").replace(/^\(|\)$/g, "").replace(/\)\s*$/, "");
-    return clause.split(",").flatMap((raw) => {
+    return clause.split(",").flatMap((raw): AstModuleBinding[] => {
       const entry = raw.trim().replace(/^type\s+/, "");
       if (!entry) return [];
       if (entry === "*") return [{ kind: "star" as const, importedName: "*", localName: "*" }];
@@ -598,7 +598,7 @@ function parsePythonModuleBindings(source: string, specifier: string): AstModule
 
   const plainImport = /^\s*import\s+([^;\n]+)/m.exec(source);
   if (!plainImport?.[1]) return [];
-  return plainImport[1].split(",").flatMap((raw) => {
+  return plainImport[1].split(",").flatMap((raw): AstModuleBinding[] => {
     const match = /^\s*([.\w]+)(?:\s+as\s+([A-Za-z_]\w*))?\s*$/.exec(raw);
     if (match?.[1] !== specifier) return [];
     const moduleName = match[1]!;
