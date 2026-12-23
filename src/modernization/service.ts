@@ -61,6 +61,12 @@ interface SemanticSampleLimits {
   unresolved?: number;
   platforms?: number;
 }
+interface CompactCodeEvidenceGraph extends Record<string, unknown> {
+  nodes: CodeEvidenceGraph["nodes"];
+  edges: CodeEvidenceGraph["edges"];
+  coverage: CodeEvidenceGraph["coverage"];
+  truncated: boolean;
+}
 interface AgentCallContext {
   stage: string;
   cwd: string;
@@ -206,7 +212,7 @@ function compactAst(ast: AstSnapshot): CompactAstEvidence {
     declarations: declarations.items, imports: imports.items, calls: calls.items,
   };
 }
-function compactCodeEvidenceGraph(graph: CodeEvidenceGraph, limits: SemanticSampleLimits = {}): Record<string, unknown> {
+function compactCodeEvidenceGraph(graph: CodeEvidenceGraph, limits: SemanticSampleLimits = {}): CompactCodeEvidenceGraph {
   const nodes = sampleByGroup(graph.nodes, limits.nodes ?? 40, (item) => item.kind);
   const edges = sampleByGroup(graph.edges, limits.edges ?? 60, (item) => item.type);
   const semantic = graph.semantic;
