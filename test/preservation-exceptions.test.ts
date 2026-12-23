@@ -4,13 +4,13 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { initializeArtifactLayout, readArtifact, writeArtifact } from "../../src/storage/artifacts.js";
+import { initializeArtifactLayout, readArtifact, writeArtifact } from "../src/storage/artifacts.js";
 import {
   approvePreservationException,
   assertPreservationExceptionsSettled,
   proposePreservationException,
   syncPreservationExceptionRegister,
-} from "../../src/modernization/preservation-exceptions.js";
+} from "../src/modernization/preservation-exceptions.js";
 
 function digest(value: string): string {
   return createHash("sha256").update(value).digest("hex");

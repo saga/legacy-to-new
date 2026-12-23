@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { z } from "zod";
-import { generateStructuredOutput } from "../../src/agents/structured.js";
-import type { AgentProvider, TextGenerationRequest, TextGenerationResult } from "../../src/agents/types.js";
-import { parseJsonWithSchema, WorkspaceContextSchema } from "../../src/contracts/index.js";
+import { generateStructuredOutput } from "../src/agents/structured.js";
+import type { AgentProvider, TextGenerationRequest, TextGenerationResult } from "../src/agents/types.js";
+import { parseJsonWithSchema, WorkspaceContextSchema } from "../src/contracts/index.js";
 
 test("结构化输出使用 Zod JSON Schema 校验，并对一次格式错误进行修复", async () => {
   const responses = ['{"value":42}', '{"value":"通过"}'];

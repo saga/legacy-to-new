@@ -3,8 +3,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { importBehaviorRun, compareBehaviorRun } from "../../src/modernization/behavior-baseline.js";
-import { initializeArtifactLayout, readArtifact } from "../../src/storage/artifacts.js";
+import { importBehaviorRun, compareBehaviorRun } from "../src/modernization/behavior-baseline.js";
+import { initializeArtifactLayout, readArtifact } from "../src/storage/artifacts.js";
 
 const fingerprint = "a".repeat(64);
 function run(runId: string, output: unknown, extra: Record<string, unknown> = {}) {

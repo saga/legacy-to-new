@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { findUnansweredPreflightFields } from "../../src/workspace/preflight.js";
+import { findUnansweredPreflightFields } from "../src/workspace/preflight.js";
 
 test("预检模板中所有未回答字段都会阻止审批", () => {
   const template = [
