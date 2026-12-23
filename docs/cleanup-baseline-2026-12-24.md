@@ -105,8 +105,8 @@ Run Lock、Workspace Lock、Task lease 分别作用于整条 CLI、短状态事�
 
 | 套件 | 文件数 | 执行方式 | CI |
 |---|---:|---|---|
-| 默认 | 44 | `npm test` | 每次 push / PR |
-| 扩展 | 28 | `npm run test:extended` | workflow_dispatch 手动触发 |
+| 默认 | 49 | `npm test` | 每次 push / PR |
+| 扩展 | 23 | `npm run test:extended` | workflow_dispatch 手动触发 |
 | 合计 | 72 | `npm run test:all` / `npm run verify:all` | 扩展 workflow |
 
 扩展测试按文件名与默认套件存在同名情况，但同名文件仍有独立边界断言，不能按 basename 删除。已确认的扩展专项包括：
@@ -119,7 +119,6 @@ Run Lock、Workspace Lock、Task lease 分别作用于整条 CLI、短状态事�
 - config：Provider 默认值、共享模型覆盖、CLI 优先级和 fail-closed。
 - contracts：Zod JSON Schema、一次格式修复、工作区 JSON 校验。
 - language-adapters：语言/平台注册及扩展名冲突。
-- legacy-hazards：宏/配置分支、失效文档、维护标记和重复源码。
 - mainframe-semantic：BMS、CSD、IMS、DCLGEN、MQ、JCL 续行与符号参数。
 - modernization：截断覆盖、长上下文、Specialist 摘要预算和瞬时重试。
 - preflight / preservation exceptions：未回答字段阻断审批、例外绑定证据并要求人工批准。
@@ -135,7 +134,7 @@ Run Lock、Workspace Lock、Task lease 分别作用于整条 CLI、短状态事�
 
 ### 6.3 基线后的测试门禁调整
 
-2026-12-24 将 `contracts`、`preflight`、`preservation-exceptions`、`behavior-baseline` 四个测试文件从扩展套件迁入默认套件，未删除测试。当前执行套件分布为 48 个默认测试文件、24 个扩展测试文件，合计仍为 72 个；上面的 44/28 是建立基线时的初始分布。
+2026-12-24 将 `contracts`、`preflight`、`preservation-exceptions`、`behavior-baseline`、`legacy-hazards` 五个测试文件从扩展套件迁入默认套件，未删除测试。当前执行套件分布为 49 个默认测试文件、23 个扩展测试文件，合计仍为 72 个；上面的 44/28 是建立基线时的初始分布。
 
 ## 7. Parser 构建路径
 

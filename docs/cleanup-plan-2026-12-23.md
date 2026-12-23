@@ -4,7 +4,7 @@
 - 日期：2026-12-23
 - 基准 CI：[51327917049](https://github.com/saga/legacy-to-new/actions/runs/51327917049)
 - 基准结果：159/159 默认测试通过；`evaluate:analysis`、`evaluate:frontends` 和 CLI 帮助检查通过
-- 状态：阶段 0 已完成；阶段 1 已完成第一批 Evidence Graph 契约补齐，消费者迁移仍待执行；阶段 4 已完成一个无消费者别名清理和状态文档修正；阶段 8 已将四类关键门禁提升默认 CI，其余覆盖仍在进行。
+- 状态：阶段 0 已完成；阶段 1 已完成统一图信息保真和首批主要消费者迁移，旧图产物退出仍待完成；阶段 4 已完成一个死配置清理和状态文档修正；阶段 8 已提升五类关键门禁至默认 CI。
 
 ## 1. 目标
 
@@ -94,7 +94,8 @@
 
 ### 阶段 1：统一数据和图模型（P0）
 
-- [x] 2026-12-24 完成第一批 Evidence Graph 契约补齐：保留 moduleExports/moduleExportPolicy、moduleBindings/moduleKind、resolver、显式 resolution/candidateTargets，并按 repositoryId 隔离跨仓库同名节点；消费者迁移与完整 golden 覆盖仍待完成。
+- [x] 2026-12-24 完成 Evidence Graph 信息保真：保留模块导出/绑定/resolver、显式解析状态、跨仓库身份、SemanticGraph unresolved/platform/COBOL findings/coverage；统一节点合并保留 AST 完整源码范围。
+- [x] 2026-12-24 完成第一批消费者迁移：assess、plan、business 主模型、Business Function 行范围索引、legacy-hazards imports/热点/共享表查询改用 CodeEvidenceGraph；EntityGraph/SemanticGraph 仍作为 discover/semantic 内部构建输入，尚未删除旧产物。
 
 - 确立一个默认持久化和查询的 Evidence Graph 契约。
 - Tree-sitter、Clang、SCIP、COBOL/JCL 和 Runtime 适配器把证据映射到统一模型。
@@ -171,7 +172,7 @@
 
 ### 阶段 8：测试体系与真实项目验证（P0 持续门禁）
 
-- [x] 2026-12-24 将 contracts、preflight、preservation-exceptions、behavior-baseline 四个关键门禁提升到默认 CI（48 个默认、24 个扩展、合计 72 个测试文件）。
+- [x] 2026-12-24 将 contracts、preflight、preservation-exceptions、behavior-baseline、legacy-hazards 五类关键门禁提升到默认 CI（49 个默认、23 个扩展、合计 72 个测试文件）。
 - 对剩余 24 个扩展测试逐项分类；删重复断言，不删独立故障模式覆盖。
 - 将状态机、审批失效、Coverage、安全读取、图缓存、分片失败 drain 和关键转换回归纳入默认 CI。
 - 仅将确有外部环境/慢速原因的测试留在手动扩展套件。

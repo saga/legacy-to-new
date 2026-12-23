@@ -3,12 +3,12 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { scanRepository } from "../../src/discovery/scanner.js";
-import type { AstSnapshot } from "../../src/discovery/ast.js";
-import { buildEntityGraph } from "../../src/discovery/entity-graph.js";
-import { buildCodeEvidenceGraph } from "../../src/discovery/evidence-graph.js";
-import { analyzeLegacyHazards, verifyLegacyHazards } from "../../src/modernization/legacy-hazards.js";
-import { initializeArtifactLayout, readArtifact, writeArtifact } from "../../src/storage/artifacts.js";
+import { scanRepository } from "../src/discovery/scanner.js";
+import type { AstSnapshot } from "../src/discovery/ast.js";
+import { buildEntityGraph } from "../src/discovery/entity-graph.js";
+import { buildCodeEvidenceGraph } from "../src/discovery/evidence-graph.js";
+import { analyzeLegacyHazards, verifyLegacyHazards } from "../src/modernization/legacy-hazards.js";
+import { initializeArtifactLayout, readArtifact, writeArtifact } from "../src/storage/artifacts.js";
 
 test("legacy hazard audit detects macro/config branches, stale docs, maintenance markers and duplicate sources", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-hazards-"));

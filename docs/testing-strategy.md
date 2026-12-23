@@ -8,13 +8,13 @@
 - Business Function 增量缓存、依赖图证据失效、批量 checkpoint、来源范围校验和 10,000 单元硬上限；
 - AST / shard 缓存（源码 / parser / graph builder / resolution 指纹分离）、图刷新、Coverage Ledger 逐文件状态、失败 drain、工作区并发锁和审批失效；
 - COBOL 主机语法、字段层级与简单数据流候选、Clang 编译数据库插件参数拒绝、双引号 C/C++ include、C++ 扩展名 inventory、调用绑定状态、Coverage Ledger 逐文件分类、图查询预算，以及 C++ 转换的主要 IR / fail-closed 路径；
-- 结构化 Specialist memo 的合法 JSON 预算裁剪、统一模型响应字符 Contract、Skill 文件路径/symlink 防护和 evidence packet 引用校验；Zod 结构化输出校验、Preflight 未回答字段阻断、保真例外证据绑定与人工审批、行为基线数据集兼容性。
+- 结构化 Specialist memo 的合法 JSON 预算裁剪、统一模型响应字符 Contract、Skill 文件路径/symlink 防护和 evidence packet 引用校验；Zod 结构化输出校验、Preflight 未回答字段阻断、保真例外证据绑定与人工审批、行为基线数据集兼容性、统一图遗留风险审计。
 
 `npm run verify` 仍然执行 build + 默认快速回归，普通 push CI 不会额外跑扩展用例。
 
 ## 扩展回归
 
-其余低频边界组合和较细粒度的 parser/provider/transformer 测试保留在 `test/extended/`。结构化输出 Contract、Preflight 阻断、保真例外人工审批与行为基线兼容性已提升到默认回归，因为它们直接保护审批和行为等价门禁。WorkBuddy 本地 SSE 流超限拒绝测试位于 `test/extended/tencent.test.ts`，不属于默认快速回归。通过以下命令执行：
+其余低频边界组合和较细粒度的 parser/provider/transformer 测试保留在 `test/extended/`。结构化输出 Contract、Preflight 阻断、保真例外人工审批、行为基线兼容性与遗留风险审计已提升到默认回归，因为它们直接保护审批、行为等价和风险识别门禁。WorkBuddy 本地 SSE 流超限拒绝测试位于 `test/extended/tencent.test.ts`，不属于默认快速回归。通过以下命令执行：
 
 ```bash
 npm run test:extended
