@@ -265,7 +265,7 @@ function summarizeVirtualCalls(root: unknown): CppClangVirtualCall[] {
 
     if (Array.isArray(node.inner)) {
       for (let index = node.inner.length - 1; index >= 0; index -= 1) {
-        pending.push({ value: node.inner[index], className, caller });
+        pending.push({ value: node.inner[index], ...(className ? { className } : {}), ...(caller ? { caller } : {}) });
       }
     }
   }

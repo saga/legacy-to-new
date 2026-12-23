@@ -1347,7 +1347,7 @@ export async function buildSemanticGraph(
           coveredPaths: scipResult.coveredPaths,
           occurrences: scipResult.occurrences, boundReferences: scipResult.boundReferences,
           unresolvedReferences: scipResult.unresolvedReferences,
-          revisionStatus: scipRevisionStatus,
+          revisionStatus: scipRevisionStatus!,
         } : {}),
         ...(clangResult ? {
           files: clangResult.files, coveredFiles: clangResult.coveredFiles,
