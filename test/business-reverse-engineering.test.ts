@@ -413,7 +413,7 @@ test("Business Function 增量缓存只重新抽取发生变化的函数单元",
   }
 });
 
-test("函数范围内的 EntityGraph 证据变化会使对应单元失效", async () => {
+test("函数范围内的统一证据图变化会使对应单元失效", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-business-functions-graph-"));
   try {
     const snapshot = await prepareWorkspace(root);
@@ -443,13 +443,21 @@ test("函数范围内的 EntityGraph 证据变化会使对应单元失效", asyn
       stats: { entities: 2, relations: 1, files: 1, symbols: 1, unresolvedImports: 0 },
     });
 
+    const firstEntities = makeGraph("paragraph CALCULATE-INTEREST");
+    const firstGraph = buildCodeEvidenceGraph(firstEntities);
+    await writeArtifact(root, "entities.json", JSON.stringify(firstEntities));
+    await writeArtifact(root, "code-evidence-graph.json", JSON.stringify(firstGraph));
     const first = await createBusinessReverseEngineeringArtifacts(
-      root, snapshot, makeAst(), makeGraph("paragraph CALCULATE-INTEREST"), provider, config,
+      root, snapshot, makeAst(), firstEntities, provider, config, undefined, 3, firstGraph,
     );
     assert.equal(first.functionManifest.stats.generated, 2);
 
+    const secondEntities = makeGraph("paragraph CALCULATE-INTEREST; compiler evidence updated");
+    const secondGraph = buildCodeEvidenceGraph(secondEntities);
+    await writeArtifact(root, "entities.json", JSON.stringify(secondEntities));
+    await writeArtifact(root, "code-evidence-graph.json", JSON.stringify(secondGraph));
     const second = await createBusinessReverseEngineeringArtifacts(
-      root, snapshot, makeAst(), makeGraph("paragraph CALCULATE-INTEREST; compiler evidence updated"), provider, config,
+      root, snapshot, makeAst(), secondEntities, provider, config, undefined, 3, secondGraph,
     );
     assert.equal(functionCalls.length, 3, "只有与变化图证据关联的 COBOL 函数需要重新抽取");
     assert.equal(second.functionManifest.stats.generated, 1);
