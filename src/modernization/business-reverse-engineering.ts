@@ -591,9 +591,13 @@ export async function createBusinessReverseEngineeringArtifacts(
     throw new Error("业务反向工程需要 discovery.json、ast.json 和 entities.json；请先执行 shard。");
   }
 
-  const unifiedEvidenceGraph = codeEvidenceGraph ?? (codeEvidenceRaw
-    ? JSON.parse(codeEvidenceRaw) as CodeEvidenceGraph
-    : buildCodeEvidenceGraph(entities, semanticGraph));
+  const storedEvidenceGraph = codeEvidenceRaw
+    ? JSON.parse(codeEvidenceRaw) as CodeEvidenceGraph : undefined;
+  if (codeEvidenceGraph && storedEvidenceGraph &&
+      sha256(JSON.stringify(codeEvidenceGraph)) !== sha256(JSON.stringify(storedEvidenceGraph))) {
+    throw new Error("传入的统一代码证据图与工作区文件不一致；请重新执行 discover/semantic。");
+  }
+  const unifiedEvidenceGraph = codeEvidenceGraph ?? storedEvidenceGraph ?? buildCodeEvidenceGraph(entities, semanticGraph);
   const codeEvidenceGraphFingerprint = codeEvidenceRaw
     ? sha256(codeEvidenceRaw) : sha256(JSON.stringify(unifiedEvidenceGraph));
   const inputFingerprints = {
@@ -611,9 +615,6 @@ export async function createBusinessReverseEngineeringArtifacts(
   const preAnalyzedCallSitesCompressed = Number(compactAstEvidence.preAnalyzedCallsOmitted ?? 0);
   const preAnalyzedCallCharactersOmitted = Number(compactAstEvidence.preAnalyzedCallCharactersOmitted ?? 0);
   const compactEntityEvidence = compactEntities(entities, summarizedCallLocations);
-  if (sha256(JSON.stringify(unifiedEvidenceGraph)) !== sha256(JSON.stringify(codeEvidenceGraph ?? unifiedEvidenceGraph))) {
-    throw new Error("传入的统一代码证据图与工作区证据不一致；请重新执行 discover/semantic。");
-  }
   const compactUnifiedEvidenceGraph = compactCodeEvidenceGraph(unifiedEvidenceGraph);
   const preAnalyzedCallRelationsCompressed = Number(compactEntityEvidence.preAnalyzedCallRelationsOmitted ?? 0);
   const preAnalyzedCallRelationCharactersOmitted = Number(compactEntityEvidence.preAnalyzedCallRelationCharactersOmitted ?? 0);
