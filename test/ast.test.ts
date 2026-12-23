@@ -413,8 +413,7 @@ test("Python from-import alias 与模块 namespace alias 按仓库公开符号�
       relation.evidence.resolver?.id === "module-export-call-resolver" &&
       relation.confidence === "high"));
 
-    const privateCall = calls.find((relation) =>
-      graph.entities.find((entity) => entity.id === relation.target)?.name === "private");
+    const privateCall = calls.find((relation) => relation.target === privateHelper.id);
     assert.ok(privateCall);
     assert.equal(privateCall.evidence.resolution, "resolved");
     assert.equal(privateCall.target, privateHelper.id);
