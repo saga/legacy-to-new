@@ -21,19 +21,19 @@ export function parsePythonModuleImport(
   specifier: string,
   moduleLevel: boolean,
 ): PythonModuleImport {
-  const fromImport = /^\\s*from\\s+([.\\w]+)\\s+import\\s+([\\s\\S]+?)\\s*$/m.exec(source);
+  const fromImport = /^\s*from\s+([.\w]+)\s+import\s+([\s\S]+?)\s*$/m.exec(source);
   if (fromImport?.[1] === specifier) {
-    const clause = (fromImport[2] ?? "").replace(/^\\(|\\)$/g, "").replace(/\\)\\s*$/, "");
+    const clause = (fromImport[2] ?? "").replace(/^\(|\)$/g, "").replace(/\)\s*$/, "");
     const parsed = clause.split(",").flatMap((raw): AstModuleBinding[] => {
-      const entry = raw.trim().replace(/^type\\s+/, "");
+      const entry = raw.trim().replace(/^type\s+/, "");
       if (!entry) return [];
       if (entry === "*") {
         return [{ kind: "star", importedName: "*", localName: "*", targetResolution: "export" }];
       }
-      const parts = entry.split(/\\s+as\\s+/);
+      const parts = entry.split(/\s+as\s+/);
       const importedName = (parts[0] ?? "").trim();
       const localName = (parts[1] ?? parts[0] ?? "").trim();
-      if (!/^[A-Za-z_]\\w*$/.test(importedName) || !/^[A-Za-z_]\\w*$/.test(localName)) return [];
+      if (!/^[A-Za-z_]\w*$/.test(importedName) || !/^[A-Za-z_]\w*$/.test(localName)) return [];
       return [{
         kind: "named",
         importedName,
@@ -43,13 +43,13 @@ export function parsePythonModuleImport(
       }];
     });
     const moduleCandidates = clause.split(",").flatMap((raw): AstModuleCandidateBinding[] => {
-      const entry = raw.trim().replace(/^type\\s+/, "");
+      const entry = raw.trim().replace(/^type\s+/, "");
       if (!entry || entry === "*") return [];
-      const parts = entry.split(/\\s+as\\s+/);
+      const parts = entry.split(/\s+as\s+/);
       const importedName = (parts[0] ?? "").trim();
       const localName = (parts[1] ?? parts[0] ?? "").trim();
-      if (!/^[A-Za-z_]\\w*$/.test(importedName) || !/^[A-Za-z_]\\w*$/.test(localName)) return [];
-      const childSpecifier = /^\\.+$/.test(specifier) ? specifier + importedName : specifier + "." + importedName;
+      if (!/^[A-Za-z_]\w*$/.test(importedName) || !/^[A-Za-z_]\w*$/.test(localName)) return [];
+      const childSpecifier = /^\.+$/.test(specifier) ? specifier + importedName : specifier + "." + importedName;
       return [{
         specifier: childSpecifier,
         binding: {
@@ -70,15 +70,15 @@ export function parsePythonModuleImport(
     };
   }
 
-  const plainImport = /^\\s*import\\s+([^;\\n]+)/m.exec(source);
+  const plainImport = /^\s*import\s+([^;\n]+)/m.exec(source);
   if (!plainImport?.[1]) return { kind: "import", moduleLevel, bindings: [], moduleCandidates: [] };
   const bindings = plainImport[1].split(",").flatMap((raw): AstModuleBinding[] => {
-    const match = /^\\s*([.\\w]+)(?:\\s+as\\s+([A-Za-z_]\\w*))?\\s*$/.exec(raw);
+    const match = /^\s*([.\w]+)(?:\s+as\s+([A-Za-z_]\w*))?\s*$/.exec(raw);
     if (match?.[1] !== specifier) return [];
     const moduleName = match[1]!;
     const explicitAlias = match[2] !== undefined;
     const localName = match[2] ?? moduleName.split(".")[0] ?? moduleName;
-    if (!/^[A-Za-z_]\\w*$/.test(localName)) return [];
+    if (!/^[A-Za-z_]\w*$/.test(localName)) return [];
     return [{
       kind: "namespace",
       importedName: moduleName,
@@ -97,7 +97,7 @@ export function resolvePythonModulePath(
   paths: Set<string>,
 ): string | undefined {
   if (!specifier) return undefined;
-  const relativeImport = /^(\\.+)(.*)$/.exec(specifier);
+  const relativeImport = /^(\.+)(.*)$/.exec(specifier);
   let candidate: string;
   if (relativeImport) {
     const dotCount = relativeImport[1]!.length;
@@ -130,8 +130,8 @@ export function parsePythonModuleExports(
   symbols: AstSymbol[],
   imports: AstImport[],
 ): { exports: AstExportBinding[]; policy: AstModuleExportPolicy } {
-  const hasAll = /^\\s*__all__\\s*=/m.test(source);
-  const allMatch = /^\\s*__all__\\s*=\\s*(\\[[\\s\\S]*?\\]|\\([\\s\\S]*?\\))/m.exec(source);
+  const hasAll = /^\s*__all__\s*=/m.test(source);
+  const allMatch = /^\s*__all__\s*=\s*(\[[\s\S]*?\]|\([\s\S]*?\))/m.exec(source);
   const policy: AstModuleExportPolicy = hasAll
     ? allMatch?.[1] ? "restricted" : "unknown"
     : "public";
@@ -140,7 +140,7 @@ export function parsePythonModuleExports(
     .filter((binding) => binding.kind === "named" && !binding.localName.startsWith("_"))
     .map((binding) => binding.localName);
   const exportedNames = hasAll
-    ? [...(allMatch?.[1] ?? "").matchAll(/["']([A-Za-z_]\\w*)["']/g)].map((match) => match[1]!)
+    ? [...(allMatch?.[1] ?? "").matchAll(/["']([A-Za-z_]\w*)["']/g)].map((match) => match[1]!)
     : [
         ...symbols.filter((symbol) =>
           symbol.qualifiedName === symbol.name && !symbol.name.startsWith("_"))
@@ -148,7 +148,7 @@ export function parsePythonModuleExports(
         ...importedNames,
       ];
   const allLine = hasAll
-    ? Math.max(1, source.slice(0, source.indexOf("__all__")).split(/\\r?\\n/).length)
+    ? Math.max(1, source.slice(0, source.indexOf("__all__")).split(/\r?\n/).length)
     : 1;
   const exports = [...new Set(exportedNames)].map((name) => {
     const symbol = symbols.find((item) =>
