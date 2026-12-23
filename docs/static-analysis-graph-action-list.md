@@ -54,7 +54,7 @@
 - [ ] C-07 重复业务规则候选：从控制流、表达式、字段读写和常量组合产生候选；相似代码只能作为候选，需保留差异和来源。
 - [ ] C-08 架构耦合分析：模块依赖环、扇入/扇出、变更共现、共享状态、跨层调用和数据耦合；区分结构事实与风险判断。
 - [ ] C-09 运行时证据接入：导入脱敏 OpenTelemetry/trace、批处理调度、数据库审计、消息和文件事件；把观察窗口与覆盖范围作为证据属性。
-- [~] C-10 已新增统一 `coverage-ledger.json`、`coverage <repo>` 与 `coverage <repo> --files` CLI：记录 inventory、排除/截断原因、逐文件 parsed/syntax_error/parser_error/not_analyzed/unparsed_source/not_ast_source 状态、语言/扩展名统计、统一图节点/关系/resolution 计数及 semantic 区域 coverage/gap list；semantic 命令会更新同一账本。模块级/符号级/运行时观察窗口、所有业务报告引用同一 manifest 仍待补齐。
+- [x] C-10 已新增统一 `coverage-ledger.json`、`coverage <repo>` 与 `coverage <repo> --files` CLI：记录 inventory、排除/截断原因、逐文件 parsed/syntax_error/parser_error/not_analyzed/unparsed_source/not_ast_source 状态、语言/扩展名统计、统一图节点/关系/resolution 计数及 semantic 区域 coverage/gap list；semantic 命令更新同一账本。模块级/符号级/运行时观察窗口、所有业务报告引用同一 manifest 仍待补齐。
 
 ## D. Haiku 语义预分析与模型路由
 

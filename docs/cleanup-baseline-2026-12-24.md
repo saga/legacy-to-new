@@ -67,7 +67,7 @@
 1. AST 是语法事实，不应由关系图替代。
 2. EntityGraph 是 discover/shard 与 semantic builder 的内部确定性中间输入；SemanticGraph 只在 semantic builder 内存中构建。下游 business、assess、plan、Business Function extraction、legacy-hazards 统一读取 CodeEvidenceGraph。
 3. CodeEvidenceGraph 是 EntityGraph / SemanticGraph 的归一化完整视图；graph、coverage、Semantic Queue、business、assess、plan、Business Function extraction 和 legacy-hazards 均以它作为下游关系证据输入。
-4. Coverage Ledger 接收 DiscoverySnapshot、AST、EntityGraph、SemanticGraph；文件覆盖和关系状态必须分清，不能把它视为图副本。
+4. Coverage Ledger 接收 DiscoverySnapshot、AST 和 CodeEvidenceGraph；它读取统一图的关系状态及 semantic 覆盖信息，但仍独立保存逐文件解析状态、排除和截断原因。
 5. Semantic Queue 是 CodeEvidenceGraph 派生的有界候选视图，不是另一份完整图。
 
 因此仍需保留 `entities.json` 作为 discover/shard 到 semantic builder 的内部中间输入；`semantic-graph.json` 已停止持久化，其语义内容合并到 `code-evidence-graph.json` 的 `semantic` 区域。统一图 provenance 还保留 EntityGraph / SemanticGraph 的原始记录 ID，可从统一图追溯来源。下一步重点是建立固定 golden 语料，验证跨分片合并、精度/召回和 Coverage Ledger 一致性；再评估能否进一步消除 EntityGraph 的独立落盘。

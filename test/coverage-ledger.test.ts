@@ -4,6 +4,7 @@ import { buildCoverageLedger } from "../src/discovery/coverage-ledger.js";
 import type { AstSnapshot } from "../src/discovery/ast.js";
 import type { EntityGraph } from "../src/discovery/entity-graph.js";
 import { buildCodeEvidenceGraph } from "../src/discovery/evidence-graph.js";
+import type { SemanticGraph } from "../src/semantic/graph.js";
 import type { DiscoverySnapshot } from "../src/discovery/scanner.js";
 
 const snapshot: DiscoverySnapshot = {
@@ -106,4 +107,54 @@ test("coverage ledger records per-file parser states and unresolved graph relati
   assert.equal(ledger.codeEvidenceGraph.byResolution.unresolved, 1);
   assert.ok(ledger.gaps.some((gap) => gap.code === "RELATIONS_UNRESOLVED_OR_AMBIGUOUS"));
   assert.equal(ledger.sourceInventoryDigest.length, 64);
+});
+
+
+test("Coverage Ledger 从统一图 semantic 区域读取外部证据覆盖和 unresolved gap", () => {
+  const semantic: SemanticGraph = {
+    schemaVersion: 1,
+    generatedAt: "2026-12-21T00:00:00.000Z",
+    generator: "semantic-evidence-layer",
+    repository: { id: "repo", name: "sample", root: "/workspace/sample" },
+    nodes: [
+      { id: "sf", kind: "file", name: "src/main.ts", repositoryId: "repo", source: { path: "src/main.ts" } },
+      { id: "st", kind: "table", name: "LEDGER", repositoryId: "repo" },
+    ],
+    edges: [{
+      id: "se1", source: "sf", target: "st", type: "reads_data",
+      evidence: { kind: "compiler", path: "src/main.ts", line: 3, resolution: "resolved" },
+      confidence: "high",
+    }],
+    unresolved: [{
+      category: "external-reference", source: "sf", detail: "A referenced service was not indexed.",
+      path: "src/main.ts", line: 4, resolution: "unresolved", confidence: "low",
+      resolver: { id: "compiler-index", version: "1", strategy: "symbol-table" },
+    }],
+    coverage: {
+      inventoryFiles: 4, inspectedFiles: 2, skippedOversizeFiles: 0, inventoryTruncated: false,
+      externalEvidence: { compiler: { loaded: true, edges: 1, files: 1 } },
+      runtimeSpans: 0, compilerLspEdges: 1, evidenceCounts: { compiler: 1 },
+    },
+    platforms: [],
+    cobolFindings: [],
+    stats: {
+      nodes: 2, edges: 1,
+      nodesByKind: { file: 1, table: 1 },
+      edgesByType: { reads_data: 1 },
+      edgesByEvidence: { compiler: 1 },
+    },
+  };
+  const graph = buildCodeEvidenceGraph(entities, semantic);
+  const ledger = buildCoverageLedger(snapshot, ast, graph);
+  assert.equal(ledger.codeEvidenceGraph.nodes, graph.nodes.length);
+  assert.equal(ledger.codeEvidenceGraph.relations, graph.edges.length);
+  assert.equal(ledger.semantic?.nodes, 2);
+  assert.equal(ledger.semantic?.edges, 1);
+  assert.equal(ledger.semantic?.unresolved, 1);
+  assert.equal(ledger.semantic?.compilerLspEdges, 1);
+  assert.equal(ledger.semantic?.runtimeSpans, 0);
+  assert.equal(ledger.semantic?.byEvidence.compiler, 1);
+  assert.equal(ledger.semantic?.byRelationType.reads_data, 1);
+  assert.equal(ledger.semantic?.externalEvidence.compiler?.loaded, true);
+  assert.ok(ledger.gaps.some((gap) => gap.code === "SEMANTIC_EVIDENCE_UNRESOLVED" && gap.count === 1));
 });
