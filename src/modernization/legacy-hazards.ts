@@ -3,9 +3,8 @@ import { parseSourceRevision } from "./source-revision.js";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, posix, relative, resolve, sep } from "node:path";
 import type { AstSnapshot } from "../discovery/ast.js";
-import type { EntityGraph } from "../discovery/entity-graph.js";
+import type { CodeEvidenceGraph } from "../discovery/evidence-graph.js";
 import type { DiscoverySnapshot, ScannedFile } from "../discovery/scanner.js";
-import type { SemanticGraph } from "../semantic/graph.js";
 import { assertDiscoveryFresh, redactSensitiveValues } from "../discovery/scanner.js";
 import { readArtifact, writeArtifact } from "../storage/artifacts.js";
 
@@ -21,7 +20,7 @@ export interface LegacyHazardFinding {
 }
 export interface LegacyHazardReport {
   schemaVersion: 1; generatedAt: string; sourceRevision: string; analysisFingerprint: string;
-  inputDigests: { discovery: string; ast: string; entities: string; semanticGraph: string | null };
+  inputDigests: { discovery: string; ast: string; codeEvidenceGraph: string };
   sourceFileDigests: Record<string, string>;
   coverage: {
     inventoryFiles: number; inspectedTextFiles: number; skippedFiles: number;
@@ -338,20 +337,22 @@ function markdown(report: LegacyHazardReport): string {
 }
 
 export async function analyzeLegacyHazards(
-  rootPath: string, snapshot: DiscoverySnapshot, ast: AstSnapshot, entities: EntityGraph, semanticGraph?: SemanticGraph,
+  rootPath: string, snapshot: DiscoverySnapshot, ast: AstSnapshot, codeEvidenceGraph: CodeEvidenceGraph,
 ): Promise<LegacyHazardReport> {
   await assertDiscoveryFresh(rootPath, snapshot);
-  const [discoveryRaw, astRaw, entitiesRaw, semanticRaw, preflight] = await Promise.all([
+  const [discoveryRaw, astRaw, codeGraphRaw, preflight] = await Promise.all([
     readArtifact(rootPath, "discovery.json"), readArtifact(rootPath, "ast.json"),
-    readArtifact(rootPath, "entities.json"), readArtifact(rootPath, "semantic-graph.json"),
-    readArtifact(rootPath, "PREFLIGHT.md"),
+    readArtifact(rootPath, "code-evidence-graph.json"), readArtifact(rootPath, "PREFLIGHT.md"),
   ]);
-  if (!discoveryRaw || !astRaw || !entitiesRaw) throw new Error("遗留风险审计需要 discovery.json、ast.json 和 entities.json。");
+  if (!discoveryRaw || !astRaw || !codeGraphRaw) throw new Error("遗留风险审计需要 discovery.json、ast.json 和 code-evidence-graph.json。");
+  const storedGraph = JSON.parse(codeGraphRaw) as CodeEvidenceGraph;
+  if (hash(JSON.stringify(storedGraph)) !== hash(JSON.stringify(codeEvidenceGraph))) {
+    throw new Error("遗留风险审计收到的统一图与工作区证据不一致；请重新执行 discover/semantic。");
+  }
   const root = await realpath(resolve(rootPath));
   const { sources, digests, skipped } = await readSources(root, snapshot);
   const inputDigests = {
-    discovery: hash(discoveryRaw), ast: hash(astRaw), entities: hash(entitiesRaw),
-    semanticGraph: semanticRaw ? hash(semanticRaw) : null,
+    discovery: hash(discoveryRaw), ast: hash(astRaw), codeEvidenceGraph: hash(codeGraphRaw),
   };
   const analysisFingerprint = hash(JSON.stringify({ inputDigests, sourceFileDigests: digests }));
   const findings: LegacyHazardFinding[] = [];
@@ -392,12 +393,14 @@ export async function analyzeLegacyHazards(
     }
   }
 
-  const fileEntityById = new Map(entities.entities.filter((entity) => entity.type === "file")
-    .map((entity) => [entity.id, entity.source?.path ?? entity.name]));
+  const codeNodeById = new Map(codeEvidenceGraph.nodes.map((node) => [node.id, node]));
+  const filePathByNodeId = new Map(codeEvidenceGraph.nodes
+    .filter((node) => node.kind === "file")
+    .map((node) => [node.id, node.source?.path ?? node.name]));
   const staticallyImportedFiles = new Set<string>();
-  for (const relation of entities.relations) {
-    if (relation.type !== "imports") continue;
-    const targetPath = fileEntityById.get(relation.target);
+  for (const edge of codeEvidenceGraph.edges) {
+    if (edge.type !== "imports") continue;
+    const targetPath = filePathByNodeId.get(edge.target);
     if (targetPath) staticallyImportedFiles.add(targetPath);
   }
   const recognizedEntryPoints = new Set(snapshot.entryPoints);
@@ -409,7 +412,7 @@ export async function analyzeLegacyHazards(
     if (!SOURCE_EXT.has(parsed.path.slice(parsed.path.lastIndexOf(".")))) continue;
     const evidence = [{
       path: parsed.path,
-      detail: "AST 中包含 " + parsed.symbols.length + " 个定义；EntityGraph 未发现入向 imports 关系，扫描器也未将其识别为入口。",
+      detail: "AST 中包含 " + parsed.symbols.length + " 个定义；统一图未发现入向 imports 关系，扫描器也未将其识别为入口。",
     }];
     add({
       id: idFor("unreferenced-module-candidate", evidence), category: "unreferenced-symbol",
@@ -509,32 +512,36 @@ export async function analyzeLegacyHazards(
     });
   }
 
-  const nodeMap = new Map(semanticGraph?.nodes.map((n) => [n.id, n]) ?? []);
+  const nodeMap = codeNodeById;
   const incoming = new Map<string, Set<string>>(), outgoing = new Map<string, Set<string>>();
-  for (const edge of semanticGraph?.edges ?? []) {
+  for (const edge of codeEvidenceGraph.edges) {
     if (!nodeMap.has(edge.source) || !nodeMap.has(edge.target)) continue;
     const a = incoming.get(edge.target) ?? new Set<string>(); a.add(edge.source); incoming.set(edge.target, a);
     const b = outgoing.get(edge.source) ?? new Set<string>(); b.add(edge.target); outgoing.set(edge.source, b);
   }
-  const hotspots = (semanticGraph?.nodes ?? [])
-    .filter((n) => ["program", "service", "file", "symbol", "job"].includes(n.kind))
+  const hotspots = codeEvidenceGraph.nodes
+    .filter((node) => ["program", "service", "file", "symbol", "job"].includes(node.kind))
     .map((node) => ({ node, degree: (incoming.get(node.id)?.size ?? 0) + (outgoing.get(node.id)?.size ?? 0) }))
-    .filter((x) => x.degree >= 12).sort((a, b) => b.degree - a.degree).slice(0, 30);
+    .filter((item) => item.degree >= 12).sort((left, right) => right.degree - left.degree).slice(0, 30);
   for (const item of hotspots) {
-    const evidence = [{ path: item.node.source?.path ?? ".legacy-modernization/semantic-graph.json",
+    const sourcePath = item.node.source?.path ?? ".legacy-modernization/code-evidence-graph.json";
+    const evidence = [{
+      path: sourcePath,
       ...(item.node.source?.line ? { startLine: item.node.source.line } : {}),
-      detail: "语义图中关联 " + item.degree + " 个不同邻接节点；并非完整耦合度证明。" }];
+      ...(item.node.source?.endLine ? { endLine: item.node.source.endLine } : {}),
+      detail: "统一证据图中关联 " + item.degree + " 个不同邻接节点；来源和解析状态保存在关系 provenance 中，并非完整耦合度证明。",
+    }];
     add({
       id: idFor("dependency-hotspot", evidence), category: "dependency-hotspot",
       rule: "high-degree-node", severity: "low", confidence: "medium", status: "candidate",
       title: "依赖图中的高连接度节点：" + item.node.name,
       description: "该节点可能是共享服务、公共数据访问层、主程序或被过度复用的模块；需要优先做影响分析，而不是直接拆分。",
-      evidence, recommendedVerification: "核对编译器/LSP 调用图、运行时轨迹、批处理调度、部署依赖和调用方清单。",
+      evidence, recommendedVerification: "核对统一图 provenance、编译器/LSP 调用图、运行时轨迹、批处理调度、部署依赖和调用方清单。",
       disposition: "preserve-until-verified",
     });
   }
   const tableUsers = new Map<string, Set<string>>();
-  for (const edge of semanticGraph?.edges ?? []) {
+  for (const edge of codeEvidenceGraph.edges) {
     if (!["reads_data", "writes_data"].includes(edge.type)) continue;
     const from = nodeMap.get(edge.source), to = nodeMap.get(edge.target);
     if (to?.kind !== "table" || !from) continue;
@@ -543,9 +550,13 @@ export async function analyzeLegacyHazards(
   for (const [tableId, users] of tableUsers) {
     if (users.size < 2) continue;
     const table = nodeMap.get(tableId)!;
-    const evidence = [{ path: table.source?.path ?? ".legacy-modernization/semantic-graph.json",
+    const sourcePath = table.source?.path ?? ".legacy-modernization/code-evidence-graph.json";
+    const evidence = [{
+      path: sourcePath,
       ...(table.source?.line ? { startLine: table.source.line } : {}),
-      detail: "至少 " + users.size + " 个不同程序/服务节点读写该数据表。" }];
+      ...(table.source?.endLine ? { endLine: table.source.endLine } : {}),
+      detail: "至少 " + users.size + " 个不同程序/服务节点通过统一证据图读写该数据表；具体证据等级见关系 provenance。",
+    }];
     add({
       id: idFor("shared-data-table", evidence), category: "shared-data-coupling",
       rule: "shared-table-access", severity: "medium", confidence: "medium", status: "candidate",
@@ -608,16 +619,15 @@ export async function analyzeLegacyHazards(
 
 export async function verifyLegacyHazards(rootPath: string): Promise<LegacyHazardReport> {
   const root = resolve(rootPath);
-  const [reportRaw, discoveryRaw, astRaw, entitiesRaw, semanticRaw] = await Promise.all([
+  const [reportRaw, discoveryRaw, astRaw, codeGraphRaw] = await Promise.all([
     readArtifact(root, "LEGACY_HAZARDS.json"), readArtifact(root, "discovery.json"),
-    readArtifact(root, "ast.json"), readArtifact(root, "entities.json"), readArtifact(root, "semantic-graph.json"),
+    readArtifact(root, "ast.json"), readArtifact(root, "code-evidence-graph.json"),
   ]);
-  if (!reportRaw || !discoveryRaw || !astRaw || !entitiesRaw) throw new Error("缺少 LEGACY_HAZARDS.json 或其输入证据；必须重新执行 business。");
+  if (!reportRaw || !discoveryRaw || !astRaw || !codeGraphRaw) throw new Error("缺少 LEGACY_HAZARDS.json 或其输入证据；必须重新执行 business。");
   const report = JSON.parse(reportRaw) as LegacyHazardReport;
-  const inputs = { discovery: hash(discoveryRaw), ast: hash(astRaw), entities: hash(entitiesRaw),
-    semanticGraph: semanticRaw ? hash(semanticRaw) : null };
+  const inputs = { discovery: hash(discoveryRaw), ast: hash(astRaw), codeEvidenceGraph: hash(codeGraphRaw) };
   if (JSON.stringify(inputs) !== JSON.stringify(report.inputDigests)) {
-    throw new Error("遗留风险审计的 discovery / AST / EntityGraph / semantic 证据已变化；必须重新执行 business。");
+    throw new Error("遗留风险审计的 discovery / AST / 统一代码证据图已变化；必须重新执行 business。");
   }
   const snapshot = JSON.parse(discoveryRaw) as DiscoverySnapshot;
   await assertDiscoveryFresh(root, snapshot);

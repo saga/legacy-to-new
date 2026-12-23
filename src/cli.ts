@@ -659,7 +659,7 @@ async function runBusinessReverseEngineering(
     } else {
       await logger.emit("semantic.pre-analysis.skipped", { reason: "semantic-analysis-queue.json 不存在" }, "warn");
     }
-    const hazards = await analyzeLegacyHazards(root, snapshot, ast, entities, semanticGraph);
+    const hazards = await analyzeLegacyHazards(root, snapshot, ast, codeEvidenceGraph);
     await logger.emit("legacy.hazards.generated", {
       findings: hazards.summary.findings,
       byCategory: hazards.summary.byCategory,

@@ -6,6 +6,7 @@ import test from "node:test";
 import { scanRepository } from "../../src/discovery/scanner.js";
 import type { AstSnapshot } from "../../src/discovery/ast.js";
 import { buildEntityGraph } from "../../src/discovery/entity-graph.js";
+import { buildCodeEvidenceGraph } from "../../src/discovery/evidence-graph.js";
 import { analyzeLegacyHazards, verifyLegacyHazards } from "../../src/modernization/legacy-hazards.js";
 import { initializeArtifactLayout, readArtifact, writeArtifact } from "../../src/storage/artifacts.js";
 
@@ -82,9 +83,11 @@ test("legacy hazard audit detects macro/config branches, stale docs, maintenance
     await writeArtifact(root, "discovery.json", JSON.stringify(snapshot));
     await writeArtifact(root, "ast.json", JSON.stringify(ast));
     await writeArtifact(root, "entities.json", JSON.stringify(entities));
+    const codeEvidenceGraph = buildCodeEvidenceGraph(entities);
+    await writeArtifact(root, "code-evidence-graph.json", JSON.stringify(codeEvidenceGraph));
     await writeArtifact(root, "PREFLIGHT.md", "**固定源码版本（commit / tag）：** legacy-r1\n");
 
-    const report = await analyzeLegacyHazards(root, snapshot, ast, entities);
+    const report = await analyzeLegacyHazards(root, snapshot, ast, codeEvidenceGraph);
     assert.ok(report.findings.some((item) => item.rule === "literal-disabled-branch"));
     assert.ok(report.findings.some((item) => item.rule === "inactive-build-profile-branch"));
     assert.ok(report.findings.some((item) => item.rule === "contradictory-macro-branch"));
