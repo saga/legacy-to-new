@@ -105,6 +105,20 @@ function hashId(kind: string, value: string): string {
   return kind + "_" + createHash("sha256").update(kind + ":" + value).digest("hex").slice(0, 24);
 }
 function normalizedName(value: string): string { return value.trim().replace(/\\/g, "/"); }
+function mergeSourceLocations(
+  current: CodeEvidenceNode["source"] | undefined,
+  incoming: CodeEvidenceNode["source"] | undefined,
+): CodeEvidenceNode["source"] | undefined {
+  if (!current) return incoming;
+  if (!incoming) return current;
+  return {
+    path: current.path || incoming.path,
+    ...(current.line !== undefined || incoming.line !== undefined
+      ? { line: current.line ?? incoming.line } : {}),
+    ...(current.endLine !== undefined || incoming.endLine !== undefined
+      ? { endLine: current.endLine ?? incoming.endLine } : {}),
+  };
+}
 function canonicalKind(kind: string): EvidenceNodeKind {
   if (kind === "external_reference" || kind === "external") return "external";
   if (kind === "symbol" || kind === "function") return "symbol";
@@ -213,7 +227,7 @@ export function buildCodeEvidenceGraph(entityGraph: EntityGraph, semanticGraph?:
     const key = nodeKey(kind, name, path, moduleMetadata?.repositoryId);
     const id = hashId("evidence_node", key);
     const previous = nodes.get(id);
-    const mergedSource = source ?? previous?.source;
+    const mergedSource = mergeSourceLocations(previous?.source, source);
     const provenanceList = previous?.provenance ?? [];
     if (!provenanceList.some((item) => JSON.stringify(item) === JSON.stringify(provenance))) provenanceList.push(provenance);
     const moduleExports = [...(previous?.moduleExports ?? [])];

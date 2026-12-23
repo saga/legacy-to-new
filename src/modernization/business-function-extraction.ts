@@ -252,9 +252,11 @@ function addToIntervalIndex<T>(
 ): void {
   if (!path) return;
   const bucket = index.get(path) ?? { byStart: [], byEnd: [], withoutRange: [] };
-  if (typeof start === "number" && typeof end === "number" &&
-      Number.isFinite(start) && Number.isFinite(end) && end >= start) {
-    const entry = { start, end, item };
+  const rangeStart = typeof start === "number" && Number.isFinite(start) ? start : end;
+  const rangeEnd = typeof end === "number" && Number.isFinite(end) ? end : start;
+  if (typeof rangeStart === "number" && typeof rangeEnd === "number" &&
+      Number.isFinite(rangeStart) && Number.isFinite(rangeEnd) && rangeEnd >= rangeStart) {
+    const entry = { start: rangeStart, end: rangeEnd, item };
     bucket.byStart.push(entry);
     bucket.byEnd.push(entry);
   } else {

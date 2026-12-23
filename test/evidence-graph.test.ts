@@ -296,3 +296,20 @@ test("统一图节点来源保留 EntityGraph 的 AST/manifest/import-resolution
   assert.ok(sourceNode);
   assert.equal(sourceNode.provenance[0]?.originMethod, "manifest");
 });
+
+
+test("SemanticGraph 单行定位不得覆盖 EntityGraph 的完整 AST 源码范围", () => {
+  const graph = buildCodeEvidenceGraph(entities, {
+    ...semantic,
+    nodes: [...semantic.nodes, {
+      id: "semantic-main",
+      kind: "symbol",
+      name: "main",
+      repositoryId: "repo",
+      source: { path: "src/main.ts", line: 2 },
+    }],
+  });
+  const main = graph.nodes.find((node) => node.kind === "symbol" && node.name === "main");
+  assert.ok(main);
+  assert.deepEqual(main.source, { path: "src/main.ts", line: 1, endLine: 3 });
+});
