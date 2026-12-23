@@ -181,7 +181,7 @@ function resolveCallRelations(
     const starReExports = reExports.filter((item) =>
       (item.bindings ?? []).some((binding) => binding.kind === "star"));
     if (file.moduleExportPolicy === "restricted" && !exported.length) return [];
-    if (!exported.length && !starReExports.length) return [];
+    if (!exported.length && !reExports.length) return [];
 
     const local = exported.flatMap((item) => matches(modulePath, item.localName, new Set(), true));
     const explicitForwarded: KnowledgeEntity[] = [];
@@ -189,10 +189,10 @@ function resolveCallRelations(
       for (const binding of reExport.bindings ?? []) {
         if (binding.kind === "star" || binding.kind === "namespace") continue;
         if (binding.exportedName === exportName) {
-          const target = binding.targetResolution === "declaration"
-            ? matches(reExport.path, binding.importedName, new Set(), true)
-            : resolveExported(reExport.path, binding.importedName, nextVisited);
-          explicitForwarded.push(...target);
+          if (binding.targetResolution === "declaration") {
+            explicitForwarded.push(...matches(reExport.path, binding.importedName, new Set(), true));
+          }
+          explicitForwarded.push(...resolveExported(reExport.path, binding.importedName, nextVisited));
         }
       }
     }
@@ -254,10 +254,12 @@ function resolveCallRelations(
           if (binding.targetResolution === "declaration") {
             strategies.add("namespace-declaration-import");
             candidates.push(...matches(item.path, targetName, new Set(), true, targetName.includes(".")));
-          } else {
-            strategies.add("namespace-export-import");
-            candidates.push(...resolveExported(item.path, targetName));
           }
+          candidates.push(...resolveExported(item.path, targetName));
+        } else if (namespaceCall && binding.kind === "named" && binding.localName === namespaceName) {
+          attempted = true;
+          strategies.add("namespace-re-export");
+          candidates.push(...resolveNamespaceMember(item.path, binding.importedName, namespaceMembers.join(".")));
         } else if (!namespaceCall && binding.kind === "star" && binding.localName === "*") {
           attempted = true;
           strategies.add("star-export-import");
@@ -268,10 +270,9 @@ function resolveCallRelations(
           if (binding.targetResolution === "declaration") {
             strategies.add("explicit-declaration-import");
             candidates.push(...matches(item.path, binding.importedName, new Set(), true));
-          } else {
-            strategies.add("named-export-import");
-            candidates.push(...resolveExported(item.path, binding.importedName));
           }
+          candidates.push(...resolveExported(item.path, binding.importedName));
+          if (binding.targetResolution !== "declaration") strategies.add("named-export-import");
         }
       }
     }
@@ -287,8 +288,7 @@ function resolveCallRelations(
       };
     }
 
-    // 非 JS / TS 语言当前没有统一的 imported/local/exported 绑定字段；
-    // 保留旧的文件名候选作为 inferred，不把它升级为 resolved。
+    // 没有显式模块绑定合同的旧语言，保留文件内同名候选作为 inferred。
     const legacyImports = imports.filter((item) => item.bindings === undefined);
     if (legacyImports.length) {
       const imported = legacyImports.flatMap((item) => matches(item.path, callee, new Set(), true));
@@ -609,10 +609,12 @@ export function mergeEntityGraphs(graphs: readonly EntityGraph[], snapshot: Disc
       if (entity.type === "file" && existing?.type === "file") {
         // 引用方分片会携带目标文件占位节点；后续合并不得用占位节点覆盖定义分片的导出表。
         const moduleExports = entity.moduleExports ?? existing.moduleExports;
+        const moduleExportPolicy = entity.moduleExportPolicy ?? existing.moduleExportPolicy;
         entities.set(entity.id, {
           ...existing,
           ...entity,
           ...(moduleExports !== undefined ? { moduleExports: moduleExports.map((item) => ({ ...item })) } : {}),
+          ...(moduleExportPolicy !== undefined ? { moduleExportPolicy } : {}),
         });
       } else {
         entities.set(entity.id, entity);
