@@ -19,7 +19,6 @@ const ARTIFACTS = {
   ast: "ast.json",
   discovery: "discovery.json",
   assessment: "ASSESSMENT.md",
-  migrationPlan: "MODERNIZATION_BRIEF.md",
   topology: "TOPOLOGY.json",
   topologyHtml: "TOPOLOGY.html",
   businessRules: "BUSINESS_RULES.md",

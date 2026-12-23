@@ -1,19 +1,21 @@
 # 工作区模板（结构版本 2）
 
-CLI 会在目标仓库下创建私有目录 .legacy-modernization/。UUID、绝对路径、时间戳和任务状态由工作流自动生成。
+CLI 会在目标仓库下创建私有目录 `.legacy-modernization/`。UUID、绝对路径、时间戳和任务状态由工作流自动生成。
 
 ## 控制与决策文件
 
-- context.json：目标仓库、源码路径 / 版本、只读边界、意图、路径选择、预检和基线状态。
-- tasks.json：唯一任务状态来源，包含依赖、执行模式、启用状态、必需检查、证据和时间戳。
-- INTENT.md：人工填写业务问题、期望结果、首选路径、约束、非目标和负责人。
-- PREFLIGHT.md：人工确认范围、环境、工具链、历史尝试、源码版本、负责人和禁止操作。
-- BASELINE.md：基线状态和源码 / 环境版本；初始化不会运行构建或测试。
-- agent-routing.json：模型档位、角色路由、并发上限和摘要长度。
-- entities.json：确定性实体关系图，初始化时为空。
-- discovery.json / ast.json：模型调用前生成的本地清点和解析证据。
-- ASSESSMENT.md：预检批准后生成的评估。
-- MODERNIZATION_BRIEF.md：评估批准后生成的迁移计划。
+- `workspace-state.json`：唯一权威状态快照，包含 schema 版本、revision、context 和 tasks；由 CLI 原子更新。
+- `context.json`、`tasks.json`：为旧工具保留的兼容镜像，不是权威状态来源。旧工作区缺少快照时，加载器仍会从这两个文件迁移读取。
+- `INTENT.md`：人工填写业务问题、期望结果、首选路径、约束、非目标和负责人。
+- `PREFLIGHT.md`：人工确认范围、环境、工具链、历史尝试、源码版本、负责人和禁止操作。
+- `BASELINE.md`：基线状态和源码 / 环境版本；初始化不会运行构建或测试。
+- `agent-routing.json`：模型档位、角色路由、并发上限和摘要长度。
+- `entities.json`：确定性实体关系图，初始化时为空。
+- `discovery.json` / `ast.json`：模型调用前生成的本地清点和解析证据。
+- `ASSESSMENT.md`：预检批准后生成的评估。
+- `MODERNIZATION_BRIEF.md`：评估批准后生成的迁移计划。
+
+任务是否完成，以 `workspace-state.json` 中的任务状态和必需检查证据为准。直接编辑 `tasks.json` 兼容镜像不会产生有效状态变更或人工审批。
 
 ## 后续阶段产物
 
@@ -21,8 +23,11 @@ TOPOLOGY.json、TOPOLOGY.html、DATA_OBJECTS.md、BUSINESS_RULES.md、BUSINESS_L
 
 ## 目录
 
+以下是初始化后的工作区结构示意。`workspace-state.json` 由 CLI 生成；`context.json` 和 `tasks.json` 是兼容镜像。
+
 ```text
 .legacy-modernization/
+├── workspace-state.json
 ├── context.json
 ├── tasks.json
 ├── INTENT.md
@@ -61,7 +66,7 @@ TOPOLOGY.json、TOPOLOGY.html、DATA_OBJECTS.md、BUSINESS_RULES.md、BUSINESS_L
 
 ## 状态与来源契约
 
-任务只有在必需检查全部完成、每项检查都有证据、依赖任务均完成后才可标记 done。人工审批是独立任务，不得由模型输出或直接编辑 tasks.json 代替。
+任务只有在必需检查全部完成、每项检查都有证据、依赖任务均完成后才可标记 done。任务状态由 `workspace-state.json` 维护；人工审批是独立任务，不得由模型输出或直接编辑兼容镜像代替。
 
 扫描记录目录和文件指纹。源码发生变化时，必须重新扫描；相关下游产物和审批会自动失效。审批记录绑定被审阅文件的 SHA-256，文件修改后不可沿用。
 
