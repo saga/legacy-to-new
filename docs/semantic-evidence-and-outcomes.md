@@ -117,7 +117,7 @@ AST 对 JavaScript / TypeScript ES Module 保留模块绑定，而不只保存�
 - 同一公开名称存在多个定义时保留 ambiguous 与候选目标，不静默挑选 overload。
 - 文件节点保存导出表，导入关系保存绑定元数据；分片缓存合并后再执行关系解析。AST extractor 与 EntityGraph builder fingerprint 已同步升级，旧缓存会重建相应 AST / graph 产物。
 
-当前强解析范围是仓库 inventory 中可解析的相对路径 JS / TS ES Module。bare package specifier、tsconfig path mapping、package 条件导出、CommonJS require、运行时 import() 和跨语言模块可见性尚未实现。Python、Java、Go、C# 等其它语言尚无同等的 imported/local/exported 绑定合同；其中已有的直接导入同名匹配继续保持 inferred，不升级为 resolved。
+当前 JS / TS 强解析范围是仓库 inventory 中可解析的相对路径 ES Module。Python 另支持仓库根目录下的直接模块路径：`from app.utils import normalize as clean`、`import app.utils as util` 和 `from app.utils import *`；star import 的可见符号取字面量 `__all__`，未声明 `__all__` 时取公开顶层符号，显式命名导入仍可访问下划线开头的顶层符号。Python 相对点导入、包 `__init__.py` 转导出、动态计算的 `__all__`、namespace package、`sys.path` 和已安装第三方包尚未解析。其他语言如 Java、Go、C# 等仍缺少同等的 imported/local/exported 绑定合同；已有同名启发式继续保持 inferred，不升级为 resolved。JS/TS 的 bare package specifier、`tsconfig` path mapping、条件导出、CommonJS `require` 与运行时 `import()` 也尚未实现。
 
 ## 11. Resolver 来源、版本与置信度
 

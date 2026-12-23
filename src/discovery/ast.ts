@@ -408,7 +408,22 @@ function parseModuleBindings(source: string, nodeType: string): AstModuleBinding
   return [];
 }
 
-function parseExports(root: SyntaxNode, grammar: string): AstExportBinding[] {
+function parseExports(root: SyntaxNode, grammar: string, source: string, symbols: AstSymbol[]): AstExportBinding[] {
+  if (grammar === "python") {
+    const hasAll = /^\s*__all__\s*=/m.test(source);
+    const allMatch = /^\s*__all__\s*=\s*(\[[\s\S]*?\]|\([\s\S]*?\))/m.exec(source);
+    const exportedNames = hasAll
+      ? [...(allMatch?.[1] ?? "").matchAll(/["']([A-Za-z_]\w*)["']/g)].map((match) => match[1]!)
+      : symbols.filter((symbol) =>
+          symbol.qualifiedName === symbol.name && !symbol.name.startsWith("_"))
+        .map((symbol) => symbol.name);
+    return [...new Set(exportedNames)].flatMap((name) =>
+      symbols.filter((symbol) => symbol.qualifiedName === symbol.name && symbol.name === name)
+        .map((symbol) => ({
+          localName: symbol.name, exportedName: symbol.name, kind: "named" as const, line: symbol.startLine,
+        })))
+      .sort((left, right) => left.line - right.line || left.exportedName.localeCompare(right.exportedName));
+  }
   if (grammar !== "javascript" && grammar !== "typescript" && grammar !== "tsx") return [];
   const exports: AstExportBinding[] = [];
   const seen = new Set<string>();
@@ -565,6 +580,35 @@ function parseTags(
   return { symbols, calls, diagnostics };
 }
 
+function parsePythonModuleBindings(source: string, specifier: string): AstModuleBinding[] {
+  const fromImport = /^\s*from\s+([.\w]+)\s+import\s+([\s\S]+?)\s*$/m.exec(source);
+  if (fromImport?.[1] === specifier) {
+    const clause = (fromImport[2] ?? "").replace(/^\(|\)$/g, "").replace(/\)\s*$/, "");
+    return clause.split(",").flatMap((raw) => {
+      const entry = raw.trim().replace(/^type\s+/, "");
+      if (!entry) return [];
+      if (entry === "*") return [{ kind: "star" as const, importedName: "*", localName: "*" }];
+      const parts = entry.split(/\s+as\s+/);
+      const importedName = (parts[0] ?? "").trim();
+      const localName = (parts[1] ?? parts[0] ?? "").trim();
+      if (!/^[A-Za-z_]\w*$/.test(importedName) || !/^[A-Za-z_]\w*$/.test(localName)) return [];
+      return [{ kind: "named" as const, importedName, localName }];
+    });
+  }
+
+  const plainImport = /^\s*import\s+([^;\n]+)/m.exec(source);
+  if (!plainImport?.[1]) return [];
+  return plainImport[1].split(",").flatMap((raw) => {
+    const match = /^\s*([.\w]+)(?:\s+as\s+([A-Za-z_]\w*))?\s*$/.exec(raw);
+    if (match?.[1] !== specifier) return [];
+    const moduleName = match[1]!;
+    const localName = match[2] ?? moduleName.split(".")[0] ?? moduleName;
+    return /^[A-Za-z_]\w*$/.test(localName)
+      ? [{ kind: "namespace" as const, importedName: "*", localName }]
+      : [];
+  });
+}
+
 function parseImports(root: SyntaxNode, grammar: string): AstImport[] {
   const nodeTypes = IMPORT_NODE_TYPES[grammar];
   if (!nodeTypes) return [];
@@ -587,7 +631,8 @@ function parseImports(root: SyntaxNode, grammar: string): AstImport[] {
           imports.push({
             specifier, kind, line,
             ...(grammar === "javascript" || grammar === "typescript" || grammar === "tsx"
-              ? { bindings: parseModuleBindings(node.text, node.type) ?? [] } : {}),
+              ? { bindings: parseModuleBindings(node.text, node.type) ?? [] }
+              : grammar === "python" ? { bindings: parsePythonModuleBindings(node.text, specifier) } : {}),
           });
         }
       }
@@ -647,7 +692,7 @@ function parseFile(filePath: string, grammar: string, source: string, bundle: Pa
       ...(bundle.queryWarning ? [bundle.queryWarning] : []),
       ...tags.diagnostics,
     ].slice(0, MAX_DIAGNOSTICS_PER_FILE);
-    const exports = parseExports(root, grammar);
+    const exports = parseExports(root, grammar, source, tags.symbols);
     const moduleSymbols = grammar === "javascript" || grammar === "typescript" || grammar === "tsx"
       ? addExportedVariableSymbols(root, tags.symbols, exports) : tags.symbols;
     const symbols = grammar === "cobol" ? extendCobolSymbolRanges(moduleSymbols, source) : moduleSymbols;

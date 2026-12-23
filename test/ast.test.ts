@@ -348,3 +348,77 @@ test("循环 re-export 不会无限递归或伪造调用目标", async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+test("Python from-import alias 与模块 namespace alias 按仓库公开符号解析", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-python-module-bindings-"));
+  try {
+    await mkdir(join(root, "app"), { recursive: true });
+    await mkdir(join(root, "src"), { recursive: true });
+    await writeFile(join(root, "app", "__init__.py"), "");
+    await writeFile(join(root, "app", "utils.py"), [
+      "def normalize(value):",
+      "    return value.strip()",
+      "",
+      "def _private_helper(value):",
+      "    return value",
+      "",
+      "__all__ = ['normalize']",
+      "",
+    ].join("\n"));
+    await writeFile(join(root, "src", "main.py"), [
+      "from app.utils import normalize as clean",
+      "from app.utils import _private_helper as private",
+      "import app.utils as util",
+      "from app.utils import *",
+      "",
+      "def run(value):",
+      "    clean(value)",
+      "    private(value)",
+      "    util.normalize(value)",
+      "    normalize(value)",
+      "",
+    ].join("\n"));
+
+    const snapshot = await scanRepository(root);
+    const ast = await analyzeRepositoryAst(root, snapshot);
+    const mainAst = ast.files.find((file) => file.path === "src/main.py");
+    const utilAst = ast.files.find((file) => file.path === "app/utils.py");
+    assert.ok(mainAst);
+    assert.ok(utilAst);
+    assert.ok(mainAst.imports.some((item) =>
+      item.specifier === "app.utils" && item.bindings?.some((binding) =>
+        binding.kind === "named" && binding.importedName === "normalize" && binding.localName === "clean")));
+    assert.ok(mainAst.imports.some((item) =>
+      item.specifier === "app.utils" && item.bindings?.some((binding) =>
+        binding.kind === "namespace" && binding.localName === "util")));
+    assert.ok(mainAst.imports.some((item) =>
+      item.specifier === "app.utils" && item.bindings?.some((binding) => binding.kind === "star")));
+    assert.deepEqual(utilAst.exports?.map((item) => item.exportedName), ["normalize"]);
+
+    const graph = buildEntityGraph(snapshot, ast);
+    const run = graph.entities.find((entity) =>
+      entity.type === "symbol" && entity.name === "run" && entity.source?.path === "src/main.py");
+    const normalize = graph.entities.find((entity) =>
+      entity.type === "symbol" && entity.name === "normalize" && entity.source?.path === "app/utils.py");
+    const privateHelper = graph.entities.find((entity) =>
+      entity.type === "symbol" && entity.name === "_private_helper" && entity.source?.path === "app/utils.py");
+    assert.ok(run && normalize && privateHelper);
+
+    const calls = graph.relations.filter((relation) => relation.type === "calls" && relation.source === run.id);
+    const resolvedNormalizeCalls = calls.filter((relation) => relation.target === normalize.id);
+    assert.equal(resolvedNormalizeCalls.length, 3);
+    assert.ok(resolvedNormalizeCalls.every((relation) =>
+      relation.evidence.resolution === "resolved" &&
+      relation.evidence.resolver?.id === "module-export-call-resolver" &&
+      relation.confidence === "high"));
+
+    const privateCall = calls.find((relation) =>
+      graph.entities.find((entity) => entity.id === relation.target)?.name === "private");
+    assert.ok(privateCall);
+    assert.equal(privateCall.evidence.resolution, "resolved");
+    assert.equal(privateCall.target, privateHelper.id);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

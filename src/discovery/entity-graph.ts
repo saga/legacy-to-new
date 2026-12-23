@@ -13,6 +13,8 @@ export interface KnowledgeEntity {
   provenance: { method: "ast" | "manifest" | "import-resolution"; confidence: "high" | "medium" };
   /** 文件实体保留模块公开导出，供跨分片合并后重新解析。 */
   moduleExports?: AstExportBinding[];
+  /** 源语言标记供 Python 等语言专属模块绑定策略使用。 */
+  moduleLanguage?: string;
 }
 export interface KnowledgeRelation {
   id: string;
@@ -70,6 +72,16 @@ function resolveRelativeImport(fromPath: string, specifier: string, paths: Set<s
   return undefined;
 }
 
+function resolvePythonImport(specifier: string, paths: Set<string>): string | undefined {
+  // 当前按仓库根目录解析绝对模块路径；相对点导入交由后续 package 解析阶段处理。
+  if (!specifier || specifier.startsWith(".")) return undefined;
+  const candidate = specifier.split(".").join("/");
+  for (const resolved of [candidate + ".py", candidate + "/__init__.py"]) {
+    if (paths.has(resolved)) return resolved;
+  }
+  return undefined;
+}
+
 function resolveQuotedInclude(fromPath: string, specifier: string, paths: Set<string>): string | undefined {
   const candidate = posix.normalize(posix.join(dirname(fromPath), specifier));
   const suffixes = ["", ".h", ".hh", ".hpp", ".hxx", ".inc"];
@@ -82,7 +94,7 @@ function resolveQuotedInclude(fromPath: string, specifier: string, paths: Set<st
 
 /**
  * 根据显式模块绑定解析函数调用。
- * 仅对记录了 import / export 绑定的 JS / TS 模块要求导出可见性；
+ * JS / TS 按 ES Module export 可见性解析；Python 按显式 from-import / namespace / __all__ 规则解析。
  * 其它语言缺少统一绑定契约时保留低置信度 inferred，不做强绑定。
  */
 function resolveCallRelations(
@@ -104,6 +116,7 @@ function resolveCallRelations(
     path: string;
     kind: string;
     bindings?: AstModuleBinding[];
+    language?: string;
   }
   const importsByPath = new Map<string, ModuleImport[]>();
   for (const relation of relations) {
@@ -117,6 +130,7 @@ function resolveCallRelations(
     values.push({
       path: toPath,
       kind: relation.evidence.moduleKind ?? "import",
+      ...(target?.moduleLanguage ? { language: target.moduleLanguage } : {}),
       ...(relation.evidence.moduleBindings ? { bindings: relation.evidence.moduleBindings } : {}),
     });
     importsByPath.set(fromPath, values);
@@ -230,17 +244,32 @@ function resolveCallRelations(
         const hasReExportChain = (importsByPath.get(item.path) ?? []).some((nested) => nested.kind === "re-export");
         if (namespaceCall && binding.kind === "namespace" && binding.localName === namespaceCall[1]) {
           attempted = true;
-          strategies.add(hasReExportChain ? "namespace-import-reexport-chain" : "namespace-import");
-          candidates.push(...resolveExported(item.path, namespaceCall[2]!));
+          if (item.language === "python") {
+            strategies.add("python-module-namespace-member");
+            candidates.push(...matches(item.path, namespaceCall[2]!, new Set(), true));
+          } else {
+            strategies.add(hasReExportChain ? "namespace-import-reexport-chain" : "namespace-import");
+            candidates.push(...resolveExported(item.path, namespaceCall[2]!));
+          }
         } else if (namespaceCall && binding.kind === "named" && binding.localName === namespaceCall[1]) {
           attempted = true;
           strategies.add("namespace-reexport");
           candidates.push(...resolveNamespaceMember(item.path, binding.importedName, namespaceCall[2]!));
-        } else if (!namespaceCall && binding.kind !== "namespace" && binding.localName === callee) {
+        } else if (!namespaceCall && binding.kind === "star" && binding.localName === "*") {
           attempted = true;
-          strategies.add(hasReExportChain ? "named-import-reexport-chain" :
-            binding.kind === "default" ? "default-import" : "named-import");
-          candidates.push(...resolveExported(item.path, binding.importedName));
+          strategies.add("python-star-import");
+          candidates.push(...resolveExported(item.path, callee));
+        } else if (!namespaceCall && binding.kind !== "namespace" && binding.kind !== "star" &&
+            binding.localName === callee) {
+          attempted = true;
+          if (item.language === "python") {
+            strategies.add("python-from-import");
+            candidates.push(...matches(item.path, binding.importedName, new Set(), true));
+          } else {
+            strategies.add(hasReExportChain ? "named-import-reexport-chain" :
+              binding.kind === "default" ? "default-import" : "named-import");
+            candidates.push(...resolveExported(item.path, binding.importedName));
+          }
         }
       }
     }
@@ -329,6 +358,7 @@ function resolveCallRelations(
           item.bindings !== undefined && (
             item.bindings.some((binding) =>
               binding.localName === callee ||
+              binding.kind === "star" ||
               (binding.kind === "namespace" && callee.startsWith(binding.localName + ".")) ||
               (binding.kind === "named" && callee.includes(".") && callee.startsWith(binding.localName + "."))
             )
@@ -402,6 +432,7 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
     const sourceId = fileIds.get(parsed.path);
     if (!sourceId) continue;
     const sourceFile = entities.get(sourceId);
+    if (sourceFile) sourceFile.moduleLanguage = parsed.language;
     if (sourceFile && parsed.exports) sourceFile.moduleExports = parsed.exports.map((item) => ({ ...item }));
     for (const symbol of parsed.symbols) {
       // A qualified name is not a unique identity in C++/Java and other overloaded languages.
@@ -430,7 +461,9 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
         ? resolveCopybook(parsed.path, item.specifier, paths)
         : isQuotedInclude
           ? resolveQuotedInclude(parsed.path, item.specifier, paths)
-          : resolveRelativeImport(parsed.path, item.specifier, paths);
+          : parsed.language === "python"
+            ? resolvePythonImport(item.specifier, paths)
+            : resolveRelativeImport(parsed.path, item.specifier, paths);
       if (resolvedPath) {
         const targetId = ensureFileEntity(resolvedPath);
         if (targetId) addRelation({ id: stableId("rel", sourceId + ":imports:" + targetId + ":" + item.line),
