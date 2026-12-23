@@ -91,8 +91,8 @@ function resolveQuotedInclude(fromPath: string, specifier: string, paths: Set<st
 
 /**
  * 根据显式模块绑定解析函数调用。
- * JS / TS 按 ES Module export 可见性解析；Python 按显式 from-import / namespace / __all__ 规则解析。
- * 其它语言缺少统一绑定契约时保留低置信度 inferred，不做强绑定。
+ * 根据 AST 语言适配器输出的统一 import/export contract 解析模块调用。
+ * 没有明确绑定信息的语言继续保留低置信度 inferred，不做强绑定。
  */
 function resolveCallRelations(
   entityMap: Map<string, KnowledgeEntity>,
@@ -515,7 +515,7 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
           confidence: unresolvedRelative || unresolvedCopybook || unresolvedQuoteInclude ? "low" : "medium" });
       }
       for (const candidate of item.moduleCandidates ?? []) {
-        const candidatePath = resolvePythonModulePath(parsed.path, candidate.specifier, paths);
+        const candidatePath = resolveModulePath(parsed.language, parsed.path, candidate.specifier, paths);
         if (!candidatePath) continue;
         const packagePath = resolveModulePath(parsed.language, parsed.path, item.specifier, paths);
         const packageAst = packagePath ? ast.files.find((file) => file.path === packagePath) : undefined;

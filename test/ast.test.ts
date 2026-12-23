@@ -542,7 +542,7 @@ test("Python 顶层 from-import 形成模块再导出链并遵守 __all__", asyn
     const packageAst = ast.files.find((file) => file.path === "app/__init__.py");
     assert.ok(packageAst);
     assert.deepEqual(packageAst.exports?.map((item) => item.exportedName), ["clean", "format_value"]);
-    assert.ok(packageAst.imports.every((item) => item.topLevel === true));
+    assert.ok(packageAst.imports.every((item) => item.moduleLevel === true));
 
     const graph = buildEntityGraph(snapshot, ast);
     const run = graph.entities.find((entity) =>
