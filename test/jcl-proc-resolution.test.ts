@@ -32,6 +32,7 @@ test("JCL EXEC PROC 与裸 EXEC procname 绑定唯一仓库定义，缺失和重
       "//STEP2 EXEC PROC=REFUND,MODE=FAST",
       "//STEP3 EXEC MISSINGP",
       "//STEP4 EXEC DUPROC",
+      "//STEP5 EXEC MAINPROC",
       "",
     ].join("\n"));
 
@@ -53,6 +54,18 @@ test("JCL EXEC PROC 与裸 EXEC procname 绑定唯一仓库定义，缺失和重
       "//PEND PEND",
       "",
     ].join("\n"));
+    await writeFile(join(root, "proclib", "mainproc.prc"), [
+      "//MAINPROC PROC",
+      "//SUBSTEP EXEC PROC=SUBPROC",
+      "//PEND PEND",
+      "",
+    ].join("\n"));
+    await writeFile(join(root, "proclib", "subproc.prc"), [
+      "//SUBPROC PROC",
+      "//STEP EXEC PGM=WORKER",
+      "//PEND PEND",
+      "",
+    ].join("\n"));
     await writeFile(join(root, "proclib", "dup-b.prc"), [
       "//DUPROC PROC",
       "//STEP EXEC PGM=DUPB",
@@ -69,7 +82,10 @@ test("JCL EXEC PROC 与裸 EXEC procname 绑定唯一仓库定义，缺失和重
     const refundProc = node("job", "REFUND");
     const paymentProgram = node("program", "PAYMENT");
     const refundProgram = node("program", "REFUNDPGM");
-    assert.ok(billJob && payProc && refundProc && paymentProgram && refundProgram);
+    const mainProc = node("job", "MAINPROC");
+    const subProc = node("job", "SUBPROC");
+    const worker = node("program", "WORKER");
+    assert.ok(billJob && payProc && refundProc && paymentProgram && refundProgram && mainProc && subProc && worker);
 
     const hasEdge = (from: string, to: string) =>
       graph.edges.some((edge) => edge.source === from && edge.target === to &&
@@ -78,6 +94,9 @@ test("JCL EXEC PROC 与裸 EXEC procname 绑定唯一仓库定义，缺失和重
     assert.ok(hasEdge(billJob.id, refundProc.id), "EXEC PROC= 应解析到唯一 PROC");
     assert.ok(hasEdge(payProc.id, paymentProgram.id), "PROC 定义中的 EXEC PGM 应保留");
     assert.ok(hasEdge(refundProc.id, refundProgram.id), "第二个 PROC 的执行步骤应保留");
+    assert.ok(hasEdge(billJob.id, mainProc.id), "JOB 到第一层 PROC 应建立关系");
+    assert.ok(hasEdge(mainProc.id, subProc.id), "PROC 内的 EXEC PROC 应建立嵌套关系");
+    assert.ok(hasEdge(subProc.id, worker.id), "嵌套 PROC 内的 EXEC PGM 应保留");
 
     const override = graph.unresolved.find((item) => item.category === "jcl-proc-parameter-override");
     assert.ok(override);

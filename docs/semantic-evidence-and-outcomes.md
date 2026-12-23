@@ -128,7 +128,7 @@ EntityGraph 的 import / call / containment 关系同样记录 resolver 来源�
 
 SemanticGraph 在解析各 JCL / PROC 文件前，会先对当前仓库 inventory 中可安全读取的 .jcl、.proc 和 .prc 文件建立 PROC 定义索引。调用点支持显式 EXEC PROC=NAME 和常见的裸 EXEC procname 形式：
 
-- 只有仓库内恰好存在一个同名 PROC 定义时，才建立 job -> PROC 的 high-confidence invokes 关系；关系使用 jcl-proc-resolution@1.0.0，并保留定义文件位置。
+- 只有仓库内恰好存在一个同名 PROC 定义时，才建立 job -> PROC 的 high-confidence invokes 关系；PROC 文件中的 EXEC PROC 也会继续连接到下一层唯一 PROC，因此可查询 JOB -> PROC -> nested PROC -> PGM；关系使用 jcl-proc-resolution@1.0.0，并保留定义文件位置。
 - PROC 文件内部的 EXEC PGM=... 继续形成 PROC -> program 关系，因此可以查询 JOB -> PROC -> PGM 的静态链。
 - 仓库内没有定义时记录 jcl-proc-not-found unresolved（可能来自外部 PROCLIB）；定义重复时记录 ambiguous-jcl-proc 并列出候选路径，不静默选择。调用点传入 PROC 参数覆盖时，额外记录 jcl-proc-parameter-override unresolved，说明参数尚未传播到 PROC 内部步骤。
 - 这里的唯一性只针对当前扫描到的仓库文件，不代表 JES 搜索顺序、系统 PROCLIB、PROC override、SET 符号覆盖和运行时调度结果。
