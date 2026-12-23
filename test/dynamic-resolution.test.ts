@@ -71,7 +71,6 @@ test("函数指针有多个赋值目标时保留 ambiguous，不生成单一调�
   assert.equal(result.unresolved[0]?.resolution, "ambiguous");
   assert.equal(result.unresolved[0]?.resolverId, "function-pointer-static");
   assert.equal(result.unresolved[0]?.strategy, "function-pointer");
-  assert.equal(result.unresolved[0]?.resolverId, "static-dynamic-resolution");
   assert.deepEqual(result.unresolved[0]?.candidateTargets, ["archive", "persist"]);
 });
 
