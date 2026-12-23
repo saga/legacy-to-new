@@ -31,9 +31,15 @@ const semantic: SemanticGraph = {
     id: "se1", source: "sf", target: "st", type: "reads_data",
     evidence: { kind: "static-pattern", path: "src/main.ts", line: 3 }, confidence: "medium",
   }],
-  unresolved: [], coverage: { inventoryFiles: 1, inspectedFiles: 1, skippedOversizeFiles: 0,
+  unresolved: [{ category: "ambiguous-call", source: "sf", detail: "Compiler could not bind this call.",
+    path: "src/main.ts", line: 5, resolution: "ambiguous", confidence: "low",
+    resolver: { id: "clang", version: "1", strategy: "symbol-binding" }, candidateTargets: ["st"] }],
+  coverage: { inventoryFiles: 1, inspectedFiles: 1, skippedOversizeFiles: 0,
     inventoryTruncated: false, externalEvidence: {}, runtimeSpans: 0, compilerLspEdges: 0, evidenceCounts: {} },
-  platforms: [], cobolFindings: [], stats: { nodes: 2, edges: 1, nodesByKind: {}, edgesByType: {}, edgesByEvidence: {} },
+  platforms: [{ id: "native-cpp", name: "原生 C / C++ 平台", confidence: "candidate", signals: ["C++"], sourceFiles: ["src/main.ts"] }],
+  cobolFindings: [{ id: "finding-1", program: "PAYROLL", kind: "business-action", name: "CALCULATE-TAX",
+    detail: "候选业务动作", source: { path: "PAYROLL.cbl", line: 12 }, confidence: "medium", reviewStatus: "candidate" }],
+  stats: { nodes: 2, edges: 1, nodesByKind: {}, edgesByType: {}, edgesByEvidence: {} },
 };
 
 test("unified evidence graph merges duplicate file identities and preserves evidence provenance", () => {
@@ -262,4 +268,31 @@ test("相同文件路径和逻辑名称在不同仓库中保持独立节点", ()
   assert.equal(ledgers.length, 2);
   assert.deepEqual(files.map((node) => node.repositoryId).sort(), ["other-repo", "repo"]);
   assert.deepEqual(ledgers.map((node) => node.repositoryId).sort(), ["other-repo", "repo"]);
+});
+
+
+test("统一证据图完整保留 SemanticGraph 的未解析项、平台、COBOL 候选和覆盖元数据", () => {
+  const graph = buildCodeEvidenceGraph(entities, semantic);
+  assert.ok(graph.semantic);
+  assert.equal(graph.semantic.repository.id, "repo");
+  assert.equal(graph.semantic.generatedAt, semantic.generatedAt);
+  assert.deepEqual(graph.semantic.coverage, semantic.coverage);
+  assert.deepEqual(graph.semantic.stats, semantic.stats);
+  assert.deepEqual(graph.semantic.platforms, semantic.platforms);
+  assert.deepEqual(graph.semantic.cobolFindings, semantic.cobolFindings);
+  assert.equal(graph.semantic.unresolved.length, 1);
+  const unresolved = graph.semantic.unresolved[0];
+  assert.equal(unresolved?.resolution, "ambiguous");
+  assert.equal(unresolved?.sourceNodeId, graph.nodes.find((node) => node.name === "src/main.ts")?.id);
+  assert.deepEqual(unresolved?.candidateNodeIds, [graph.nodes.find((node) => node.name === "LEDGER")?.id]);
+  assert.equal(graph.coverage.semanticUnresolved, 1);
+  assert.equal(graph.coverage.semanticPlatforms, 1);
+  assert.equal(graph.coverage.semanticCobolFindings, 1);
+});
+
+test("统一图节点来源保留 EntityGraph 的 AST/manifest/import-resolution 方法", () => {
+  const graph = buildCodeEvidenceGraph(entities);
+  const sourceNode = graph.nodes.find((node) => node.name === "src/main.ts");
+  assert.ok(sourceNode);
+  assert.equal(sourceNode.provenance[0]?.originMethod, "manifest");
 });

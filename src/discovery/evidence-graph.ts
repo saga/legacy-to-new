@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { AstExportBinding, AstModuleBinding, AstModuleExportPolicy } from "./ast.js";
 import type { EntityGraph, KnowledgeEntity, KnowledgeRelation } from "./entity-graph.js";
 import type { SemanticGraph, SemanticEdge, SemanticNode } from "../semantic/graph.js";
+import type { PlatformDetection } from "../platforms/registry.js";
 
 export type EvidenceNodeKind =
   | "repository" | "module" | "file" | "symbol" | "type" | "variable"
@@ -31,6 +32,7 @@ export interface EvidenceProvenance {
   resolver?: { id: string; version: string; strategy: string };
   moduleBindings?: AstModuleBinding[];
   moduleKind?: string;
+  originMethod?: KnowledgeEntity["provenance"]["method"];
   confidence: "high" | "medium" | "low";
   resolution: EvidenceResolution;
 }
@@ -62,6 +64,20 @@ export interface CodeEvidenceGraph {
   generator: "legacy-to-new-code-evidence-graph";
   nodes: CodeEvidenceNode[];
   edges: CodeEvidenceEdge[];
+  semantic?: {
+    schemaVersion: SemanticGraph["schemaVersion"];
+    generatedAt: string;
+    generator: SemanticGraph["generator"];
+    repository: SemanticGraph["repository"];
+    coverage: SemanticGraph["coverage"];
+    platforms: PlatformDetection[];
+    unresolved: Array<SemanticGraph["unresolved"][number] & {
+      sourceNodeId?: string;
+      candidateNodeIds?: string[];
+    }>;
+    cobolFindings: SemanticGraph["cobolFindings"];
+    stats: SemanticGraph["stats"];
+  };
   indexes: {
     byName: Record<string, string[]>;
     byPath: Record<string, string[]>;
@@ -75,6 +91,9 @@ export interface CodeEvidenceGraph {
     entityGraphEdges: number;
     semanticGraphNodes: number;
     semanticGraphEdges: number;
+    semanticUnresolved: number;
+    semanticPlatforms: number;
+    semanticCobolFindings: number;
     mergedNodes: number;
     mergedEdges: number;
     unresolvedEdges: number;
@@ -132,6 +151,7 @@ function entityProvenance(entity: KnowledgeEntity): EvidenceProvenance {
     resolution: unresolvedReference ? "unresolved"
       : entity.provenance.method === "import-resolution" ? "syntactic" : "resolved",
     ...(unresolvedReference ? { detail: entity.description } : {}),
+    ...(entity.provenance.method ? { originMethod: entity.provenance.method } : {}),
   };
 }
 function entityEdgeProvenance(edge: KnowledgeRelation): EvidenceProvenance {
@@ -295,6 +315,25 @@ export function buildCodeEvidenceGraph(entityGraph: EntityGraph, semanticGraph?:
   return {
     schemaVersion: 1, generator: "legacy-to-new-code-evidence-graph",
     nodes: nodeList, edges: edgeList,
+    ...(semanticGraph ? {
+      semantic: {
+        schemaVersion: semanticGraph.schemaVersion,
+        generatedAt: semanticGraph.generatedAt,
+        generator: semanticGraph.generator,
+        repository: semanticGraph.repository,
+        coverage: semanticGraph.coverage,
+        platforms: semanticGraph.platforms,
+        unresolved: semanticGraph.unresolved.map((item) => ({
+          ...item,
+          ...(item.source && semanticIds.has(item.source) ? { sourceNodeId: semanticIds.get(item.source) } : {}),
+          ...(item.candidateTargets?.length ? {
+            candidateNodeIds: item.candidateTargets.map((id) => semanticIds.get(id)).filter((id): id is string => Boolean(id)),
+          } : {}),
+        })),
+        cobolFindings: semanticGraph.cobolFindings,
+        stats: semanticGraph.stats,
+      },
+    } : {}),
     indexes: {
       byName, byPath, outgoing, incoming,
       nodePosition: Object.fromEntries(nodeList.map((node, index) => [node.id, index])),
@@ -303,6 +342,9 @@ export function buildCodeEvidenceGraph(entityGraph: EntityGraph, semanticGraph?:
     coverage: {
       entityGraphNodes: entityGraph.entities.length, entityGraphEdges: entityGraph.relations.length,
       semanticGraphNodes: semanticGraph?.nodes.length ?? 0, semanticGraphEdges: semanticGraph?.edges.length ?? 0,
+      semanticUnresolved: semanticGraph?.unresolved.length ?? 0,
+      semanticPlatforms: semanticGraph?.platforms.length ?? 0,
+      semanticCobolFindings: semanticGraph?.cobolFindings.length ?? 0,
       mergedNodes: nodeList.length, mergedEdges: edgeList.length, unresolvedEdges, syntacticEdges,
     },
   };
