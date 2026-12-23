@@ -8,9 +8,7 @@ import type { AppConfig } from "../config.js";
 import { parseAndValidateBusinessLogic } from "../business-logic/index.js";
 import type { AstSnapshot } from "../discovery/ast.js";
 import { assertDiscoveryFresh, collectContextFiles, redactSensitiveValues, type DiscoverySnapshot } from "../discovery/scanner.js";
-import type { EntityGraph } from "../discovery/entity-graph.js";
-import { buildCodeEvidenceGraph, type CodeEvidenceGraph } from "../discovery/evidence-graph.js";
-import type { SemanticGraph } from "../semantic/graph.js";
+import type { CodeEvidenceGraph } from "../discovery/evidence-graph.js";
 import { readArtifact, readWorkspaceFile } from "../storage/artifacts.js";
 import { extractBusinessFunctions, persistBusinessFunctionManifest, renderBusinessFunctionReviewBrief, type BusinessFunctionManifest } from "./business-function-extraction.js";
 import { parseSourceRevision } from "./source-revision.js";
@@ -75,9 +73,7 @@ const artifactManifestSchema = z.object({
   inputFingerprints: z.object({
     discovery: z.string().regex(/^[a-f0-9]{64}$/),
     ast: z.string().regex(/^[a-f0-9]{64}$/),
-    entities: z.string().regex(/^[a-f0-9]{64}$/),
     codeEvidenceGraph: z.string().regex(/^[a-f0-9]{64}$/),
-    semanticGraph: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
     semanticPreAnalysis: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
     legacyHazards: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
   }),
@@ -147,22 +143,6 @@ function compactAst(ast: AstSnapshot, summarizedCallLocations: Set<string> = new
     parsedFiles: ast.parsedFiles, truncated: ast.truncated, coverage: ast.coverage,
     unsupportedExtensions: ast.unsupportedExtensions, files,
     omittedFiles: Math.max(0, ast.files.length - 350), preAnalyzedCallsOmitted, preAnalyzedCallCharactersOmitted,
-  };
-}
-
-function compactEntities(graph: EntityGraph, summarizedCallLocations: Set<string> = new Set()): Record<string, unknown> {
-  const relations = graph.relations.filter((relation) =>
-    !(relation.type === "calls" && relation.evidence.line !== undefined &&
-      summarizedCallLocations.has(relation.evidence.path + ":" + relation.evidence.line)));
-  const removedCalls = graph.relations.filter((relation) =>
-    relation.type === "calls" && relation.evidence.line !== undefined &&
-    summarizedCallLocations.has(relation.evidence.path + ":" + relation.evidence.line));
-  return {
-    stats: graph.stats, entities: graph.entities.slice(0, 600), relations: relations.slice(0, 900),
-    omittedEntities: Math.max(0, graph.entities.length - 600),
-    omittedRelations: Math.max(0, relations.length - 900),
-    preAnalyzedCallRelationsOmitted: removedCalls.length,
-    preAnalyzedCallRelationCharactersOmitted: removedCalls.length ? JSON.stringify(removedCalls).length : 0,
   };
 }
 
@@ -429,9 +409,7 @@ async function assertBusinessEvidenceUnchanged(
   expected: {
     discovery: string;
     ast: string;
-    entities: string;
     codeEvidenceGraph: string;
-    semanticGraph: string | null;
     semanticPreAnalysis: string | null;
     legacyHazards: string | null;
   },
@@ -440,12 +418,10 @@ async function assertBusinessEvidenceUnchanged(
   preflight: string | undefined,
 ): Promise<void> {
   await assertDiscoveryFresh(rootPath, snapshot);
-  const [discovery, ast, entities, codeGraph, semantic, semanticPreAnalysis, hazards, currentIntent, currentPreflight] = await Promise.all([
+  const [discovery, ast, codeGraph, semanticPreAnalysis, hazards, currentIntent, currentPreflight] = await Promise.all([
     readArtifact(rootPath, "discovery.json"),
     readArtifact(rootPath, "ast.json"),
-    readArtifact(rootPath, "entities.json"),
     readArtifact(rootPath, "code-evidence-graph.json"),
-    readArtifact(rootPath, "semantic-graph.json"),
     readArtifact(rootPath, "semantic-pre-analysis.json"),
     readArtifact(rootPath, "LEGACY_HAZARDS.json"),
     readArtifact(rootPath, "INTENT.md"),
@@ -454,11 +430,7 @@ async function assertBusinessEvidenceUnchanged(
   const actual = {
     discovery: discovery ? sha256(discovery) : "",
     ast: ast ? sha256(ast) : "",
-    entities: entities ? sha256(entities) : "",
-    codeEvidenceGraph: codeGraph ? sha256(codeGraph) : entities
-      ? sha256(JSON.stringify(buildCodeEvidenceGraph(JSON.parse(entities) as EntityGraph,
-        semantic ? JSON.parse(semantic) as SemanticGraph : undefined))) : "",
-    semanticGraph: semantic ? sha256(semantic) : null,
+    codeEvidenceGraph: codeGraph ? sha256(codeGraph) : "",
     semanticPreAnalysis: semanticPreAnalysis ? sha256(semanticPreAnalysis) : null,
     legacyHazards: hazards ? sha256(hazards) : null,
   };
@@ -566,20 +538,15 @@ export async function createBusinessReverseEngineeringArtifacts(
   rootPath: string,
   snapshot: DiscoverySnapshot,
   ast: AstSnapshot,
-  entities: EntityGraph,
   provider: AgentProvider,
   config: AppConfig,
-  semanticGraph?: SemanticGraph,
   maxParallelAgents = 3,
-  codeEvidenceGraph?: CodeEvidenceGraph,
 ): Promise<BusinessReverseEngineeringResult> {
   await assertDiscoveryFresh(rootPath, snapshot);
-  const [discoveryRaw, astRaw, entitiesRaw, codeEvidenceRaw, semanticRaw, semanticPreAnalysisRaw, intent, preflight, portfolio, contextFiles, legacyHazardsRaw] = await Promise.all([
+  const [discoveryRaw, astRaw, codeEvidenceRaw, semanticPreAnalysisRaw, intent, preflight, portfolio, contextFiles, legacyHazardsRaw] = await Promise.all([
     readArtifact(rootPath, "discovery.json"),
     readArtifact(rootPath, "ast.json"),
-    readArtifact(rootPath, "entities.json"),
     readArtifact(rootPath, "code-evidence-graph.json"),
-    readArtifact(rootPath, "semantic-graph.json"),
     readArtifact(rootPath, "semantic-pre-analysis.json"),
     readArtifact(rootPath, "INTENT.md"),
     readArtifact(rootPath, "PREFLIGHT.md"),
@@ -587,25 +554,16 @@ export async function createBusinessReverseEngineeringArtifacts(
     collectContextFiles(rootPath, snapshot),
     readArtifact(rootPath, "LEGACY_HAZARDS.json"),
   ]);
-  if (!discoveryRaw || !astRaw || !entitiesRaw) {
-    throw new Error("业务反向工程需要 discovery.json、ast.json 和 entities.json；请先执行 shard。");
+  if (!discoveryRaw || !astRaw || !codeEvidenceRaw) {
+    throw new Error("业务反向工程需要 discovery.json、ast.json 和 code-evidence-graph.json；请先执行 discover/semantic。");
   }
 
-  const storedEvidenceGraph = codeEvidenceRaw
-    ? JSON.parse(codeEvidenceRaw) as CodeEvidenceGraph : undefined;
-  if (codeEvidenceGraph && storedEvidenceGraph &&
-      sha256(JSON.stringify(codeEvidenceGraph)) !== sha256(JSON.stringify(storedEvidenceGraph))) {
-    throw new Error("传入的统一代码证据图与工作区文件不一致；请重新执行 discover/semantic。");
-  }
-  const unifiedEvidenceGraph = codeEvidenceGraph ?? storedEvidenceGraph ?? buildCodeEvidenceGraph(entities, semanticGraph);
-  const codeEvidenceGraphFingerprint = codeEvidenceRaw
-    ? sha256(codeEvidenceRaw) : sha256(JSON.stringify(unifiedEvidenceGraph));
+  const unifiedEvidenceGraph = JSON.parse(codeEvidenceRaw) as CodeEvidenceGraph;
+  const codeEvidenceGraphFingerprint = sha256(codeEvidenceRaw);
   const inputFingerprints = {
     discovery: sha256(discoveryRaw),
     ast: sha256(astRaw),
-    entities: sha256(entitiesRaw),
     codeEvidenceGraph: codeEvidenceGraphFingerprint,
-    semanticGraph: semanticRaw ? sha256(semanticRaw) : null,
     semanticPreAnalysis: semanticPreAnalysisRaw ? sha256(semanticPreAnalysisRaw) : null,
     legacyHazards: legacyHazardsRaw ? sha256(legacyHazardsRaw) : null,
   };
@@ -614,10 +572,12 @@ export async function createBusinessReverseEngineeringArtifacts(
   const compactAstEvidence = compactAst(ast, summarizedCallLocations);
   const preAnalyzedCallSitesCompressed = Number(compactAstEvidence.preAnalyzedCallsOmitted ?? 0);
   const preAnalyzedCallCharactersOmitted = Number(compactAstEvidence.preAnalyzedCallCharactersOmitted ?? 0);
-  const compactEntityEvidence = compactEntities(entities, summarizedCallLocations);
   const compactUnifiedEvidenceGraph = compactCodeEvidenceGraph(unifiedEvidenceGraph);
-  const preAnalyzedCallRelationsCompressed = Number(compactEntityEvidence.preAnalyzedCallRelationsOmitted ?? 0);
-  const preAnalyzedCallRelationCharactersOmitted = Number(compactEntityEvidence.preAnalyzedCallRelationCharactersOmitted ?? 0);
+  const summarizedCallEdges = unifiedEvidenceGraph.edges.filter((edge) => edge.type === "calls" &&
+    edge.provenance.some((item) => item.path && item.line !== undefined &&
+      summarizedCallLocations.has(item.path + ":" + item.line)));
+  const preAnalyzedCallRelationsCompressed = summarizedCallEdges.length;
+  const preAnalyzedCallRelationCharactersOmitted = summarizedCallEdges.length ? JSON.stringify(summarizedCallEdges).length : 0;
   const analysisFingerprint = sha256(JSON.stringify({ inputFingerprints, sourceFileDigests }));
   const sourceRevision = parseSourceRevision(preflight);
   const functionExtraction = await extractBusinessFunctions(
@@ -773,7 +733,7 @@ export async function createBusinessReverseEngineeringArtifacts(
       "必须专门核对 inline comments、README、设计文档、接口文档、数据字典和 runbook 与当前源码中的入口、分支、字段、默认值、调用、副作用及异常处理是否一致。不要把注释或历史文档自动当作当前真值。",
       "历史系统中 comment/document lagging behind source 很常见，但也不能反过来假设源码一定正确。对每个具体不一致，BUSINESS_GAPS 必须同时给出文档/注释路径与行号、源码路径与行号，分别标记 documented 与 source-derived；若没有生产/测试证据，只能标记 conflict 或 unknown，不能直接裁定某一方正确。",
       "对已确认只是文档落后于当前稳定生产行为的情况，登记 documentation-drift candidate，提出需要更新的文档范围，但不要自动改写注释、README、接口契约或 runbook。代码缺陷与文档过期是不同问题，不能混在一起。",
-      "semanticPreAnalysis 是 economy model 对静态候选的辅助分类，不是生产观察或已确认业务事实；必须回看其引用的原始证据，不能将其直接提升为 observed/confirmed。只有带精确源码行引用且 high-confidence supported 的调用点，才从全局 AST 摘要中压缩为预分析摘要；AST 和实体关系原始数据仍用于确定性缓存、增量抽取与风险审计；主业务理解模型统一消费 CodeEvidenceGraph，不再分别拼装 EntityGraph 与 SemanticGraph。",
+      "semanticPreAnalysis 是 economy model 对静态候选的辅助分类，不是生产观察或已确认业务事实；必须回看其引用的原始证据，不能将其直接提升为 observed/confirmed。只有带精确源码行引用且 high-confidence supported 的调用点，才从全局 AST 摘要中压缩为预分析摘要；AST 与统一代码证据图用于确定性缓存、增量抽取和风险审计；主业务理解模型只消费 CodeEvidenceGraph。",
       "legacyHazardAudit 是独立静态规则生成的候选清单。未使用的静态符号、#if/#ifdef 分支、断链或 TODO 均不得直接认定为 dead code 或真实缺陷；必须考虑宏配置、编译变体、函数指针、注册表、反射、调度器和外部调用。",
       "businessItems 必须返回空数组；业务条目只来自前置 Business Function 独立抽取，并在确定性合并后写入最终产物。不要在此全局汇总阶段重新生成或覆盖函数级 businessItems。",
       "全局叙述输入中的函数单元与业务项可能被摘要裁剪；必须明确说明完整明细以 BUSINESS_FUNCTIONS.json 和 BUSINESS_TRACEABILITY.json 为准，不得把 omitted 当作不存在。",
@@ -915,9 +875,9 @@ export async function createBusinessReverseEngineeringArtifacts(
       status: snapshot.truncated || contextFiles.length < snapshot.files.length ||
         ast.truncated || ast.coverage?.status === "partial" ||
         functionExtraction.manifest.stats.status === "partial" ||
-        ast.files.length > 350 || entities.entities.length > 600 || entities.relations.length > 900 ||
-        Boolean(semanticGraph && (semanticGraph.nodes.length > 300 || semanticGraph.edges.length > 500 ||
-          semanticGraph.cobolFindings.length > 300 || semanticGraph.unresolved.length > 200))
+        ast.files.length > 350 || unifiedEvidenceGraph.nodes.length > 600 || unifiedEvidenceGraph.edges.length > 900 ||
+        Boolean(unifiedEvidenceGraph.semantic && (unifiedEvidenceGraph.semantic.platforms.length > 30 ||
+          unifiedEvidenceGraph.semantic.cobolFindings.length > 300 || unifiedEvidenceGraph.semantic.unresolved.length > 200))
         ? "partial" as const : "complete" as const,
       inventoryFiles: snapshot.files.length,
       inventoryTruncated: snapshot.truncated,
@@ -927,11 +887,11 @@ export async function createBusinessReverseEngineeringArtifacts(
       astAnalyzedFiles: ast.analyzedFiles,
       astOmittedFiles: Math.max(0, ast.files.length - 350),
       astCoverageStatus: ast.coverage?.status ?? "unknown",
-      entityCount: entities.entities.length,
-      omittedEntityCount: Math.max(0, entities.entities.length - 600),
-      relationCount: entities.relations.length,
-      omittedRelationCount: Math.max(0, entities.relations.length - 900),
-      semanticEvidenceSupplied: Boolean(semanticGraph),
+      entityCount: unifiedEvidenceGraph.coverage.mergedNodes,
+      omittedEntityCount: Math.max(0, unifiedEvidenceGraph.coverage.mergedNodes - 600),
+      relationCount: unifiedEvidenceGraph.coverage.mergedEdges,
+      omittedRelationCount: Math.max(0, unifiedEvidenceGraph.coverage.mergedEdges - 900),
+      semanticEvidenceSupplied: Boolean(unifiedEvidenceGraph.semantic),
       semanticPreAnalysisSupplied: Boolean(semanticPreAnalysisRaw),
       preAnalyzedCallSitesCompressed,
       preAnalyzedCallCharactersOmitted,
@@ -965,28 +925,23 @@ export async function verifyBusinessArtifacts(rootPath: string): Promise<{
       (error instanceof Error ? error.message : String(error)));
   }
   const manifest = artifactManifestSchema.parse(parsedManifest);
-  const [rawDiscovery, rawAst, rawEntities, rawCodeGraph, rawSemantic, rawSemanticPreAnalysis, preflight, rawLegacyHazards, rawBusinessFunctions, rawBusinessFunctionReview] = await Promise.all([
+  const [rawDiscovery, rawAst, rawCodeGraph, rawSemanticPreAnalysis, preflight, rawLegacyHazards, rawBusinessFunctions, rawBusinessFunctionReview] = await Promise.all([
     readArtifact(rootPath, "discovery.json"),
     readArtifact(rootPath, "ast.json"),
-    readArtifact(rootPath, "entities.json"),
     readArtifact(rootPath, "code-evidence-graph.json"),
-    readArtifact(rootPath, "semantic-graph.json"),
     readArtifact(rootPath, "semantic-pre-analysis.json"),
     readArtifact(rootPath, "PREFLIGHT.md"),
     readArtifact(rootPath, "LEGACY_HAZARDS.json"),
     readArtifact(rootPath, "BUSINESS_FUNCTIONS.json"),
     readArtifact(rootPath, "BUSINESS_FUNCTIONS_REVIEW.md"),
   ]);
-  if (!rawDiscovery || !rawAst || !rawEntities) {
-    throw new Error("业务 artifacts 缺少原始 discovery / AST / EntityGraph 输入；请重新执行 shard 和 business。");
+  if (!rawDiscovery || !rawAst || !rawCodeGraph) {
+    throw new Error("业务 artifacts 缺少 discovery / AST / code-evidence-graph.json；请重新执行 discover/semantic 和 business。");
   }
   const currentInputFingerprints = {
     discovery: sha256(rawDiscovery),
     ast: sha256(rawAst),
-    entities: sha256(rawEntities),
-    codeEvidenceGraph: rawCodeGraph ? sha256(rawCodeGraph) : sha256(JSON.stringify(buildCodeEvidenceGraph(
-      JSON.parse(rawEntities) as EntityGraph, rawSemantic ? JSON.parse(rawSemantic) as SemanticGraph : undefined))),
-    semanticGraph: rawSemantic ? sha256(rawSemantic) : null,
+    codeEvidenceGraph: sha256(rawCodeGraph),
     semanticPreAnalysis: rawSemanticPreAnalysis ? sha256(rawSemanticPreAnalysis) : null,
     legacyHazards: rawLegacyHazards ? sha256(rawLegacyHazards) : null,
   };

@@ -587,12 +587,9 @@ async function runBusinessReverseEngineering(
   const state = await loadWorkspace(root);
   const snapshot = await readJsonArtifact<DiscoverySnapshot>(root, "discovery.json");
   const ast = await readJsonArtifact<AstSnapshot>(root, "ast.json");
-  const entities = await readJsonArtifact<EntityGraph>(root, "entities.json");
   const codeEvidenceGraph = await readJsonArtifact<CodeEvidenceGraph>(root, "code-evidence-graph.json");
   await assertDiscoveryFresh(root, snapshot);
   await assertApprovalFresh(state, "preflight-review", "PREFLIGHT.md");
-  const semanticRaw = await readArtifact(root, "semantic-graph.json");
-  const semanticGraph = semanticRaw ? JSON.parse(semanticRaw) as SemanticGraph : undefined;
   const skill = await loadCapabilitySkill(APP_ROOT, step.skill);
   const config = loadConfig({
     ...(providerName ? { provider: providerName } : {}),
@@ -621,7 +618,7 @@ async function runBusinessReverseEngineering(
       inventoryFiles: snapshot.totalFiles,
       inventoryTruncated: snapshot.truncated,
       astFiles: ast.analyzedFiles,
-      graph: entities.stats,
+      graph: codeEvidenceGraph.coverage,
     });
     await logger.emit("stage.started", { stage: step.id, skill: step.skill });
     // 先持有任务租约再执行可能持续很久的模型调用；生成前撤销旧审批和下游产物。
@@ -668,7 +665,7 @@ async function runBusinessReverseEngineering(
     }, hazards.summary.findings ? "warn" : "info");
     console.log("正在从固定版本的源码、静态图、遗留风险审计和可用语义证据恢复 AS-IS 业务行为...");
     const result = await createBusinessReverseEngineeringArtifacts(
-      root, snapshot, ast, entities, execution.provider, stageConfig, semanticGraph, routing.maxParallelAgents, codeEvidenceGraph,
+      root, snapshot, ast, execution.provider, stageConfig, routing.maxParallelAgents,
     );
     await writeWorkspaceArtifact(state, "BUSINESS_FUNCTIONS.json", result.functionManifestText);
     await writeWorkspaceArtifact(state, "BUSINESS_FUNCTIONS_REVIEW.md", result.functionReviewText);

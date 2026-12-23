@@ -8,12 +8,10 @@ import type { AppConfig } from "../src/config.js";
 import type { AgentProvider, TextGenerationRequest, TextGenerationResult } from "../src/agents/types.js";
 import type { AstSnapshot } from "../src/discovery/ast.js";
 import type { EntityGraph } from "../src/discovery/entity-graph.js";
-import { buildCodeEvidenceGraph } from "../src/discovery/evidence-graph.js";
 import type { CodeEvidenceGraph } from "../src/discovery/evidence-graph.js";
+import { buildCodeEvidenceGraph } from "../src/discovery/evidence-graph.js";
 import type { DiscoverySnapshot } from "../src/discovery/scanner.js";
 import { createBusinessReverseEngineeringArtifacts, verifyBusinessArtifacts } from "../src/modernization/business-reverse-engineering.js";
-import { buildCodeEvidenceGraph } from "../src/discovery/evidence-graph.js";
-import { buildCodeEvidenceGraph } from "../src/discovery/evidence-graph.js";
 import { initializeArtifactLayout, writeArtifact } from "../src/storage/artifacts.js";
 
 function testStableUnitId(key: string): string {
@@ -274,6 +272,7 @@ async function prepareWorkspace(root: string): Promise<DiscoverySnapshot> {
   await writeArtifact(root, "discovery.json", JSON.stringify(snapshot));
   await writeArtifact(root, "ast.json", JSON.stringify(makeAst()));
   await writeArtifact(root, "entities.json", JSON.stringify(makeEntities()));
+  await writeArtifact(root, "code-evidence-graph.json", JSON.stringify(buildCodeEvidenceGraph(makeEntities())));
   await writeArtifact(root, "INTENT.md", "# Intent\nLegacy system renovation.\n");
   await writeArtifact(root, "PREFLIGHT.md", [
     "# Preflight",
@@ -293,7 +292,7 @@ test("生成五项 AS-IS 业务 artifacts，校验 Enhanced Markdown 和来源�
     const config: AppConfig = { provider: "tencent", model: "test-model", timeoutMs: 10_000 };
     const codeEvidenceGraph: CodeEvidenceGraph = buildCodeEvidenceGraph(makeEntities());
     const result = await createBusinessReverseEngineeringArtifacts(
-      root, snapshot, makeAst(), makeEntities(), provider, config, undefined, 3, codeEvidenceGraph,
+      root, snapshot, makeAst(), provider, config,
     );
 
     assert.equal(Object.keys(result.artifacts).length, 5);
@@ -365,7 +364,7 @@ test("LLM 引用清点范围外的源码路径时，业务分析失败", async (
     const snapshot = await prepareWorkspace(root);
     const config: AppConfig = { provider: "tencent", model: "test-model", timeoutMs: 10_000 };
     await assert.rejects(
-      createBusinessReverseEngineeringArtifacts(root, snapshot, makeAst(), makeEntities(),
+      createBusinessReverseEngineeringArtifacts(root, snapshot, makeAst(),
         makeProvider(makeJsonOutput(), { functionSourcePathOverride: "src/not-in-inventory.cbl" }), config),
       /只能引用本单元的来源文件/,
     );
@@ -383,14 +382,14 @@ test("Business Function 增量缓存只重新抽取发生变化的函数单元",
     const config: AppConfig = { provider: "tencent", model: "test-model", timeoutMs: 10_000 };
 
     const first = await createBusinessReverseEngineeringArtifacts(
-      root, snapshot, makeAst(), makeEntities(), provider, config,
+      root, snapshot, makeAst(), provider, config,
     );
     const firstCalls = functionCalls.length;
     assert.equal(first.functionManifest.stats.generated, 2);
     assert.equal(first.functionManifest.stats.reused, 0);
 
     const second = await createBusinessReverseEngineeringArtifacts(
-      root, snapshot, makeAst(), makeEntities(), provider, config,
+      root, snapshot, makeAst(), provider, config,
     );
     assert.equal(functionCalls.length, firstCalls, "相同源码与依赖指纹应全部复用，不应重复调用模型");
     assert.equal(second.functionManifest.stats.generated, 0);
@@ -401,7 +400,7 @@ test("Business Function 增量缓存只重新抽取发生变化的函数单元",
     snapshot = await makeSnapshot(root);
     await writeArtifact(root, "discovery.json", JSON.stringify(snapshot));
     const third = await createBusinessReverseEngineeringArtifacts(
-      root, snapshot, makeAst(), makeEntities(), provider, config,
+      root, snapshot, makeAst(), provider, config,
     );
     assert.equal(functionCalls.length, firstCalls + 1, "只变更函数体时，模块上下文和 README 单元应继续复用");
     assert.equal(third.functionManifest.stats.generated, 1);
@@ -448,7 +447,7 @@ test("函数范围内的统一证据图变化会使对应单元失效", async ()
     await writeArtifact(root, "entities.json", JSON.stringify(firstEntities));
     await writeArtifact(root, "code-evidence-graph.json", JSON.stringify(firstGraph));
     const first = await createBusinessReverseEngineeringArtifacts(
-      root, snapshot, makeAst(), firstEntities, provider, config, undefined, 3, firstGraph,
+      root, snapshot, makeAst(), provider, config,
     );
     assert.equal(first.functionManifest.stats.generated, 2);
 
@@ -457,7 +456,7 @@ test("函数范围内的统一证据图变化会使对应单元失效", async ()
     await writeArtifact(root, "entities.json", JSON.stringify(secondEntities));
     await writeArtifact(root, "code-evidence-graph.json", JSON.stringify(secondGraph));
     const second = await createBusinessReverseEngineeringArtifacts(
-      root, snapshot, makeAst(), secondEntities, provider, config, undefined, 3, secondGraph,
+      root, snapshot, makeAst(), provider, config,
     );
     assert.equal(functionCalls.length, 3, "只有与变化图证据关联的 COBOL 函数需要重新抽取");
     assert.equal(second.functionManifest.stats.generated, 1);
@@ -605,7 +604,7 @@ test("函数级 GraphEvidence 使用行范围索引且保留跨函数父级实�
     const provider = makeProvider(makeJsonOutput(), { graphEvidenceByUnit });
     const config: AppConfig = { provider: "tencent", model: "test-model", timeoutMs: 10_000 };
     await createBusinessReverseEngineeringArtifacts(
-      root, snapshot, ast, entities, provider, config, semanticGraph, 3, codeEvidenceGraph,
+      root, snapshot, ast, provider, config,
     );
 
     const byName = new Map(graphEvidenceByUnit.map((item) => {
@@ -666,7 +665,7 @@ test("Business Function 达到单元安全上限时在创建后续源码单元�
     const provider = makeProvider(makeJsonOutput(), { batchSizes, functionCalls });
     await assert.rejects(
       createBusinessReverseEngineeringArtifacts(
-        root, snapshot, ast, entities, provider,
+        root, snapshot, ast, provider,
         { provider: "tencent", model: "test-model", timeoutMs: 10_000 },
       ),
       /已在继续创建单元前停止规划/,
@@ -687,8 +686,7 @@ test("统一代码证据图变化会使业务 manifest 失效", async () => {
     await writeArtifact(root, "code-evidence-graph.json", JSON.stringify(codeGraph));
     const config: AppConfig = { provider: "tencent", model: "test-model", timeoutMs: 10_000 };
     const result = await createBusinessReverseEngineeringArtifacts(
-      root, snapshot, makeAst(), makeEntities(), makeProvider(makeJsonOutput()), config,
-      undefined, 3, codeGraph,
+      root, snapshot, makeAst(), makeProvider(makeJsonOutput()), config,
     );
     for (const [name, value] of Object.entries(result.artifacts)) await writeArtifact(root, name, value);
     await writeArtifact(root, "BUSINESS_FUNCTIONS.json", result.functionManifestText);
