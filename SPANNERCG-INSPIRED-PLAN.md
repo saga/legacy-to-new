@@ -96,7 +96,7 @@
 - [x] C-03：已识别 C/C++ 文件内函数指针唯一赋值与间接调用，并保留 medium-confidence inferred 候选及歧义状态。
 - [~] C-04：Clang 报告已保留基类、virtual / pure 成员声明和 virtual 调用点，并生成报告内可见的 override 候选集合；模板实例化、跨翻译单元层次与运行时对象类型解析仍未完成。
 - [~] C-05：已为相对路径 JavaScript / TypeScript ES Module 记录 named/default/namespace import、alias、local export、named/star/namespace re-export 和导出可见性；跨 re-export 链可保留 overload 歧义。Python、Java、Go、C# 等语言的导入绑定、CommonJS、bare package、`tsconfig` path mapping、条件导出及动态 import 仍需各语言适配器。
-- [~] C-06：已识别常见事件监听、订阅和 Promise 回调注册候选；尚未建立框架版本适配矩阵。
+- [~] C-06：回调注册已拆分为 DOM EventTarget、Node EventEmitter、RxJS Subscription 和 Promise chain 四个独立 API 家族 Resolver，分别保留 resolver ID / version；当前版本号代表识别规则版本，不推断项目实际框架版本，仍需真实框架版本矩阵和 API 兼容性语料。
 - [~] C-07：除静态 CALL literal、PERFORM 段落和 unresolved 线索外，已支持 CALL identifier 绑定到调用前同文件唯一 MOVE 字面量；分支 / 复杂表达式、跨程序参数 / 返回值传播和 COPY REPLACING 仍待实现。
 - [~] C-08：已有 COBOL PERFORM、CICS、IMS 与 JCL JOB / EXEC / PROC 等关系线索；调度入口、PROC 展开和跨系统执行链仍不完整。
 - [x] C-09：SemanticGraph 统一为每条边补齐 resolver ID / version / strategy、resolution 和 confidence；Tree-sitter、SCIP、Clang、LSP、静态模式、COBOL/JCL、EntityGraph 及 OpenTelemetry runtime 均保留来源信息。unresolved / ambiguous 问题保留低置信度与候选目标；只有 runtime 证据标记为 observed。

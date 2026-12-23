@@ -225,11 +225,15 @@ function resolveFunctionPointers(context: DynamicResolverContext): DynamicResolv
 
   return { relations, unresolved };
 }
-function resolveCallbackRegistrations(context: DynamicResolverContext): DynamicResolverOutput {
+function resolveCallbackRegistrations(
+  context: DynamicResolverContext,
+  methods: readonly string[],
+): DynamicResolverOutput {
   const { path, content, astFile } = context;
   const relations: DynamicResolverOutput["relations"] = [];
   const unresolved: DynamicResolverOutput["unresolved"] = [];
-  const callbackCall = /\b(addEventListener|addListener|subscribe|subscribeTo|on|once|then|catch|finally)\s*\(([^;\n]{1,240})\)/g;
+  const methodPattern = methods.join("|");
+  const callbackCall = new RegExp("\\b(" + methodPattern + ")\\s*\\(([^;\\n]{1,240})\\)", "g");
   let callback: RegExpExecArray | null;
   while ((callback = callbackCall.exec(content)) !== null) {
     const method = callback[1] ?? "";
@@ -249,13 +253,17 @@ function resolveCallbackRegistrations(context: DynamicResolverContext): DynamicR
     relations.push({
       resolution: "inferred", path, line, ...(caller ? { caller } : {}), target: targets[0]!,
       relation: "invokes", confidence: "low",
-      detail: "识别到回调注册参数；仅表示注册候选，不证明事件触发或回调实际执行。",
+      detail: "识别到 " + method + " 回调注册候选；仅表示注册候选，不证明事件触发或回调实际执行。",
     });
   }
 
   return { relations, unresolved };
 }
 
+/**
+ * API 家族适配器的版本号表示本工具的识别规则版本，不代表用户项目实际安装的框架版本。
+ * 源码中没有可靠的依赖版本证据时，不推断 DOM / Node.js / RxJS / Promise 实际运行版本。
+ */
 export const DEFAULT_DYNAMIC_RESOLVERS: readonly DynamicResolver[] = Object.freeze([
   {
     id: "function-pointer-static",
@@ -264,10 +272,28 @@ export const DEFAULT_DYNAMIC_RESOLVERS: readonly DynamicResolver[] = Object.free
     resolve: resolveFunctionPointers,
   },
   {
-    id: "callback-registration-static",
+    id: "dom-event-target-static",
     version: "1.0.0",
     strategy: "callback-registration",
-    resolve: resolveCallbackRegistrations,
+    resolve: (context) => resolveCallbackRegistrations(context, ["addEventListener"]),
+  },
+  {
+    id: "node-event-emitter-static",
+    version: "1.0.0",
+    strategy: "callback-registration",
+    resolve: (context) => resolveCallbackRegistrations(context, ["addListener", "on", "once"]),
+  },
+  {
+    id: "rxjs-subscription-static",
+    version: "1.0.0",
+    strategy: "callback-registration",
+    resolve: (context) => resolveCallbackRegistrations(context, ["subscribe", "subscribeTo"]),
+  },
+  {
+    id: "promise-chain-static",
+    version: "1.0.0",
+    strategy: "callback-registration",
+    resolve: (context) => resolveCallbackRegistrations(context, ["then", "catch", "finally"]),
   },
 ]);
 

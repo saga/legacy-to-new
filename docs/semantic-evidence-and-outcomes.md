@@ -90,7 +90,7 @@ npm run dev -- semantic "$REPOSITORY"
 - C / C++：函数指针声明、按 AST 函数范围隔离的局部赋值目标和间接调用；同名局部指针不会跨函数合并。
 - TypeScript / JavaScript：常见事件监听、订阅及 Promise 回调注册调用。
 
-函数指针候选置信度为 medium；回调注册候选为 low。多目标、无目标或无法绑定到唯一 AST 符号的关系保留在 unresolved。动态候选及 unresolved 记录会保留 `resolver.id`、`resolver.version`、`resolver.strategy`、`resolution` 和源码路径 / 行号；歧义时保留 `candidateTargets`。当前动态解析入口使用可注入的 `DynamicResolver` 契约；内置策略为 `function-pointer-static@1.0.0` 与 `callback-registration-static@1.0.0`。每条关系由具体策略写入 resolver ID / version / strategy；所有静态绑定结果仍标为 `inferred`，不会升级为 runtime observed。回调注册只表示候选注册位置，不证明事件已触发。Clang 前端现在记录可关联到 virtual 方法声明的成员调用点，并保留接收者静态类型、方法签名、caller 和源码行。适配器在当前报告可见的继承树中收集可能的非纯 virtual override，输出 medium-confidence `calls` 候选；有多个 override 时全部保留并记录 `clang-virtual-call-ambiguous`，不静默选择一个目标。该结果不证明运行时对象类型或真实派发目标；跨翻译单元层次、模板实例化、宏和复杂别名仍未完成。
+函数指针候选置信度为 medium；回调注册候选为 low。多目标、无目标或无法绑定到唯一 AST 符号的关系保留在 unresolved。动态候选及 unresolved 记录会保留 `resolver.id`、`resolver.version`、`resolver.strategy`、`resolution` 和源码路径 / 行号；歧义时保留 `candidateTargets`。当前动态解析入口使用可注入的 `DynamicResolver` 契约；内置策略包括 `function-pointer-static@1.0.0`、`dom-event-target-static@1.0.0`、`node-event-emitter-static@1.0.0`、`rxjs-subscription-static@1.0.0` 和 `promise-chain-static@1.0.0`。这些版本号是本工具识别规则版本，不代表项目实际安装的框架版本；没有依赖锁文件或包元数据时不会推断实际版本。每条关系由具体策略写入 resolver ID / version / strategy；所有静态绑定结果仍标为 `inferred`，不会升级为 runtime observed。回调注册只表示候选注册位置，不证明事件已触发。Clang 前端现在记录可关联到 virtual 方法声明的成员调用点，并保留接收者静态类型、方法签名、caller 和源码行。适配器在当前报告可见的继承树中收集可能的非纯 virtual override，输出 medium-confidence `calls` 候选；有多个 override 时全部保留并记录 `clang-virtual-call-ambiguous`，不静默选择一个目标。该结果不证明运行时对象类型或真实派发目标；跨翻译单元层次、模板实例化、宏和复杂别名仍未完成。
 
 
 

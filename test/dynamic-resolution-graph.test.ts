@@ -36,13 +36,13 @@ test("SemanticGraph 保留动态回调 Resolver 来源、版本和 resolution", 
     const graph = await buildSemanticGraph(root, snapshot, ast);
     const edge = graph.edges.find((item) =>
       item.type === "invokes" && item.evidence.path === "src/index.ts" &&
-      item.evidence.detail?.includes("回调注册参数"));
+      item.evidence.detail?.includes("回调注册候选"));
 
     assert.ok(edge);
     assert.equal(edge.confidence, "low");
     assert.equal(edge.evidence.resolution, "inferred");
     assert.deepEqual(edge.evidence.resolver, {
-      id: "callback-registration-static", version: "1.0.0", strategy: "callback-registration",
+      id: "dom-event-target-static", version: "1.0.0", strategy: "callback-registration",
     });
   } finally {
     await rm(root, { recursive: true, force: true });

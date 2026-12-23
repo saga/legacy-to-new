@@ -44,7 +44,7 @@ test("回调注册作为低置信度 invokes 候选，不当作运行时观察",
   assert.equal(result.relations[0]?.relation, "invokes");
   assert.equal(result.relations[0]?.confidence, "low");
   assert.equal(result.relations[0]?.resolution, "inferred");
-  assert.equal(result.relations[0]?.resolverId, "callback-registration-static");
+  assert.equal(result.relations[0]?.resolverId, "dom-event-target-static");
   assert.equal(result.relations[0]?.resolverVersion, "1.0.0");
   assert.match(result.relations[0]?.detail ?? "", /不证明事件触发/);
 });
@@ -128,4 +128,48 @@ test("不同函数中的同名局部函数指针按 AST 作用域分别解析", 
   assert.ok(result.relations.every((item) =>
     item.resolution === "inferred" && item.confidence === "medium" &&
     item.resolverId === "function-pointer-static"));
+});
+
+
+test("DOM、Node EventEmitter、RxJS 和 Promise 回调使用独立 API 家族 Resolver", () => {
+  const source = [
+    "function onReady() {}",
+    "function onClose() {}",
+    "function onNext() {}",
+    "function onFulfilled() {}",
+    "function onRejected() {}",
+    "function bind(emitter, stream, promise) {",
+    '  emitter.once("ready", onReady);',
+    '  emitter.on("close", onClose);',
+    "  stream.subscribe(onNext);",
+    "  promise.then(onFulfilled).catch(onRejected);",
+    "}",
+  ].join("\n");
+  const ast = parsedFile("callback-families.ts", [
+    { name: "onReady", kind: "function", qualifiedName: "onReady", startLine: 1, endLine: 1 },
+    { name: "onClose", kind: "function", qualifiedName: "onClose", startLine: 2, endLine: 2 },
+    { name: "onNext", kind: "function", qualifiedName: "onNext", startLine: 3, endLine: 3 },
+    { name: "onFulfilled", kind: "function", qualifiedName: "onFulfilled", startLine: 4, endLine: 4 },
+    { name: "onRejected", kind: "function", qualifiedName: "onRejected", startLine: 5, endLine: 5 },
+    { name: "bind", kind: "function", qualifiedName: "bind", startLine: 6, endLine: 11 },
+  ]);
+  const result = analyzeDynamicRelations("callback-families.ts", source, ast);
+  const byTarget = new Map(result.relations.map((item) => [item.target.name, item]));
+  assert.equal(result.relations.length, 5);
+  assert.equal(result.unresolved.length, 0);
+  for (const [target, resolverId] of [
+    ["onReady", "node-event-emitter-static"],
+    ["onClose", "node-event-emitter-static"],
+    ["onNext", "rxjs-subscription-static"],
+    ["onFulfilled", "promise-chain-static"],
+    ["onRejected", "promise-chain-static"],
+  ] as const) {
+    const relation = byTarget.get(target);
+    assert.ok(relation);
+    assert.equal(relation.resolverId, resolverId);
+    assert.equal(relation.resolverVersion, "1.0.0");
+    assert.equal(relation.strategy, "callback-registration");
+    assert.equal(relation.resolution, "inferred");
+    assert.equal(relation.confidence, "low");
+  }
 });
