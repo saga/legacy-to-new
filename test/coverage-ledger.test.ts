@@ -3,6 +3,7 @@ import test from "node:test";
 import { buildCoverageLedger } from "../src/discovery/coverage-ledger.js";
 import type { AstSnapshot } from "../src/discovery/ast.js";
 import type { EntityGraph } from "../src/discovery/entity-graph.js";
+import { buildCodeEvidenceGraph } from "../src/discovery/evidence-graph.js";
 import type { DiscoverySnapshot } from "../src/discovery/scanner.js";
 
 const snapshot: DiscoverySnapshot = {
@@ -85,7 +86,8 @@ const entities: EntityGraph = {
 };
 
 test("coverage ledger records per-file parser states and unresolved graph relations", () => {
-  const ledger = buildCoverageLedger(snapshot, ast, entities);
+  const codeEvidenceGraph = buildCodeEvidenceGraph(entities);
+  const ledger = buildCoverageLedger(snapshot, ast, codeEvidenceGraph);
   assert.equal(ledger.inventory.totalFiles, 4);
   assert.equal(ledger.inventory.fileRoles.counts.source, 2);
   assert.equal(ledger.inventory.fileRoles.counts["legacy-artifact"], 1);
@@ -101,7 +103,7 @@ test("coverage ledger records per-file parser states and unresolved graph relati
   assert.equal(ledger.ast.fileStatuses.find((file) => file.path === "README.md")?.status, "not_ast_source");
   assert.equal(ledger.ast.byLanguage.JCL?.unparsedSource, 1);
   assert.equal(ledger.ast.byLanguage.Markdown?.notAstSource, 1);
-  assert.equal(ledger.entityGraph.byResolution.unresolved, 1);
+  assert.equal(ledger.codeEvidenceGraph.byResolution.unresolved, 1);
   assert.ok(ledger.gaps.some((gap) => gap.code === "RELATIONS_UNRESOLVED_OR_AMBIGUOUS"));
   assert.equal(ledger.sourceInventoryDigest.length, 64);
 });

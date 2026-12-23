@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { isAstSourceFile, summarizeUnparsedSourceFiles, type AstSnapshot } from "./ast.js";
-import type { EntityGraph } from "./entity-graph.js";
-import type { SemanticGraph } from "../semantic/graph.js";
+import type { CodeEvidenceGraph } from "./evidence-graph.js";
 import type { DiscoverySnapshot } from "./scanner.js";
 import { classifyRepositoryFile, FILE_ROLES, type FileRole, type FileRoleConfidence } from "./file-classification.js";
 
@@ -42,14 +41,14 @@ export interface CoverageLedger {
     }>;
     fileStatuses: Array<{ path: string; language: string; extension: string; status: CoverageFileStatus }>;
   };
-  entityGraph: {
+  codeEvidenceGraph: {
     nodes: number;
     relations: number;
     byNodeType: Record<string, number>;
     byRelationType: Record<string, number>;
     byResolution: Record<string, number>;
   };
-  semanticGraph?: {
+  semantic?: {
     nodes: number;
     edges: number;
     unresolved: number;
@@ -57,7 +56,7 @@ export interface CoverageLedger {
     runtimeSpans: number;
     byEvidence: Record<string, number>;
     byRelationType: Record<string, number>;
-    externalEvidence: SemanticGraph["coverage"]["externalEvidence"];
+    externalEvidence: NonNullable<CodeEvidenceGraph["semantic"]>["coverage"]["externalEvidence"];
   };
   gaps: Array<{ code: string; severity: "info" | "warning"; count: number; detail: string }>;
 }
@@ -69,8 +68,7 @@ function sortedCounts(counts: Record<string, number>): Record<string, number> {
 export function buildCoverageLedger(
   snapshot: DiscoverySnapshot,
   ast: AstSnapshot,
-  entities: EntityGraph,
-  semantic?: SemanticGraph,
+  codeEvidenceGraph: CodeEvidenceGraph,
 ): CoverageLedger {
   const inventoryByLanguage: Record<string, number> = Object.create(null) as Record<string, number>;
   const inventoryByExtension: Record<string, number> = Object.create(null) as Record<string, number>;
@@ -131,13 +129,18 @@ export function buildCoverageLedger(
   const nodeTypes: Record<string, number> = Object.create(null) as Record<string, number>;
   const relationTypes: Record<string, number> = Object.create(null) as Record<string, number>;
   const resolutions: Record<string, number> = Object.create(null) as Record<string, number>;
-  for (const entity of entities.entities) nodeTypes[entity.type] = (nodeTypes[entity.type] ?? 0) + 1;
-  for (const relation of entities.relations) {
-    relationTypes[relation.type] = (relationTypes[relation.type] ?? 0) + 1;
-    const resolution = relation.evidence.resolution ?? (
-      relation.type === "calls" ? "syntactic"
-        : relation.type === "imports" || relation.type === "contains" ? "resolved" : "unknown"
-    );
+  for (const node of codeEvidenceGraph.nodes) {
+    nodeTypes[node.kind] = (nodeTypes[node.kind] ?? 0) + 1;
+  }
+  for (const edge of codeEvidenceGraph.edges) {
+    relationTypes[edge.type] = (relationTypes[edge.type] ?? 0) + 1;
+    const provenanceResolutions = edge.provenance.map((item) => item.resolution);
+    const resolution = provenanceResolutions.includes("unresolved") ? "unresolved"
+      : provenanceResolutions.includes("ambiguous") ? "ambiguous"
+      : provenanceResolutions.includes("observed") ? "observed"
+      : provenanceResolutions.includes("resolved") ? "resolved"
+      : provenanceResolutions.includes("inferred") ? "inferred"
+      : provenanceResolutions.includes("syntactic") ? "syntactic" : "unknown";
     resolutions[resolution] = (resolutions[resolution] ?? 0) + 1;
   }
 
@@ -162,12 +165,13 @@ export function buildCoverageLedger(
 
   const semanticEvidence: Record<string, number> = Object.create(null) as Record<string, number>;
   const semanticRelations: Record<string, number> = Object.create(null) as Record<string, number>;
+  const semantic = codeEvidenceGraph.semantic;
   if (semantic) {
     for (const [key, count] of Object.entries(semantic.stats.edgesByEvidence)) semanticEvidence[key] = count;
     for (const [key, count] of Object.entries(semantic.stats.edgesByType)) semanticRelations[key] = count;
     if (semantic.unresolved.length > 0) gaps.push({
       code: "SEMANTIC_EVIDENCE_UNRESOLVED", severity: "warning", count: semantic.unresolved.length,
-      detail: "SemanticGraph contains unresolved evidence entries; inspect each category and source location.",
+      detail: "统一图 semantic 区域包含 unresolved 证据；请检查每项的类别和源码位置。",
     });
   }
 
@@ -192,13 +196,13 @@ export function buildCoverageLedger(
       byLanguage: Object.fromEntries([...byLanguage.entries()].sort(([a], [b]) => a.localeCompare(b))),
       fileStatuses: fileStatuses.sort((a, b) => a.path.localeCompare(b.path)),
     },
-    entityGraph: {
-      nodes: entities.entities.length, relations: entities.relations.length,
+    codeEvidenceGraph: {
+      nodes: codeEvidenceGraph.nodes.length, relations: codeEvidenceGraph.edges.length,
       byNodeType: sortedCounts(nodeTypes), byRelationType: sortedCounts(relationTypes),
       byResolution: sortedCounts(resolutions),
     },
     ...(semantic ? {
-      semanticGraph: {
+      semantic: {
         nodes: semantic.stats.nodes, edges: semantic.stats.edges, unresolved: semantic.unresolved.length,
         compilerLspEdges: semantic.coverage.compilerLspEdges, runtimeSpans: semantic.coverage.runtimeSpans,
         byEvidence: sortedCounts(semanticEvidence), byRelationType: sortedCounts(semanticRelations),

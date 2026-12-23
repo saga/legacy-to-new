@@ -269,7 +269,7 @@ async function runDeterministicStep(
       await writeWorkspaceArtifact(state, artifactName, JSON.stringify(graph, null, 2) + "\n");
       const codeEvidenceGraph = buildCodeEvidenceGraph(graph);
       await writeWorkspaceArtifact(state, "code-evidence-graph.json", JSON.stringify(codeEvidenceGraph, null, 2) + "\n");
-      const coverageLedger = buildCoverageLedger(snapshot, ast, graph);
+      const coverageLedger = buildCoverageLedger(snapshot, ast, codeEvidenceGraph);
       await writeWorkspaceArtifact(state, "coverage-ledger.json", JSON.stringify(coverageLedger, null, 2) + "\n");
       const semanticQueue = await writeSemanticAnalysisQueue(root, codeEvidenceGraph);
       console.log("语义预分析候选：" + semanticQueue.coverage.emittedCount + "/" + semanticQueue.coverage.candidateCount + "（未调用模型）");
@@ -444,7 +444,7 @@ async function runSemantic(root: string): Promise<void> {
     const graph = await buildSemanticGraph(root, snapshot, ast);
     const entities = await readJsonArtifact<EntityGraph>(root, "entities.json");
     const codeEvidenceGraph = buildCodeEvidenceGraph(entities, graph);
-    const coverageLedger = buildCoverageLedger(snapshot, ast, entities, graph);
+    const coverageLedger = buildCoverageLedger(snapshot, ast, codeEvidenceGraph);
     const artifact = ".legacy-modernization/code-evidence-graph.json";
     // 新统一图成功构建后才撤销依赖旧证据的下游审批与产物，避免失败时丢失旧评估。
     await invalidateTasksFrom(state, "business-reverse-engineering",
@@ -1266,8 +1266,8 @@ async function executeCommand(command: string, parsed: ParsedArgs): Promise<void
         byLanguage: ledger.ast.byLanguage,
         ...(parsed.includeFiles ? { fileStatuses: ledger.ast.fileStatuses } : {}),
       },
-      entityGraph: ledger.entityGraph,
-      semanticGraph: ledger.semanticGraph,
+      codeEvidenceGraph: ledger.codeEvidenceGraph,
+      semantic: ledger.semantic,
       gaps: ledger.gaps,
     }, null, 2));
     return;
