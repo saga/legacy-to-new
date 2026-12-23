@@ -68,10 +68,11 @@ COBOL 规则候选置信度较低，必须结合 Copybook、完整数据布局�
 项目支持把 SCIP CLI 的 JSON 导出放入 `.legacy-modernization/semantic-evidence/scip.json`：
 
 ```bash
-mkdir -p .legacy-modernization/semantic-evidence
-GIT_REVISION="$(git rev-parse HEAD)"
-scip print --json index.scip | GIT_REVISION="$GIT_REVISION" node --input-type=module -e 'let input = ""; for await (const chunk of process.stdin) input += chunk; const index = JSON.parse(input); index.revision = process.env.GIT_REVISION; process.stdout.write(JSON.stringify(index) + String.fromCharCode(10));' > .legacy-modernization/semantic-evidence/scip.json
-npm run dev -- semantic /path/to/repository
+REPOSITORY=/path/to/repository
+mkdir -p "$REPOSITORY/.legacy-modernization/semantic-evidence"
+GIT_REVISION="$(git -C "$REPOSITORY" rev-parse HEAD)"
+scip print --json "$REPOSITORY/index.scip" | GIT_REVISION="$GIT_REVISION" node --input-type=module -e 'let input = ""; for await (const chunk of process.stdin) input += chunk; const index = JSON.parse(input); index.revision = process.env.GIT_REVISION; process.stdout.write(JSON.stringify(index) + String.fromCharCode(10));' > "$REPOSITORY/.legacy-modernization/semantic-evidence/scip.json"
+npm run dev -- semantic "$REPOSITORY"
 ```
 
 导入器消费的是 `scip print --json` 输出，不是原始二进制 Protobuf `.scip` 文件。每个 SCIP 文档必须位于当前 inventory 内；仅当引用符号存在唯一仓库内定义时才建立 compiler 证据边。SCIP 未覆盖文件继续使用原有分析路径；外部符号、缺失定义和多重定义记录为 unresolved。SCIP 源码行从协议的零基行号转换为项目内部的一基行号。

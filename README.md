@@ -74,10 +74,11 @@ COBOL / Copybook 已接入项目自有 Tree-sitter WASM 语法（语法源码为
 对支持 SCIP 的语言，可将官方 SCIP CLI 导出 JSON 放入 `.legacy-modernization/semantic-evidence/scip.json`：
 
 ```bash
-mkdir -p .legacy-modernization/semantic-evidence
-GIT_REVISION="$(git rev-parse HEAD)"
-scip print --json index.scip | GIT_REVISION="$GIT_REVISION" node --input-type=module -e 'let input = ""; for await (const chunk of process.stdin) input += chunk; const index = JSON.parse(input); index.revision = process.env.GIT_REVISION; process.stdout.write(JSON.stringify(index) + String.fromCharCode(10));' > .legacy-modernization/semantic-evidence/scip.json
-npm run dev -- semantic /path/to/repository
+REPOSITORY=/path/to/repository
+mkdir -p "$REPOSITORY/.legacy-modernization/semantic-evidence"
+GIT_REVISION="$(git -C "$REPOSITORY" rev-parse HEAD)"
+scip print --json "$REPOSITORY/index.scip" | GIT_REVISION="$GIT_REVISION" node --input-type=module -e 'let input = ""; for await (const chunk of process.stdin) input += chunk; const index = JSON.parse(input); index.revision = process.env.GIT_REVISION; process.stdout.write(JSON.stringify(index) + String.fromCharCode(10));' > "$REPOSITORY/.legacy-modernization/semantic-evidence/scip.json"
+npm run dev -- semantic "$REPOSITORY"
 ```
 
 适配器只读取 JSON 导出，不读取原始 Protobuf `.scip`；仅在仓库内存在唯一目标定义时生成 compiler 关系，未覆盖、外部符号和歧义目标保留为 unresolved。只有 SCIP revision 与当前 Git HEAD 可验证一致时，覆盖文件才取得调用 / 符号引用关系的 authority，并抑制同文件较弱的语法 / 模式猜测；revision 不一致时拒绝导入索引关系，revision 缺失或仓库 revision 不可用时只作附加证据、不取得 authority。
