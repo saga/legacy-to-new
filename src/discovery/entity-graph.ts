@@ -200,6 +200,8 @@ function resolveCallRelations(
     const file = filesByPath.get(modulePath);
     if (!file) return [];
     const exported = (file.moduleExports ?? []).filter((item) => item.exportedName === exportName);
+    // Python 的模块导出遵守静态 __all__ / 公开名称；显式 import 由调用点的 direct binding 分支单独处理。
+    if (file.moduleLanguage === "python" && !exported.length) return [];
     const local = exported.flatMap((item) => matches(modulePath, item.localName, new Set(), true));
     const reExports = (importsByPath.get(modulePath) ?? []).filter((item) => item.kind === "re-export");
     const explicitForwarded: KnowledgeEntity[] = [];
@@ -212,6 +214,10 @@ function resolveCallRelations(
         }
         if (binding.kind === "namespace") continue;
         if (binding.exportedName === exportName) {
+          if (reExport.language === "python") {
+            // Python 显式 from-import 可将下划线名称重新绑定为公开别名。
+            explicitForwarded.push(...matches(reExport.path, binding.importedName, new Set(), true));
+          }
           explicitForwarded.push(...resolveExported(reExport.path, binding.importedName, nextVisited));
         }
       }
@@ -268,6 +274,7 @@ function resolveCallRelations(
           if (item.language === "python") {
             strategies.add("python-module-namespace-member");
             candidates.push(...matches(item.path, namespaceCall[2]!, new Set(), true));
+            candidates.push(...resolveExported(item.path, namespaceCall[2]!));
           } else {
             strategies.add(hasReExportChain ? "namespace-import-reexport-chain" : "namespace-import");
             candidates.push(...resolveExported(item.path, namespaceCall[2]!));
@@ -286,6 +293,7 @@ function resolveCallRelations(
           if (item.language === "python") {
             strategies.add("python-from-import");
             candidates.push(...matches(item.path, binding.importedName, new Set(), true));
+            candidates.push(...resolveExported(item.path, binding.importedName));
           } else {
             strategies.add(hasReExportChain ? "named-import-reexport-chain" :
               binding.kind === "default" ? "default-import" : "named-import");
@@ -478,6 +486,12 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
     for (const item of parsed.imports) {
       const isCobolCopy = parsed.language === "cobol" || item.kind === "copy";
       const isQuotedInclude = item.kind === "quoted-include";
+      const pythonNamedReExport = parsed.language === "python" && item.topLevel === true &&
+        item.bindings?.some((binding) => binding.kind === "named") === true;
+      const moduleKind = pythonNamedReExport ? "re-export" : item.kind;
+      const moduleBindings = item.bindings?.map((binding) => pythonNamedReExport && binding.kind === "named"
+        ? { ...binding, exportedName: binding.localName }
+        : { ...binding });
       const resolvedPath = isCobolCopy
         ? resolveCopybook(parsed.path, item.specifier, paths)
         : isQuotedInclude
@@ -502,7 +516,7 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
               version: "1.0.0",
               strategy: isCobolCopy ? "copybook-name-match" : "relative-module-path",
             },
-            ...(item.bindings ? { moduleBindings: item.bindings.map((binding) => ({ ...binding })), moduleKind: item.kind } : {}),
+            ...(item.bindings ? { moduleBindings, moduleKind } : {}),
           },
           confidence: isCobolCopy ? "medium" : "high" });
       } else {

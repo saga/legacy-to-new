@@ -498,3 +498,81 @@ test("Python 包相对导入按点数解析，并拒绝没有包上下文的导�
   }
 });
 
+
+test("Python 顶层 from-import 形成模块再导出链并遵守 __all__", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-python-package-reexports-"));
+  try {
+    await mkdir(join(root, "app"), { recursive: true });
+    await mkdir(join(root, "src"), { recursive: true });
+    await writeFile(join(root, "app", "__init__.py"), [
+      "from .utils import normalize as clean",
+      "from .helpers import format_value",
+      "__all__ = ['clean', 'format_value']",
+      "",
+    ].join("\n"));
+    await writeFile(join(root, "app", "utils.py"), [
+      "def normalize(value):",
+      "    return value.strip()",
+      "",
+      "def _private_helper(value):",
+      "    return value",
+      "",
+    ].join("\n"));
+    await writeFile(join(root, "app", "helpers.py"), [
+      "def format_value(value):",
+      "    return str(value)",
+      "",
+    ].join("\n"));
+    await writeFile(join(root, "src", "main.py"), [
+      "from app import clean as sanitize",
+      "import app as package",
+      "from app import *",
+      "",
+      "def run(value):",
+      "    sanitize(value)",
+      "    package.clean(value)",
+      "    clean(value)",
+      "    format_value(value)",
+      "    _private_helper(value)",
+      "",
+    ].join("\n"));
+
+    const snapshot = await scanRepository(root);
+    const ast = await analyzeRepositoryAst(root, snapshot);
+    const packageAst = ast.files.find((file) => file.path === "app/__init__.py");
+    assert.ok(packageAst);
+    assert.deepEqual(packageAst.exports?.map((item) => item.exportedName), ["clean", "format_value"]);
+    assert.ok(packageAst.imports.every((item) => item.topLevel === true));
+
+    const graph = buildEntityGraph(snapshot, ast);
+    const run = graph.entities.find((entity) =>
+      entity.type === "symbol" && entity.name === "run" && entity.source?.path === "src/main.py");
+    const normalize = graph.entities.find((entity) =>
+      entity.type === "symbol" && entity.name === "normalize" && entity.source?.path === "app/utils.py");
+    const format = graph.entities.find((entity) =>
+      entity.type === "symbol" && entity.name === "format_value" && entity.source?.path === "app/helpers.py");
+    assert.ok(run && normalize && format);
+
+    const packageFile = graph.entities.find((entity) =>
+      entity.type === "file" && entity.name === "app/__init__.py");
+    assert.ok(packageFile);
+    const packageReExports = graph.relations.filter((relation) =>
+      relation.type === "imports" && relation.source === packageFile.id);
+    assert.equal(packageReExports.length, 2);
+    assert.ok(packageReExports.every((relation) => relation.evidence.moduleKind === "re-export"));
+    assert.ok(packageReExports.every((relation) =>
+      relation.evidence.moduleBindings?.every((binding) => binding.exportedName === binding.localName)));
+
+    const calls = graph.relations.filter((relation) => relation.type === "calls" && relation.source === run.id);
+    const resolved = calls.filter((relation) => relation.evidence.resolution === "resolved");
+    assert.deepEqual(new Set(resolved.map((relation) => relation.target)), new Set([normalize.id, format.id]));
+    assert.equal(resolved.length, 4);
+    assert.ok(resolved.every((relation) => relation.evidence.resolver?.id === "module-export-call-resolver"));
+    assert.equal(calls.some((relation) => relation.evidence.resolution === "resolved" &&
+      relation.target === graph.entities.find((entity) =>
+        entity.type === "symbol" && entity.name === "_private_helper")?.id), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+

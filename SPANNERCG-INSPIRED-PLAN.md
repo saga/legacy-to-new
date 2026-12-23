@@ -95,7 +95,7 @@
 - [~] C-02：函数指针绑定已按 AST 函数作用域隔离，同名局部变量不会跨函数污染；仍未覆盖块级遮蔽、跨函数别名、字段/容器别名和复杂控制流。
 - [x] C-03：已识别 C/C++ 文件内函数指针唯一赋值与间接调用，并保留 medium-confidence inferred 候选及歧义状态。
 - [~] C-04：Clang AST 已保留 virtual 调用点、接收者静态类型、基类和 override 候选；单份 Clang 报告中的多个翻译单元可共同参与类层次解析，并保留多 override 歧义。模板实例化、编译变体差异、跨报告 ODR/重复定义和运行时对象类型仍待真实项目验证。
-- [~] C-05：已为相对路径 JavaScript / TypeScript ES Module 实现 named/default/namespace import、alias、local export、named/star/namespace re-export 与可见性检查；新增 Python 仓库内 `from module import name as alias`、`import package.module as alias`、`from module import *`（按字面量 `__all__` 或公开顶层符号）以及带 `__init__.py` 包上下文的 `.utils` / `..common` 相对模块绑定。`from . import name`、包初始化转导出、动态 `__all__`、namespace package、`sys.path`、其它语言绑定、CommonJS、bare package、`tsconfig` path mapping、条件导出及动态 import 仍待各语言适配器。
+- [~] C-05：已为相对路径 JavaScript / TypeScript ES Module 实现 named/default/namespace import、alias、local export、named/star/namespace re-export 与可见性检查；新增 Python 仓库内 from-import alias、namespace alias、star import（按字面量 `__all__` 或公开顶层符号）、带 `__init__.py` 包上下文的 `.utils` / `..common` 相对导入，以及顶层显式命名 from-import 模块再导出链（含包初始化文件别名导出）。Python 导出遵守静态 `__all__` / 公开名称，循环和多目标保留保护；`from . import name`、star-import 再导出、动态 `__all__`、namespace package、`sys.path` 和第三方安装包仍未覆盖。其它语言绑定、CommonJS、bare package、`tsconfig` path mapping、条件导出及动态 import 仍待适配。
 - [~] C-06：回调注册已拆分为 DOM EventTarget、Node EventEmitter、RxJS Subscription 和 Promise chain 四个独立 API 家族 Resolver，分别保留 resolver ID / version；当前版本号代表识别规则版本，不推断项目实际框架版本，仍需真实框架版本矩阵和 API 兼容性语料。
 - [~] C-07：除静态 CALL literal、PERFORM 段落和 unresolved 线索外，已支持 CALL identifier 经调用前同文件 MOVE 字面量及简单标识符链绑定；直线赋值按顺序覆盖，IF/EVALUATE 分支合并可能值并保留 ambiguous。仍未实现完整控制流/段落分析、复杂表达式、REDEFINES/存储重叠、跨程序参数/返回值传播和 COPY REPLACING。
 - [~] C-08：已有 COBOL PERFORM、CICS、IMS 与 JCL JOB / EXEC / DD 关系；新增仓库级唯一 PROC 定义索引，支持 EXEC PROC=NAME、裸 EXEC procname 和嵌套 PROC 调用，可查询 JOB -> PROC -> nested PROC -> PGM。缺失/重复定义保留 unresolved/ambiguous；调用点参数覆盖显式报告 jcl-proc-parameter-override，不伪装已展开。PROC 参数递归展开、外部 PROCLIB、SET/PROC 多层符号覆盖、调度日历和跨系统调度入口仍待实现与真实主机语料验证。
@@ -207,7 +207,7 @@ F Evaluation：贯穿 A—E
 - [x] 已建立本计划并区分 Done、Partial、Open。
 - [x] 阶段 A（P0）：Repository Census 文件角色分类、覆盖账本和固定测试已实现。
 - [~] 阶段 B（P1）：SCIP JSON revision 门禁与 covered-file authority 已实现；Clang 继承 / 成员 / virtual override 候选已接入；真实 Java / Python / Go / Rust 语料及跨工具链准确率仍待验证。
-- [~] 阶段 C（P1）：局部函数指针、常见回调、Clang virtual override 候选、COBOL 唯一 MOVE 字面量 CALL 和可注入 DynamicResolver 已实现；JS/TS 相对 ES Module 支持 alias / named-default-namespace import / re-export / export visibility / overload ambiguity；SemanticGraph 与各证据适配器已有统一 resolver provenance。其它语言模块绑定、跨单元别名、运行时派发、宏 / 模板及 COBOL 复杂数据流仍待完成。
+- [~] 阶段 C（P1）：局部函数指针、常见回调、Clang virtual override 候选、COBOL 唯一 MOVE 字面量 CALL 和可注入 DynamicResolver 已实现；JS/TS 相对 ES Module 支持 alias / named-default-namespace import / re-export / export visibility / overload ambiguity；Python 仓库模块绑定支持 alias、star、包相对导入和显式命名再导出链，并约束静态导出可见性；SemanticGraph 与各证据适配器已有统一 resolver provenance。其它语言绑定、Python star re-export 与动态导出、跨单元别名、运行时派发、宏 / 模板及 COBOL 复杂数据流仍待完成。
 - [~] 阶段 F（P1）：固定夹具关系质量度量和耗时/RSS 脚本已实现；真实大型仓库、模型成本 A/B 和 Agent 使用数据仍待完成。
 - [ ] 阶段 D—E 及其余阶段 B/C/F 未完成任务。
 
