@@ -42,6 +42,11 @@ test("Clang 失败翻译单元不生成关系", () => {
   assert.equal(result.coveredFiles, 0);
   assert.equal(result.edges.length, 0);
   assert.equal(result.issues[0]?.category, "clang-analysis-failed");
+  assert.equal(result.issues[0]?.resolution, "unresolved");
+  assert.equal(result.issues[0]?.confidence, "low");
+  assert.deepEqual(result.issues[0]?.resolver, {
+    id: "clang-ast-adapter", version: "1.0.0", strategy: "clang-analysis-failed",
+  });
 });
 
 
@@ -93,6 +98,9 @@ test("SemanticGraph 自动导入 cpp-semantic 产物和逐文件编译器覆盖"
     assert.equal(coverage?.virtualCalls, 1);
     assert.equal(coverage?.virtualCallCandidateEdges, 1);
     assert.equal(coverage?.unresolvedVirtualCalls, 0);
+    const virtualCall = graph.edges.find((edge) => edge.type === "calls" && edge.evidence.path === "src/payment.cpp");
+    assert.equal(virtualCall?.evidence.resolution, "inferred");
+    assert.equal(virtualCall?.evidence.resolver?.id, "clang-ast-adapter");
     assert.ok(graph.edges.some((edge) => edge.type === "inherits"));
     assert.ok(graph.edges.some((edge) => edge.type === "contains"));
   } finally {
@@ -130,6 +138,9 @@ test("Clang 虚调用只生成报告内可见的 override 候选集合", () => {
   assert.equal(calls[0]?.source.name, "PaymentFlow::execute");
   assert.equal(calls[0]?.target.name, "PaymentService::commit");
   assert.equal(calls[0]?.confidence, "medium");
+  assert.equal(calls[0]?.resolution, "inferred");
+  assert.equal(calls[0]?.resolver?.id, "clang-ast-adapter");
+  assert.deepEqual(calls[0]?.candidateTargets, ["PaymentService::commit"]);
   assert.match(calls[0]?.detail ?? "", /不证明运行时对象类型/);
 });
 
@@ -153,5 +164,16 @@ test("Clang 虚调用目标有多个 override 时不静默挑选", () => {
 
   assert.equal(result.virtualCallCandidateEdges, 2);
   assert.equal(result.edges.filter((edge) => edge.type === "calls").length, 2);
-  assert.ok(result.issues.some((issue) => issue.category === "clang-virtual-call-ambiguous"));
+  assert.ok(result.edges.filter((edge) => edge.type === "calls").every((edge) =>
+    edge.resolution === "ambiguous" && edge.resolver?.id === "clang-ast-adapter"));
+  assert.deepEqual(result.issues.find((issue) => issue.category === "clang-virtual-call-ambiguous")?.candidateTargets,
+    ["BatchService::commit", "OnlineService::commit"]);
+  const ambiguousIssue = result.issues.find((issue) => issue.category === "clang-virtual-call-ambiguous");
+  assert.ok(ambiguousIssue);
+  assert.equal(ambiguousIssue.resolution, "ambiguous");
+  assert.equal(ambiguousIssue.confidence, "low");
+  assert.deepEqual(ambiguousIssue.resolver, {
+    id: "clang-ast-adapter", version: "1.0.0", strategy: "virtual-override-candidate-collection",
+  });
+  assert.deepEqual(ambiguousIssue.candidateTargets, ["BatchService::commit", "OnlineService::commit"]);
 });

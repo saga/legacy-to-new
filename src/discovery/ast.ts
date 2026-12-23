@@ -13,9 +13,27 @@ export interface AstSymbol {
   startLine: number;
   endLine: number;
 }
+export type AstModuleBindingKind = "named" | "default" | "namespace" | "star";
+
+export interface AstModuleBinding {
+  kind: AstModuleBindingKind;
+  importedName: string;
+  localName: string;
+  exportedName?: string;
+}
+
 export interface AstImport {
   specifier: string;
   kind: string;
+  line: number;
+  /** JavaScript / TypeScript 的模块绑定；空数组表示副作用导入。 */
+  bindings?: AstModuleBinding[];
+}
+
+export interface AstExportBinding {
+  localName: string;
+  exportedName: string;
+  kind: "named" | "default";
   line: number;
 }
 export interface AstCall {
@@ -30,6 +48,7 @@ export interface AstFileResult {
   status: "parsed" | "syntax_error" | "parser_error";
   symbols: AstSymbol[];
   imports: AstImport[];
+  exports?: AstExportBinding[];
   calls: AstCall[];
   diagnostics: string[];
 }
@@ -317,6 +336,165 @@ function extractImportSpecifiers(text: string, grammar: string, nodeType: string
   return [];
 }
 
+
+function namedBindingEntries(
+  body: string,
+  reExport: boolean,
+): AstModuleBinding[] {
+  return body.split(",").flatMap((raw) => {
+    const entry = raw.trim().replace(/^type\s+/, "");
+    if (!entry) return [];
+    const parts = entry.split(/\s+as\s+/);
+    const importedName = (parts[0] ?? "").trim();
+    const localOrExportedName = (parts[1] ?? parts[0] ?? "").trim();
+    if (!/^[A-Za-z_$][\w$]*$/.test(importedName) ||
+        !/^[A-Za-z_$][\w$]*$/.test(localOrExportedName)) return [];
+    return [{
+      kind: importedName === "default" ? "default" as const : "named" as const,
+      importedName,
+      localName: reExport ? importedName : localOrExportedName,
+      ...(reExport ? { exportedName: localOrExportedName } : {}),
+    }];
+  });
+}
+
+function parseModuleBindings(source: string, nodeType: string): AstModuleBinding[] | undefined {
+  if (nodeType !== "import_statement" && nodeType !== "export_statement") return undefined;
+  const modulePattern = /\bfrom\s*["']([^"']+)["']\s*;?\s*$/;
+  if (nodeType === "import_statement") {
+    const match = /^\s*import\s+(?:type\s+)?([\s\S]*?)\s+from\s*["'][^"']+["']\s*;?\s*$/.exec(source);
+    if (!match) return modulePattern.test(source) || /^\s*import\s*["']/.test(source) ? [] : undefined;
+    const clause = (match[1] ?? "").trim();
+    const bindings: AstModuleBinding[] = [];
+    const braceStart = clause.indexOf("{");
+    const braceEnd = clause.lastIndexOf("}");
+    const namespace = /^\*\s+as\s+([A-Za-z_$][\w$]*)$/.exec(clause);
+    if (namespace?.[1]) {
+      bindings.push({ kind: "namespace", importedName: "*", localName: namespace[1] });
+      return bindings;
+    }
+    const defaultPrefix = braceStart >= 0 ? clause.slice(0, braceStart).replace(/,$/, "").trim()
+      : clause.includes("*") ? clause.slice(0, clause.indexOf("*")).replace(/,$/, "").trim() : clause;
+    if (defaultPrefix && /^[A-Za-z_$][\w$]*$/.test(defaultPrefix)) {
+      bindings.push({ kind: "default", importedName: "default", localName: defaultPrefix });
+    }
+    if (braceStart >= 0 && braceEnd > braceStart) {
+      bindings.push(...namedBindingEntries(clause.slice(braceStart + 1, braceEnd), false));
+    } else {
+      const namespaceTail = clause.slice(clause.indexOf("*"));
+      const namespaceMatch = /^\*\s+as\s+([A-Za-z_$][\w$]*)$/.exec(namespaceTail);
+      if (namespaceMatch?.[1] && !bindings.length) {
+        bindings.push({ kind: "namespace", importedName: "*", localName: namespaceMatch[1] });
+      }
+    }
+    return bindings;
+  }
+
+  const match = /^\s*export\s+(?:type\s+)?([\s\S]*?)\s+from\s*["'][^"']+["']\s*;?\s*$/.exec(source);
+  if (!match) return undefined;
+  const clause = (match[1] ?? "").trim();
+  const namespace = /^\*\s+as\s+([A-Za-z_$][\w$]*)$/.exec(clause);
+  if (namespace?.[1]) {
+    return [{ kind: "namespace", importedName: "*", localName: "*", exportedName: namespace[1] }];
+  }
+  if (clause === "*") {
+    return [{ kind: "star", importedName: "*", localName: "*" }];
+  }
+  const braceStart = clause.indexOf("{");
+  const braceEnd = clause.lastIndexOf("}");
+  if (braceStart >= 0 && braceEnd > braceStart) {
+    return namedBindingEntries(clause.slice(braceStart + 1, braceEnd), true);
+  }
+  return [];
+}
+
+function parseExports(root: SyntaxNode, grammar: string): AstExportBinding[] {
+  if (grammar !== "javascript" && grammar !== "typescript" && grammar !== "tsx") return [];
+  const exports: AstExportBinding[] = [];
+  const seen = new Set<string>();
+  const pending: SyntaxNode[] = [root];
+  while (pending.length) {
+    const node = pending.pop()!;
+    if (node.type === "export_statement") {
+      const source = node.text.trim();
+      const line = node.startPosition.row + 1;
+      const hasReExportSource = /\bfrom\s*["'][^"']+["']/.test(source);
+      if (!hasReExportSource) {
+        const named = /^\s*export\s*\{([\s\S]*?)\}\s*;?\s*$/.exec(source);
+        if (named?.[1]) {
+          for (const binding of namedBindingEntries(named[1], true)) {
+            const value: AstExportBinding = {
+              localName: binding.importedName,
+              exportedName: binding.exportedName ?? binding.importedName,
+              kind: binding.exportedName === "default" ? "default" : "named",
+              line,
+            };
+            const key = [value.localName, value.exportedName, line].join(":");
+            if (!seen.has(key)) { seen.add(key); exports.push(value); }
+          }
+        } else {
+          const declaration = /^\s*export\s+(?:(default)\s+)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:function|class|interface|type|enum|const|let|var)\s+([A-Za-z_$][\w$]*)/.exec(source);
+          if (declaration?.[2]) {
+            const isDefault = declaration[1] === "default";
+            const value: AstExportBinding = {
+              localName: declaration[2],
+              exportedName: isDefault ? "default" : declaration[2],
+              kind: isDefault ? "default" : "named",
+              line,
+            };
+            const key = [value.localName, value.exportedName, line].join(":");
+            if (!seen.has(key)) { seen.add(key); exports.push(value); }
+          } else {
+            const defaultIdentifier = /^\s*export\s+default\s+([A-Za-z_$][\w$]*)\s*;?\s*$/.exec(source);
+            if (defaultIdentifier?.[1]) {
+              const value: AstExportBinding = {
+                localName: defaultIdentifier[1], exportedName: "default", kind: "default", line,
+              };
+              const key = [value.localName, value.exportedName, line].join(":");
+              if (!seen.has(key)) { seen.add(key); exports.push(value); }
+            }
+          }
+        }
+      }
+    }
+    for (const child of node.children) pending.push(child);
+  }
+  return exports.sort((left, right) => left.line - right.line ||
+    left.exportedName.localeCompare(right.exportedName) || left.localName.localeCompare(right.localName));
+}
+
+function addExportedVariableSymbols(
+  root: SyntaxNode,
+  symbols: AstSymbol[],
+  exports: AstExportBinding[],
+): AstSymbol[] {
+  if (!exports.length) return symbols;
+  const exportedNames = new Set(exports.map((item) => item.localName));
+  const known = new Set(symbols.map((item) => item.qualifiedName));
+  const pending: SyntaxNode[] = [root];
+  const result = symbols.map((item) => ({ ...item }));
+  while (pending.length) {
+    const node = pending.pop()!;
+    if (node.type === "variable_declarator") {
+      const name = node.childForFieldName("name");
+      if (name && exportedNames.has(name.text) && !known.has(name.text) &&
+          !enclosingOwner(name, node, false)) {
+        known.add(name.text);
+        result.push({
+          name: name.text,
+          kind: "variable",
+          qualifiedName: name.text,
+          startLine: node.startPosition.row + 1,
+          endLine: node.endPosition.row + 1,
+        });
+      }
+    }
+    for (const child of node.children) pending.push(child);
+  }
+  return result.sort((left, right) =>
+    left.startLine - right.startLine || left.qualifiedName.localeCompare(right.qualifiedName));
+}
+
 function syntaxDiagnostics(root: SyntaxNode): string[] {
   const diagnostics: string[] = [];
   const pending: SyntaxNode[] = [root];
@@ -406,7 +584,11 @@ function parseImports(root: SyntaxNode, grammar: string): AstImport[] {
         const key = [specifier, kind, line].join(":");
         if (!seen.has(key)) {
           seen.add(key);
-          imports.push({ specifier, kind, line });
+          imports.push({
+            specifier, kind, line,
+            ...(grammar === "javascript" || grammar === "typescript" || grammar === "tsx"
+              ? { bindings: parseModuleBindings(node.text, node.type) ?? [] } : {}),
+          });
         }
       }
     }
@@ -465,7 +647,10 @@ function parseFile(filePath: string, grammar: string, source: string, bundle: Pa
       ...(bundle.queryWarning ? [bundle.queryWarning] : []),
       ...tags.diagnostics,
     ].slice(0, MAX_DIAGNOSTICS_PER_FILE);
-    const symbols = grammar === "cobol" ? extendCobolSymbolRanges(tags.symbols, source) : tags.symbols;
+    const exports = parseExports(root, grammar);
+    const moduleSymbols = grammar === "javascript" || grammar === "typescript" || grammar === "tsx"
+      ? addExportedVariableSymbols(root, tags.symbols, exports) : tags.symbols;
+    const symbols = grammar === "cobol" ? extendCobolSymbolRanges(moduleSymbols, source) : moduleSymbols;
     return {
       path: filePath,
       parser: "tree-sitter",
@@ -473,6 +658,7 @@ function parseFile(filePath: string, grammar: string, source: string, bundle: Pa
       status: root.hasError ? "syntax_error" : "parsed",
       symbols,
       imports: parseImports(root, grammar),
+      exports,
       calls: tags.calls,
       diagnostics,
     };

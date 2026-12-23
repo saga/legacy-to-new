@@ -6,6 +6,8 @@
 
 `semantic-graph.json` 是独立证据叠加层。每条边保留证据来源、位置、版本和置信度，不会覆盖原始 AST 图。两层图还会合并为 `code-evidence-graph.json`，作为统一查询视图；它保留原始来源，不取代原始图。
 
+对尚无 imported/local/exported 绑定模型的语言，直接导入文件中的同名匹配继续保持 inferred；JavaScript / TypeScript 相对路径 ES Module 则按显式导入别名、公开导出和 re-export 链解析，具体范围见第 10 节。
+
 ## 2. 运行方式
 
 先执行默认扫描：
@@ -104,3 +106,21 @@ npm run dev -- semantic /path/to/repository
 第二步会自动读取 `.legacy-modernization/evidence/ast/cpp-clang-semantic.json`，将 Clang 确认的类继承和成员声明关系叠加到 SemanticGraph，并在 Coverage Ledger 的 `semanticGraph.externalEvidence["cpp-clang-semantic.json"]` 中记录已覆盖翻译单元及问题。
 
 该适配层只使用 Clang 报告中可验证的声明信息；现在会增加 virtual 调用点及其可能 override 集合。多个候选同时保留；缺少唯一静态接收者类型、方法签名或可见 override 时记录 unresolved。报告在 `virtualCalls` 中保存调用点，在 SemanticGraph 覆盖统计中记录 `virtualCalls`、`virtualCallCandidateEdges` 和 `unresolvedVirtualCalls`。候选集合不是运行时派发结果。宏条件、模板实例化、多个编译变体和跨翻译单元调用仍需单独分析。Clang 报告当前仍不强制绑定 Git revision，因此不能代替索引新鲜度核验。
+
+## 10. 模块导入绑定与跨文件调用解析
+
+AST 对 JavaScript / TypeScript ES Module 保留模块绑定，而不只保存模块路径：
+
+- import：named、default、namespace，以及 alias。
+- export：本地 named/default export、export-from 的 named alias、export star 和 export namespace。
+- 解析时沿直接导入和 re-export 链追踪公开符号；没有导出的私有实现不会因名称相同而被绑定。
+- 同一公开名称存在多个定义时保留 ambiguous 与候选目标，不静默挑选 overload。
+- 文件节点保存导出表，导入关系保存绑定元数据；分片缓存合并后再执行关系解析。AST extractor 与 EntityGraph builder fingerprint 已同步升级，旧缓存会重建相应 AST / graph 产物。
+
+当前强解析范围是仓库 inventory 中可解析的相对路径 JS / TS ES Module。bare package specifier、tsconfig path mapping、package 条件导出、CommonJS require、运行时 import() 和跨语言模块可见性尚未实现。Python、Java、Go、C# 等其它语言尚无同等的 imported/local/exported 绑定合同；其中已有的直接导入同名匹配继续保持 inferred，不升级为 resolved。
+
+## 11. Resolver 来源、版本与置信度
+
+SemanticGraph 的每条边都会保留 resolver.id、resolver.version、resolver.strategy、resolution 和 confidence；有源码或外部 artifact 定位时同时保留 path / line / artifact / revision。统一默认策略覆盖 Tree-sitter、SCIP、Clang、LSP、静态模式、构建清单、跨仓库、COBOL、JCL 和 OpenTelemetry runtime。SCIP / Clang adapter 也会在原始适配结果中保留 resolver 及候选目标。
+
+EntityGraph 的 import / call / containment 关系同样记录 resolver 来源；C/C++ 函数指针、callback 和 COBOL 动态 CALL 继续使用可注入或专用 resolver ID。歧义目标保留候选集合；unresolved / ambiguous review issue 统一为 low confidence。observed 仅用于 OpenTelemetry runtime evidence；Tree-sitter / pattern / static dynamic resolution 不会被提升为 runtime fact。

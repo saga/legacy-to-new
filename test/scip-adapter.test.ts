@@ -58,6 +58,11 @@ test("SCIP 缺失目标定义时显式保留 unresolved", () => {
   assert.equal(result.edges.length, 0);
   assert.equal(result.unresolvedReferences, 1);
   assert.equal(result.issues[0]?.category, "scip-unresolved-reference");
+  assert.equal(result.issues[0]?.resolution, "unresolved");
+  assert.equal(result.issues[0]?.confidence, "low");
+  assert.deepEqual(result.issues[0]?.resolver, {
+    id: "scip-json-adapter", version: "1.0.0", strategy: "scip-unresolved-reference",
+  });
 });
 
 
@@ -156,4 +161,10 @@ test("多个相同 SCIP 定义不会被自动选取", () => {
   assert.equal(result.edges.length, 0);
   assert.equal(result.unresolvedReferences, 1);
   assert.equal(result.issues[0]?.category, "scip-ambiguous-definition");
+  assert.equal(result.issues[0]?.resolution, "ambiguous");
+  assert.equal(result.issues[0]?.confidence, "low");
+  assert.deepEqual(result.issues[0]?.resolver, {
+    id: "scip-json-adapter", version: "1.0.0", strategy: "unique-definition-binding",
+  });
+  assert.deepEqual(result.issues[0]?.candidateTargets, ["src/other.ts:1", "src/target.ts:1"]);
 });

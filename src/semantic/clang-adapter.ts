@@ -13,6 +13,9 @@ export interface ClangEvidenceEdge {
   line?: number;
   confidence: "high" | "medium";
   detail: string;
+  resolution?: "resolved" | "inferred" | "ambiguous" | "unresolved";
+  candidateTargets?: string[];
+  resolver?: { id: string; version: string; strategy: string };
   location?: { file: string; line?: number };
 }
 
@@ -25,6 +28,10 @@ export interface ClangAdapterIssue {
     | "clang-virtual-call-ambiguous";
   path?: string;
   line?: number;
+  candidateTargets?: string[];
+  resolver?: { id: string; version: string; strategy: string };
+  resolution?: "ambiguous" | "unresolved";
+  confidence?: "low";
   detail: string;
 }
 
@@ -216,7 +223,8 @@ export function adaptClangAnalysisReport(
         edges.push({
           source,
           target: { kind: "symbol", name: base.type, symbol: base.type },
-          type: "inherits", ...(line ? { line } : {}), confidence: "high",
+          type: "inherits", ...(line ? { line } : {}), confidence: "high", resolution: "resolved",
+          resolver: { id: "clang-ast-adapter", version: "1.0.0", strategy: "base-class-binding" },
           detail: "Clang AST 确认的基类关系；access=" + String(base.access ?? "unknown") +
             "; virtual=" + String(base.virtual) + "。",
           location: { file: path, ...(line ? { line } : {}) },
@@ -230,7 +238,8 @@ export function adaptClangAnalysisReport(
             kind: "symbol", name: qualifiedName, symbol: qualifiedName,
             file: path, ...(line ? { line } : {}),
           },
-          type: "contains", ...(line ? { line } : {}), confidence: "high",
+          type: "contains", ...(line ? { line } : {}), confidence: "high", resolution: "resolved",
+          resolver: { id: "clang-ast-adapter", version: "1.0.0", strategy: "member-declaration-binding" },
           detail: "Clang AST 成员声明；kind=" + member.kind +
             "; type=" + (member.type ?? "unknown") + "; access=" + (member.access ?? "unknown") +
             "; virtual=" + String(member.virtual) + "; pure=" + String(member.pure) + "。",
@@ -307,6 +316,8 @@ export function adaptClangAnalysisReport(
       if (values.length > 1) {
         issues.push({
           category: "clang-virtual-call-ambiguous", path, ...(line ? { line } : {}),
+          candidateTargets: values.map((item) => item.owner.name + "::" + item.member.name).sort(),
+          resolver: { id: "clang-ast-adapter", version: "1.0.0", strategy: "virtual-override-candidate-collection" },
           detail: "虚调用存在 " + values.length + " 个可能的静态 override 目标；全部保留为候选，不选择单一运行时目标。",
         });
       }
@@ -322,6 +333,9 @@ export function adaptClangAnalysisReport(
             file: candidate.owner.path, ...(candidate.owner.line ? { line: candidate.owner.line } : {}),
           },
           type: "calls", ...(line ? { line } : {}), confidence: "medium",
+          resolution: values.length > 1 ? "ambiguous" : "inferred",
+          candidateTargets: values.map((item) => item.owner.name + "::" + item.member.name).sort(),
+          resolver: { id: "clang-ast-adapter", version: "1.0.0", strategy: "virtual-override-candidate-binding" },
           detail: "Clang AST 确认该调用点调用 virtual 方法；目标是报告内可见的 override 候选，不证明运行时对象类型或实际派发结果。",
           location: { file: path, ...(line ? { line } : {}) },
         });
@@ -336,7 +350,16 @@ export function adaptClangAnalysisReport(
     coveredPaths: [...coveredPaths].sort(), declarations: declarationCount,
     virtualCalls, virtualCallCandidateEdges, unresolvedVirtualCalls,
     edges,
-    issues: issues.sort((left, right) =>
+    issues: issues.map((issue) => ({
+      ...issue,
+      resolution: issue.resolution ?? (issue.category.includes("ambiguous") ? "ambiguous" : "unresolved"),
+      confidence: "low" as const,
+      resolver: issue.resolver ?? {
+        id: "clang-ast-adapter",
+        version: "1.0.0",
+        strategy: issue.category,
+      },
+    })).sort((left, right) =>
       (left.path ?? "").localeCompare(right.path ?? "") ||
       (left.line ?? 0) - (right.line ?? 0) || left.category.localeCompare(right.category)),
   };

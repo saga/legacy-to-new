@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { dirname, posix } from "node:path";
-import type { AstSnapshot } from "./ast.js";
+import type { AstExportBinding, AstModuleBinding, AstSnapshot } from "./ast.js";
 import type { DiscoverySnapshot, ScannedFile } from "./scanner.js";
 
 export interface KnowledgeEntity {
@@ -11,6 +11,8 @@ export interface KnowledgeEntity {
   description: string;
   source?: { path: string; startLine?: number; endLine?: number; parser: string };
   provenance: { method: "ast" | "manifest" | "import-resolution"; confidence: "high" | "medium" };
+  /** 文件实体保留模块公开导出，供跨分片合并后重新解析。 */
+  moduleExports?: AstExportBinding[];
 }
 export interface KnowledgeRelation {
   id: string;
@@ -23,6 +25,9 @@ export interface KnowledgeRelation {
     resolution?: "resolved" | "syntactic" | "inferred" | "ambiguous" | "unresolved";
     candidateTargetIds?: string[];
     detail?: string;
+    moduleBindings?: AstModuleBinding[];
+    moduleKind?: string;
+    resolver?: { id: string; version: string; strategy: string };
   };
   confidence: "high" | "medium" | "low";
 }
@@ -76,34 +81,50 @@ function resolveQuotedInclude(fromPath: string, specifier: string, paths: Set<st
 }
 
 /**
- * Resolve only conservative, statically defensible call bindings.
- * Same-file unique names are resolved; a unique symbol in a directly imported file
- * is retained as inferred because import aliases/export visibility are not yet modeled.
+ * 根据显式模块绑定解析函数调用。
+ * 仅对记录了 import / export 绑定的 JS / TS 模块要求导出可见性；
+ * 其它语言缺少统一绑定契约时保留低置信度 inferred，不做强绑定。
  */
 function resolveCallRelations(
   entityMap: Map<string, KnowledgeEntity>,
   relations: readonly KnowledgeRelation[],
 ): KnowledgeRelation[] {
-  const fileIdByPath = new Map<string, string>();
+  const filesByPath = new Map<string, KnowledgeEntity>();
   const symbolsByPath = new Map<string, KnowledgeEntity[]>();
   for (const entity of entityMap.values()) {
-    if (entity.type === "file" && entity.source?.path) fileIdByPath.set(entity.source.path, entity.id);
+    if (entity.type === "file" && entity.source?.path) filesByPath.set(entity.source.path, entity);
     if (entity.type === "symbol" && entity.source?.path) {
       const items = symbolsByPath.get(entity.source.path) ?? [];
       items.push(entity);
       symbolsByPath.set(entity.source.path, items);
     }
   }
-  const importsByPath = new Map<string, Set<string>>();
+
+  interface ModuleImport {
+    path: string;
+    kind: string;
+    bindings?: AstModuleBinding[];
+  }
+  const importsByPath = new Map<string, ModuleImport[]>();
   for (const relation of relations) {
     if (relation.type !== "imports") continue;
-    const source = entityMap.get(relation.source), target = entityMap.get(relation.target);
-    const fromPath = source?.source?.path, toPath = target?.source?.path;
+    const source = entityMap.get(relation.source);
+    const target = entityMap.get(relation.target);
+    const fromPath = source?.source?.path;
+    const toPath = target?.source?.path;
     if (!fromPath || !toPath) continue;
-    const targets = importsByPath.get(fromPath) ?? new Set<string>();
-    targets.add(toPath);
-    importsByPath.set(fromPath, targets);
+    const values = importsByPath.get(fromPath) ?? [];
+    values.push({
+      path: toPath,
+      kind: relation.evidence.moduleKind ?? "import",
+      ...(relation.evidence.moduleBindings ? { bindings: relation.evidence.moduleBindings } : {}),
+    });
+    importsByPath.set(fromPath, values);
   }
+  for (const values of importsByPath.values()) {
+    values.sort((left, right) => left.path.localeCompare(right.path) || left.kind.localeCompare(right.kind));
+  }
+
   const ownerOf = (name: string): string => {
     const normalized = name.replace(/::/g, ".");
     const separator = normalized.lastIndexOf(".");
@@ -128,6 +149,130 @@ function resolveCallRelations(
     if (imported) return owner.length === 0;
     return owner.length === 0 || scopes.has(owner);
   });
+  const uniqueEntities = (items: KnowledgeEntity[]): KnowledgeEntity[] =>
+    [...new Map(items.map((item) => [item.id, item])).values()]
+      .sort((left, right) => left.id.localeCompare(right.id));
+
+  const resolveExported = (
+    modulePath: string,
+    exportName: string,
+    visited = new Set<string>(),
+  ): KnowledgeEntity[] => {
+    const key = modulePath + "::" + exportName;
+    if (visited.has(key)) return [];
+    const nextVisited = new Set(visited);
+    nextVisited.add(key);
+    const file = filesByPath.get(modulePath);
+    if (!file) return [];
+    const exported = (file.moduleExports ?? []).filter((item) => item.exportedName === exportName);
+    const local = exported.flatMap((item) => matches(modulePath, item.localName, new Set(), true));
+    const reExports = (importsByPath.get(modulePath) ?? []).filter((item) => item.kind === "re-export");
+    const explicitForwarded: KnowledgeEntity[] = [];
+    const starReExports: ModuleImport[] = [];
+    for (const reExport of reExports) {
+      for (const binding of reExport.bindings ?? []) {
+        if (binding.kind === "star") {
+          if (exportName !== "default") starReExports.push(reExport);
+          continue;
+        }
+        if (binding.kind === "namespace") continue;
+        if (binding.exportedName === exportName) {
+          explicitForwarded.push(...resolveExported(reExport.path, binding.importedName, nextVisited));
+        }
+      }
+    }
+    // ES Module 的显式导出优先于 export *；只有没有显式匹配时才合并 star re-export。
+    const explicit = uniqueEntities([...local, ...explicitForwarded]);
+    if (explicit.length) return explicit;
+    const starForwarded = starReExports.flatMap((item) =>
+      resolveExported(item.path, exportName, nextVisited));
+    return uniqueEntities(starForwarded);
+  };
+
+  const resolveNamespaceMember = (
+    modulePath: string,
+    namespaceName: string,
+    memberName: string,
+    visited = new Set<string>(),
+  ): KnowledgeEntity[] => {
+    const key = modulePath + "::namespace::" + namespaceName + "::" + memberName;
+    if (visited.has(key)) return [];
+    const nextVisited = new Set(visited);
+    nextVisited.add(key);
+    const reExports = (importsByPath.get(modulePath) ?? []).filter((item) => item.kind === "re-export");
+    const forwarded: KnowledgeEntity[] = [];
+    for (const reExport of reExports) {
+      for (const binding of reExport.bindings ?? []) {
+        if (binding.kind === "namespace" && binding.exportedName === namespaceName) {
+          forwarded.push(...resolveExported(reExport.path, memberName, nextVisited));
+        }
+      }
+    }
+    return uniqueEntities(forwarded);
+  };
+
+  interface ImportedResolution {
+    candidates: KnowledgeEntity[];
+    attempted: boolean;
+    resolverStrategy: string;
+    detail: string;
+  }
+  const resolveImportedCall = (sourcePath: string, callee: string): ImportedResolution => {
+    const imports = importsByPath.get(sourcePath) ?? [];
+    const candidates: KnowledgeEntity[] = [];
+    const strategies = new Set<string>();
+    let attempted = false;
+
+    const namespaceCall = /^([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)$/.exec(callee);
+    for (const item of imports) {
+      if (item.bindings === undefined) continue;
+      for (const binding of item.bindings) {
+        const hasReExportChain = (importsByPath.get(item.path) ?? []).some((nested) => nested.kind === "re-export");
+        if (namespaceCall && binding.kind === "namespace" && binding.localName === namespaceCall[1]) {
+          attempted = true;
+          strategies.add(hasReExportChain ? "namespace-import-reexport-chain" : "namespace-import");
+          candidates.push(...resolveExported(item.path, namespaceCall[2]!));
+        } else if (namespaceCall && binding.kind === "named" && binding.localName === namespaceCall[1]) {
+          attempted = true;
+          strategies.add("namespace-reexport");
+          candidates.push(...resolveNamespaceMember(item.path, binding.importedName, namespaceCall[2]!));
+        } else if (!namespaceCall && binding.kind !== "namespace" && binding.localName === callee) {
+          attempted = true;
+          strategies.add(hasReExportChain ? "named-import-reexport-chain" :
+            binding.kind === "default" ? "default-import" : "named-import");
+          candidates.push(...resolveExported(item.path, binding.importedName));
+        }
+      }
+    }
+    if (attempted) {
+      const unique = uniqueEntities(candidates);
+      return {
+        candidates: unique,
+        attempted: true,
+        resolverStrategy: [...strategies].sort().join("+") || "module-import-binding",
+        detail: unique.length
+          ? "Import binding and public export visibility were resolved through the module graph."
+          : "Import binding exists, but its target is not exported or cannot be resolved through the re-export chain.",
+      };
+    }
+
+    // 非 JS / TS 语言当前没有统一的 imported/local/exported 绑定字段；
+    // 保留旧的文件名候选作为 inferred，不把它升级为 resolved。
+    const legacyImports = imports.filter((item) => item.bindings === undefined);
+    if (legacyImports.length) {
+      const imported = legacyImports.flatMap((item) => matches(item.path, callee, new Set(), true));
+      const unique = uniqueEntities(imported);
+      return {
+        candidates: unique,
+        attempted: unique.length > 0,
+        resolverStrategy: "same-name-import-heuristic",
+        detail: unique.length
+          ? "Unique same-name target in a directly imported file; language-specific visibility and alias semantics are not modeled."
+          : "No unique symbol match was found in directly imported files.",
+      };
+    }
+    return { candidates: [], attempted: false, resolverStrategy: "no-import-binding", detail: "No matching import binding was found." };
+  };
 
   const resolved: KnowledgeRelation[] = [];
   for (const relation of relations) {
@@ -139,45 +284,72 @@ function resolveCallRelations(
     const sourcePath = source?.source?.path ?? relation.evidence.path;
     const external = entityMap.get(relation.target);
     const callee = external?.name.trim() ?? "";
-    // Qualified/member, indirect, and computed calls require language-specific dispatch analysis.
-    if (!sourcePath || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(callee)) {
-      resolved.push({ ...relation, evidence: { ...relation.evidence, resolution: "unresolved",
-        detail: "Call target is qualified, indirect, computed, or otherwise outside conservative name binding." },
-        confidence: "low" });
+    if (!sourcePath || !callee || !/^[A-Za-z_$][A-Za-z0-9_$.]*$/.test(callee)) {
+      resolved.push({
+        ...relation,
+        evidence: {
+          ...relation.evidence,
+          resolution: "unresolved",
+          resolver: { id: "entity-graph-call-resolver", version: "1.0.0", strategy: "unsupported-call-form" },
+          detail: "Call target is indirect, computed, or outside the supported static module binding forms.",
+        },
+        confidence: "low",
+      });
       continue;
     }
+
     const scopes = scopesFor(source);
-    const local = matches(sourcePath, callee, scopes);
+    const local = !callee.includes(".") ? matches(sourcePath, callee, scopes) : [];
     let candidate: KnowledgeEntity | undefined;
-    let resolution: KnowledgeRelation["evidence"]["resolution"] = "unresolved";
     let candidateTargetIds: string[] | undefined;
-    let detail = "No unique same-file or direct-import symbol candidate was found.";
+    let resolution: KnowledgeRelation["evidence"]["resolution"] = "unresolved";
+    let resolverStrategy = "unresolved-call-binding";
+    let resolverId = "entity-graph-call-resolver";
+    let detail = "No unique same-file or visible imported symbol candidate was found.";
     if (local.length === 1) {
       candidate = local[0];
       resolution = "resolved";
+      resolverStrategy = "same-file-symbol-binding";
       detail = "Unique same-file symbol match by unqualified callee name.";
     } else if (local.length > 1) {
       resolution = "ambiguous";
+      resolverStrategy = "same-file-overload-detection";
       candidateTargetIds = local.map((item) => item.id).sort();
-      detail = "Multiple same-file symbols share this unqualified name; overload/dispatch resolution is unavailable.";
+      detail = "Multiple same-file declarations share this name; overload or dispatch resolution is unavailable.";
     } else {
-      const importedPaths = [...(importsByPath.get(sourcePath) ?? [])].sort();
-      const imported = importedPaths.flatMap((path) => matches(path, callee, scopes, true));
-      const unique = [...new Map(imported.map((item) => [item.id, item])).values()];
-      if (unique.length === 1) {
-        candidate = unique[0];
-        resolution = "inferred";
-        detail = "Unique name match in a directly imported file; export visibility and import alias binding are not proven.";
-      } else if (unique.length > 1) {
+      const imported = resolveImportedCall(sourcePath, callee);
+      const candidates = imported.candidates;
+      resolverStrategy = imported.resolverStrategy;
+      if (imported.resolverStrategy !== "same-name-import-heuristic" && imported.resolverStrategy !== "no-import-binding") {
+        resolverId = "module-export-call-resolver";
+      }
+      if (candidates.length === 1) {
+        candidate = candidates[0];
+        const hasBindingMetadata = (importsByPath.get(sourcePath) ?? []).some((item) =>
+          item.bindings !== undefined && (
+            item.bindings.some((binding) =>
+              binding.localName === callee ||
+              (binding.kind === "namespace" && callee.startsWith(binding.localName + ".")) ||
+              (binding.kind === "named" && callee.includes(".") && callee.startsWith(binding.localName + "."))
+            )
+          ));
+        resolution = hasBindingMetadata ? "resolved" : "inferred";
+        detail = imported.detail;
+      } else if (candidates.length > 1) {
         resolution = "ambiguous";
-        candidateTargetIds = unique.map((item) => item.id).sort();
-        detail = "Multiple directly imported files contain matching symbols; import binding is not resolved.";
+        candidateTargetIds = candidates.map((item) => item.id).sort();
+        detail = "Multiple visible imported declarations match this binding; no target was selected.";
+      } else {
+        resolution = "unresolved";
+        detail = imported.detail;
       }
     }
+
     const targetId = candidate?.id ?? relation.target;
     const evidence = {
       ...relation.evidence,
       resolution,
+      resolver: { id: resolverId, version: "1.0.0", strategy: resolverStrategy },
       detail,
       ...(candidateTargetIds ? { candidateTargetIds } : {}),
     };
@@ -229,6 +401,8 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
   for (const parsed of ast.files) {
     const sourceId = fileIds.get(parsed.path);
     if (!sourceId) continue;
+    const sourceFile = entities.get(sourceId);
+    if (sourceFile && parsed.exports) sourceFile.moduleExports = parsed.exports.map((item) => ({ ...item }));
     for (const symbol of parsed.symbols) {
       // A qualified name is not a unique identity in C++/Java and other overloaded languages.
       // Keep each declaration by source range; otherwise overloads silently overwrite one another.
@@ -244,7 +418,10 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
         source: { path: parsed.path, startLine: symbol.startLine, endLine: symbol.endLine, parser: parsed.parser },
         provenance: { method: "ast", confidence: "high" } });
       addRelation({ id: stableId("rel", sourceId + ":contains:" + id), source: sourceId, target: id,
-        type: "contains", evidence: { path: parsed.path, line: symbol.startLine }, confidence: "high" });
+        type: "contains", evidence: {
+          path: parsed.path, line: symbol.startLine, resolution: "resolved",
+          resolver: { id: "tree-sitter-entity-graph", version: "1.0.0", strategy: "symbol-containment" },
+        }, confidence: "high" });
     }
     for (const item of parsed.imports) {
       const isCobolCopy = parsed.language === "cobol" || item.kind === "copy";
@@ -266,6 +443,12 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
             } : { resolution: "resolved" as const, detail: isQuotedInclude
               ? "Quoted C/C++ include resolved against the including file directory."
               : "Relative source import resolved against the repository inventory." }),
+            resolver: {
+              id: isCobolCopy ? "copybook-import-resolver" : "relative-module-resolver",
+              version: "1.0.0",
+              strategy: isCobolCopy ? "copybook-name-match" : "relative-module-path",
+            },
+            ...(item.bindings ? { moduleBindings: item.bindings.map((binding) => ({ ...binding })), moduleKind: item.kind } : {}),
           },
           confidence: isCobolCopy ? "medium" : "high" });
       } else {
@@ -285,6 +468,11 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
           evidence: {
             path: parsed.path, line: item.line,
             resolution: unresolvedRelative || unresolvedCopybook || unresolvedQuoteInclude ? "unresolved" : "syntactic",
+            resolver: {
+              id: unresolvedCopybook ? "copybook-import-resolver" : "module-import-resolver",
+              version: "1.0.0",
+              strategy: unresolvedCopybook ? "copybook-inventory-lookup" : "unresolved-or-external-module",
+            },
             detail: unresolvedRelative || unresolvedCopybook || unresolvedQuoteInclude
               ? "Import target is absent from the scanned source inventory."
               : "External package, module, or system header was extracted from a source import; installation/linkage was not verified.",
@@ -306,6 +494,7 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
         source: fromId, target: targetId, type: "calls",
         evidence: {
           path: parsed.path, line: call.line, resolution: "syntactic",
+          resolver: { id: "tree-sitter-ast", version: "1.0.0", strategy: "call-expression-extraction" },
           detail: "Tree-sitter call expression; binding has not yet been resolved.",
         }, confidence: "medium" });
     }
@@ -348,7 +537,20 @@ export function mergeEntityGraphs(graphs: readonly EntityGraph[], snapshot: Disc
   const entities = new Map<string, KnowledgeEntity>();
   const relations = new Map<string, KnowledgeRelation>();
   for (const graph of graphs) {
-    for (const entity of graph.entities) entities.set(entity.id, entity);
+    for (const entity of graph.entities) {
+      const existing = entities.get(entity.id);
+      if (entity.type === "file" && existing?.type === "file") {
+        // 引用方分片会携带目标文件占位节点；后续合并不得用占位节点覆盖定义分片的导出表。
+        const moduleExports = entity.moduleExports ?? existing.moduleExports;
+        entities.set(entity.id, {
+          ...existing,
+          ...entity,
+          ...(moduleExports !== undefined ? { moduleExports: moduleExports.map((item) => ({ ...item })) } : {}),
+        });
+      } else {
+        entities.set(entity.id, entity);
+      }
+    }
     for (const relation of graph.relations) relations.set(relation.id, relation);
   }
   // Keep inventory-only files (SQL, JCL, configuration, and unsupported languages) in the merged graph.

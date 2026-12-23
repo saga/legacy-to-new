@@ -7,6 +7,7 @@ export interface CobolDynamicCallResolution {
   line: number;
   variable: string;
   status: "resolved" | "ambiguous" | "unresolved";
+  confidence: "medium" | "low";
   targets: string[];
   detail: string;
 }
@@ -83,7 +84,7 @@ export function analyzeCobolDynamicCalls(
       results.push({
         resolverId: COBOL_DYNAMIC_CALL_RESOLVER_ID,
         resolverVersion: COBOL_DYNAMIC_CALL_RESOLVER_VERSION,
-        line, variable, status: "unresolved", targets: [],
+        line, variable, status: "unresolved", confidence: "low", targets: [],
         detail: undeclared
           ? "CALL 标识符未能绑定到当前程序的数据声明。"
           : "CALL 标识符没有可证明的同文件字面量 MOVE 赋值；需要数据流或运行时证据。",
@@ -94,7 +95,7 @@ export function analyzeCobolDynamicCalls(
       results.push({
         resolverId: COBOL_DYNAMIC_CALL_RESOLVER_ID,
         resolverVersion: COBOL_DYNAMIC_CALL_RESOLVER_VERSION,
-        line, variable, status: "ambiguous", targets: values,
+        line, variable, status: "ambiguous", confidence: "low", targets: values,
         detail: "CALL 标识符在当前文件中存在多个可能的字面量赋值，未选择目标。",
       });
       continue;
@@ -102,7 +103,7 @@ export function analyzeCobolDynamicCalls(
     results.push({
       resolverId: COBOL_DYNAMIC_CALL_RESOLVER_ID,
       resolverVersion: COBOL_DYNAMIC_CALL_RESOLVER_VERSION,
-      line, variable, status: "resolved", targets: values,
+      line, variable, status: "resolved", confidence: "medium", targets: values,
       detail: "CALL 标识符唯一绑定到此前同文件 MOVE 字面量；仍未证明控制流可达或运行时实际执行。",
     });
   }

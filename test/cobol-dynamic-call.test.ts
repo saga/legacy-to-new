@@ -45,3 +45,33 @@ test("SemanticGraph 将唯一 COBOL CALL identifier 赋值作为中置信度候�
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+test("SemanticGraph 对无法证明的 COBOL CALL 保留 low-confidence resolver 记录", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-cobol-dynamic-unresolved-"));
+  try {
+    await writeFile(join(root, "DRIVER.cbl"), [
+      "       IDENTIFICATION DIVISION.",
+      "       PROGRAM-ID. DRIVER.",
+      "       DATA DIVISION.",
+      "       WORKING-STORAGE SECTION.",
+      "       01 WS-PROGRAM PIC X(8).",
+      "       PROCEDURE DIVISION.",
+      "           CALL WS-PROGRAM.",
+      "",
+    ].join("\n"));
+    const snapshot = await scanRepository(root);
+    const graph = await buildSemanticGraph(root, snapshot, emptyAst);
+    const issue = graph.unresolved.find((item) => item.category === "dynamic-cobol-call");
+    assert.ok(issue);
+    assert.equal(issue.resolution, "unresolved");
+    assert.equal(issue.confidence, "low");
+    assert.deepEqual(issue.resolver, {
+      id: "cobol-dynamic-call", version: "1.0.0", strategy: "same-file-move-literal",
+    });
+    assert.equal(issue.path, "DRIVER.cbl");
+    assert.equal(issue.line, 7);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

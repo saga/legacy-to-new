@@ -45,7 +45,7 @@ export interface SemanticEdge {
     artifact?: string;
     revision?: string;
     detail?: string;
-    resolution?: "resolved" | "inferred" | "ambiguous" | "unresolved";
+    resolution?: "resolved" | "syntactic" | "inferred" | "ambiguous" | "unresolved" | "observed";
     resolver?: { id: string; version: string; strategy: string };
     candidateTargets?: string[];
   };
@@ -62,6 +62,7 @@ export interface SemanticGraph {
   unresolved: Array<{
     category: string; source?: string; detail: string; path?: string; line?: number;
     resolution?: "ambiguous" | "unresolved";
+    confidence?: "high" | "medium" | "low";
     resolver?: { id: string; version: string; strategy: string };
     candidateTargets?: string[];
   }>;
@@ -115,6 +116,9 @@ interface ImportedEdge {
   location?: { file?: string; path?: string; line?: number };
   confidence?: "high" | "medium" | "low";
   detail?: string;
+  resolution?: "resolved" | "syntactic" | "inferred" | "ambiguous" | "unresolved" | "observed";
+  resolver?: { id: string; version: string; strategy: string };
+  candidateTargets?: string[];
 }
 
 interface ImportedEvidence {
@@ -152,6 +156,22 @@ const RELATION_ALIASES: Record<string, SemanticRelationType> = {
   invokes: "invokes", invokes_program: "invokes", copies: "copies",
   copy: "copies", performs: "performs", schedules: "schedules",
   triggers: "triggers", contains: "contains",
+};
+
+const DEFAULT_SEMANTIC_RESOLVERS: Record<SemanticEvidenceKind, {
+  id: string;
+  version: string;
+  resolution: NonNullable<SemanticEdge["evidence"]["resolution"]>;
+}> = {
+  "tree-sitter-syntax": { id: "tree-sitter-ast", version: "1.0.0", resolution: "syntactic" },
+  compiler: { id: "compiler-evidence-importer", version: "1.0.0", resolution: "resolved" },
+  lsp: { id: "lsp-evidence-importer", version: "1.0.0", resolution: "resolved" },
+  runtime: { id: "opentelemetry-runtime-evidence", version: "1.0.0", resolution: "observed" },
+  "static-pattern": { id: "static-pattern-resolver", version: "1.0.0", resolution: "inferred" },
+  "build-manifest": { id: "build-manifest-resolver", version: "1.0.0", resolution: "resolved" },
+  "cross-repository": { id: "cross-repository-evidence-importer", version: "1.0.0", resolution: "inferred" },
+  cobol: { id: "cobol-static-resolver", version: "1.0.0", resolution: "inferred" },
+  jcl: { id: "jcl-static-resolver", version: "1.0.0", resolution: "inferred" },
 };
 
 export interface SemanticGraphBuildOptions {
@@ -568,13 +588,24 @@ export async function buildSemanticGraph(
     confidence: SemanticEdge["confidence"] = "medium",
   ): void => {
     if (!nodes.has(source) || !nodes.has(target)) return;
-    const key = [source, target, type, evidence.kind, evidence.path ?? "", evidence.line ?? 0,
-      evidence.artifact ?? "", evidence.revision ?? "", evidence.resolution ?? "",
-      evidence.resolver?.id ?? "", evidence.resolver?.version ?? "", evidence.resolver?.strategy ?? ""].join(":");
+    const fallback = DEFAULT_SEMANTIC_RESOLVERS[evidence.kind];
+    const normalizedEvidence: SemanticEdge["evidence"] = {
+      ...evidence,
+      resolution: evidence.resolution ?? fallback.resolution,
+      resolver: evidence.resolver ?? {
+        id: fallback.id,
+        version: fallback.version,
+        strategy: type + "-relation",
+      },
+    };
+    const key = [source, target, type, normalizedEvidence.kind, normalizedEvidence.path ?? "",
+      normalizedEvidence.line ?? 0, normalizedEvidence.artifact ?? "", normalizedEvidence.revision ?? "",
+      normalizedEvidence.resolution ?? "", normalizedEvidence.resolver?.id ?? "",
+      normalizedEvidence.resolver?.version ?? "", normalizedEvidence.resolver?.strategy ?? "", confidence].join(":");
     const id = stableId("semantic_edge", key);
     if (!edges.has(id)) {
-      edges.set(id, { id, source, target, type, evidence, confidence });
-      addCounts(evidenceCounts, evidence.kind);
+      edges.set(id, { id, source, target, type, evidence: normalizedEvidence, confidence });
+      addCounts(evidenceCounts, normalizedEvidence.kind);
     }
   };
 
@@ -942,6 +973,7 @@ export async function buildSemanticGraph(
                 detail: resolution?.detail ?? "CALL 标识符未能绑定到唯一目标；需要数据流或运行时证据。",
                 path: file.path, line: lineNumber,
                 resolution: resolution?.status === "ambiguous" ? "ambiguous" : "unresolved",
+                confidence: resolution?.confidence ?? "low",
                 ...(resolution ? {
                   resolver: { id: resolution.resolverId, version: resolution.resolverVersion,
                     strategy: "same-file-move-literal" },
@@ -1278,6 +1310,7 @@ export async function buildSemanticGraph(
         category: issue.category, source: astFile.path, path: issue.path, line: issue.line,
         detail: issue.detail,
         resolution: issue.resolution,
+        confidence: issue.confidence,
         resolver: { id: issue.resolverId, version: issue.resolverVersion, strategy: issue.strategy },
         ...(issue.candidateTargets?.length ? { candidateTargets: issue.candidateTargets } : {}),
       });
@@ -1360,6 +1393,18 @@ export async function buildSemanticGraph(
           ...(typeof (location?.line ?? edge.line) === "number" ? { line: location?.line ?? edge.line } : {}),
           artifact: spec.artifact ?? (".legacy-modernization/semantic-evidence/" + spec.name),
           ...(payload.revision ? { revision: payload.revision } : {}),
+          resolution: edge.resolution ?? (
+            scipResult ? "resolved"
+              : spec.kind === "cross-repository" || edge.confidence === "low" ? "inferred"
+                : "resolved"
+          ),
+          resolver: edge.resolver ?? (scipResult
+            ? { id: "scip-json-adapter", version: "1.0.0", strategy: "symbol-occurrence-binding" }
+            : clangResult
+              ? { id: "clang-ast-adapter", version: "1.0.0",
+                  strategy: type === "calls" ? "virtual-override-candidate-binding" : type + "-declaration-binding" }
+              : { id: "external-evidence-importer", version: "1.0.0", strategy: spec.kind + "-" + type }),
+          ...(edge.candidateTargets ? { candidateTargets: edge.candidateTargets } : {}),
           detail: edge.detail ?? payload.producer ?? spec.kind,
         }, edge.confidence ?? "high");
         accepted += 1;
@@ -1387,6 +1432,9 @@ export async function buildSemanticGraph(
       } else if (scipResult) {
         unresolved.push({
           category: scipRevisionStatus === "mismatch" ? "scip-stale-revision" : "scip-revision-unverified",
+          confidence: "low",
+          resolution: "unresolved",
+          resolver: { id: "scip-revision-gate", version: "1.0.0", strategy: "git-commit-exact-match" },
           detail: scipRevisionStatus === "mismatch"
             ? "SCIP 索引 revision 与当前 Git HEAD 不一致；已拒绝导入该索引关系。"
             : "SCIP 索引或当前仓库缺少可验证的 Git revision；关系仅作为附加证据，不参与 covered-file authority。",
@@ -1394,8 +1442,19 @@ export async function buildSemanticGraph(
       }
       for (const issue of [...(scipResult?.issues ?? []), ...(clangResult?.issues ?? [])]) {
         unresolved.push({
-          category: issue.category, ...(issue.path ? { path: issue.path, source: issue.path } : {}),
-          ...("line" in issue && issue.line ? { line: issue.line } : {}), detail: issue.detail,
+          category: issue.category,
+          ...(issue.path ? { path: issue.path, source: issue.path } : {}),
+          ...("line" in issue && issue.line ? { line: issue.line } : {}),
+          resolution: issue.category.includes("ambiguous") ? "ambiguous" : "unresolved",
+          confidence: "low",
+          resolver: {
+            id: scipResult ? "scip-json-adapter" : clangResult ? "clang-ast-adapter" : "external-evidence-importer",
+            version: "1.0.0",
+            strategy: issue.category,
+          },
+          ...("candidateTargets" in issue && Array.isArray(issue.candidateTargets)
+            ? { candidateTargets: issue.candidateTargets as string[] } : {}),
+          detail: issue.detail,
         });
       }
       if (spec.kind === "compiler" || spec.kind === "lsp") compilerLspEdges += accepted;
@@ -1439,6 +1498,7 @@ export async function buildSemanticGraph(
     const payload = JSON.parse(text) as unknown;
     const spans = allRuntimeSpans(payload);
     const spanNodes = new Map<string, string>();
+    const spanPaths = new Map<string, string>();
     for (const span of spans) {
       const attrs = {
         ...attributesToRecord((span.resource as Record<string, unknown> | undefined)?.attributes),
@@ -1457,6 +1517,7 @@ export async function buildSemanticGraph(
         sourceId = addNamedNode("service", serviceName, undefined, { runtimeObserved: true });
       }
       if (sourceId) spanNodes.set(spanId, sourceId);
+      if (path) spanPaths.set(spanId, path);
 
       const dbTable = attrs["db.sql.table"] ?? attrs["db.collection.name"] ?? attrs["db.table"];
       if (sourceId && dbTable) {
@@ -1466,6 +1527,7 @@ export async function buildSemanticGraph(
         const target = addNamedNode("table", dbTable, undefined, { runtimeObserved: true });
         addEdge(sourceId, target, relation, {
           kind: "runtime", artifact: ".legacy-modernization/semantic-evidence/runtime.json",
+          ...(path ? { path } : {}),
           detail: "Observed OpenTelemetry database operation",
         }, "high");
       }
@@ -1478,6 +1540,7 @@ export async function buildSemanticGraph(
         const target = addNamedNode("queue", destination, undefined, { runtimeObserved: true });
         addEdge(sourceId, target, relation, {
           kind: "runtime", artifact: ".legacy-modernization/semantic-evidence/runtime.json",
+          ...(path ? { path } : {}),
           detail: "Observed OpenTelemetry messaging operation",
         }, "high");
       }
@@ -1488,7 +1551,7 @@ export async function buildSemanticGraph(
         const operation = (attrs["file.operation"] ?? span.name ?? "").toLowerCase();
         addEdge(sourceId, target, /write|create|rename|delete/.test(operation) ? "writes_file" : "reads_file",
           { kind: "runtime", artifact: ".legacy-modernization/semantic-evidence/runtime.json",
-            detail: "Observed OpenTelemetry file operation" }, "high");
+            ...(path ? { path } : {}), detail: "Observed OpenTelemetry file operation" }, "high");
       }
     }
     for (const span of spans) {
@@ -1497,6 +1560,8 @@ export async function buildSemanticGraph(
       if (source && target) {
         addEdge(source, target, "calls", {
           kind: "runtime", artifact: ".legacy-modernization/semantic-evidence/runtime.json",
+          ...(span.parentSpanId && spanPaths.get(span.parentSpanId) ? { path: spanPaths.get(span.parentSpanId)! } :
+            span.spanId && spanPaths.get(span.spanId) ? { path: spanPaths.get(span.spanId)! } : {}),
           detail: "Observed parent-child span relationship",
         }, "high");
       }
@@ -1527,7 +1592,16 @@ export async function buildSemanticGraph(
     nodes: nodesList,
     edges: edgesList,
     platforms: detectPlatformCandidates(snapshot.files),
-    unresolved: unresolved.sort((left, right) =>
+    unresolved: unresolved.map((item) => ({
+      ...item,
+      confidence: item.confidence ?? "low",
+      resolution: item.resolution ?? "unresolved",
+      resolver: item.resolver ?? {
+        id: "semantic-evidence-reconciliation",
+        version: "1.0.0",
+        strategy: "unresolved-evidence-review",
+      },
+    })).sort((left, right) =>
       (left.path ?? "").localeCompare(right.path ?? "") || (left.line ?? 0) - (right.line ?? 0)),
     cobolFindings: cobolFindings.sort((left, right) => left.source.path.localeCompare(right.source.path) ||
       left.source.line - right.source.line || left.id.localeCompare(right.id)),

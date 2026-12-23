@@ -19,6 +19,7 @@ export interface DynamicResolutionIssue {
   resolverVersion: string;
   strategy: "function-pointer" | "callback-registration";
   resolution: "ambiguous" | "unresolved";
+  confidence: "low";
   candidateTargets?: string[];
   path: string;
   line: number;
@@ -82,6 +83,7 @@ function addIssue(
 ): void {
   unresolved.push({
     resolution: ambiguous ? "ambiguous" : "unresolved",
+    confidence: "low",
     ...(candidateTargets?.length ? { candidateTargets: [...candidateTargets].sort() } : {}),
     path, line,
     category: ambiguous ? "ambiguous-dynamic-target" : "unresolved-dynamic-target",

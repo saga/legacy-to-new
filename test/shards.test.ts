@@ -216,3 +216,50 @@ test("实体图构建规则升级只刷新缓存图，不重新解析未变化 A
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+test("分片缓存合并后仍可沿 import alias 与 re-export 解析调用", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-shard-module-reexports-"));
+  try {
+    await mkdir(join(root, "src"), { recursive: true });
+    await mkdir(join(root, "lib"), { recursive: true });
+    await writeFile(join(root, "src", "main.ts"), [
+      'import { clean as normalizeText } from "../lib/facade";',
+      "export function start(value: string) { return normalizeText(value); }",
+      "",
+    ].join("\n"));
+    await writeFile(join(root, "lib", "facade.ts"),
+      'export { normalize as clean } from "./normalize";\n');
+    await writeFile(join(root, "lib", "normalize.ts"),
+      "export function normalize(value: string) { return value.trim(); }\n");
+
+    const snapshot = await scanRepository(root, 1_000, 24);
+    const first = await runShardedAnalysis(root, snapshot, { maxFilesPerShard: 1, concurrency: 1 });
+    assert.equal(first.manifest.shardCount, 3);
+    const merged = first.entities;
+    const source = merged.entities.find((entity) =>
+      entity.type === "symbol" && entity.name === "start" && entity.source?.path === "src/main.ts");
+    const target = merged.entities.find((entity) =>
+      entity.type === "symbol" && entity.name === "normalize" && entity.source?.path === "lib/normalize.ts");
+    assert.ok(source && target);
+    const call = merged.relations.find((relation) =>
+      relation.type === "calls" && relation.source === source.id);
+    assert.equal(call?.target, target.id);
+    assert.equal(call?.evidence.resolution, "resolved");
+    assert.deepEqual(call?.evidence.resolver, {
+      id: "module-export-call-resolver", version: "1.0.0", strategy: "named-import-reexport-chain",
+    });
+
+    const cached = await runShardedAnalysis(root, snapshot, { maxFilesPerShard: 1, concurrency: 1 });
+    assert.equal(cached.cacheHits, 3);
+    assert.equal(cached.rebuiltShards, 0);
+    const cachedSource = cached.entities.entities.find((entity) =>
+      entity.type === "symbol" && entity.name === "start" && entity.source?.path === "src/main.ts");
+    const cachedCall = cached.entities.relations.find((relation) =>
+      relation.type === "calls" && relation.source === cachedSource?.id);
+    assert.equal(cachedCall?.target, target.id);
+    assert.equal(cachedCall?.evidence.resolution, "resolved");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

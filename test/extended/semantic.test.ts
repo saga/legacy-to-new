@@ -262,6 +262,18 @@ test("semantic overlay combines static, COBOL/JCL, compiler/LSP, cross-repositor
     assert.ok(!graph.cobolFindings.some((finding) => finding.detail.includes("END-IF")));
     assert.ok(graph.coverage.compilerLspEdges >= 2);
     assert.equal(graph.coverage.runtimeSpans, 3);
+    assert.ok(graph.edges.every((edge) =>
+      Boolean(edge.evidence.resolver?.id) && Boolean(edge.evidence.resolver?.version) &&
+      Boolean(edge.evidence.resolver?.strategy) && Boolean(edge.evidence.resolution)));
+    assert.ok(graph.edges.filter((edge) => edge.evidence.kind === "runtime").every((edge) =>
+      edge.evidence.resolution === "observed" &&
+      edge.evidence.resolver?.id === "opentelemetry-runtime-evidence"));
+    assert.ok(graph.edges.filter((edge) => edge.evidence.kind === "tree-sitter-syntax").every((edge) =>
+      edge.evidence.resolution === "syntactic" && edge.evidence.resolver?.id === "tree-sitter-ast"));
+    assert.ok(graph.unresolved.length > 0);
+    assert.ok(graph.unresolved.every((item) => item.confidence === "low" &&
+      Boolean(item.resolver?.id) && Boolean(item.resolver?.version) &&
+      Boolean(item.resolver?.strategy) && Boolean(item.resolution)));
     assert.equal(graph.coverage.externalEvidence["repositories.json"]?.loaded, true);
     assert.equal(graph.coverage.inventoryTruncated, false);
   } finally {

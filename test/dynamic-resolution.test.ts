@@ -84,7 +84,7 @@ test("DynamicResolver 可由调用方注入，统一入口会附加来源与版�
     resolve: ({ path }) => ({
       relations: [],
       unresolved: [{
-        path, line: 7, resolution: "unresolved",
+        path, line: 7, resolution: "unresolved", confidence: "low",
         category: "unresolved-dynamic-target",
         detail: "custom resolver could not bind target",
       }],
@@ -93,6 +93,7 @@ test("DynamicResolver 可由调用方注入，统一入口会附加来源与版�
 
   assert.equal(result.relations.length, 0);
   assert.equal(result.unresolved.length, 1);
+  assert.equal(result.unresolved[0]?.confidence, "low");
   assert.equal(result.unresolved[0]?.resolverId, "project-specific-resolver");
   assert.equal(result.unresolved[0]?.resolverVersion, "2.3.0");
   assert.equal(result.unresolved[0]?.strategy, "callback-registration");

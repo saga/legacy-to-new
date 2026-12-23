@@ -95,7 +95,8 @@ test("Tree-sitter parses multiple languages and builds a provenance-backed entit
       relation.evidence.resolution === "resolved"));
     assert.ok(graph.relations.some((relation) =>
       relation.type === "calls" && relation.target === importedNormalize.id &&
-      relation.evidence.resolution === "inferred"));
+      relation.evidence.resolution === "resolved" &&
+      relation.evidence.resolver?.id === "module-export-call-resolver"));
     const applicationSave = graph.entities.find((entity) =>
       entity.type === "symbol" && entity.name === "Application.save");
     const otherSave = graph.entities.find((entity) =>
@@ -192,6 +193,157 @@ test("overloaded declarations keep distinct graph identities and calls remain am
     assert.ok(call);
     assert.equal(call.evidence.resolution, "ambiguous");
     assert.ok((call.evidence.candidateTargetIds?.length ?? 0) >= 2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("TypeScript import alias、default、namespace 与 re-export 按模块可见性解析", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-ast-module-bindings-"));
+  try {
+    await mkdir(join(root, "src"), { recursive: true });
+    await writeFile(join(root, "src", "util.ts"), [
+      "export function normalize(value: string) { return value.trim(); }",
+      "export default function defaultTransform(value: string) { return value.toUpperCase(); }",
+      "export const transform = (value: string) => value.trim();",
+      "function hiddenImplementation() { return 0; }",
+      "",
+    ].join("\n"));
+    await writeFile(join(root, "src", "other.ts"), [
+      "export function fromStar() { return 1; }",
+      "",
+    ].join("\n"));
+    await writeFile(join(root, "src", "facade.ts"), [
+      'export { normalize as clean } from "./util";',
+      'export * from "./other";',
+      'export * as helpers from "./util";',
+      "",
+    ].join("\n"));
+    await writeFile(join(root, "src", "main.ts"), [
+      'import { clean as renamedClean, helpers as nested } from "./facade";',
+      'import defaultTransform from "./util";',
+      'import { transform as normalizeArrow } from "./util";',
+      'import * as api from "./util";',
+      'import { hiddenImplementation as invisible } from "./util";',
+      'import { fromStar } from "./facade";',
+      "export function run() {",
+      "  renamedClean();",
+      "  defaultTransform('a');",
+      "  normalizeArrow('z');",
+      "  api.normalize('b');",
+      "  nested.normalize('c');",
+      "  fromStar();",
+      "  invisible();",
+      "}",
+      "",
+    ].join("\n"));
+
+    const snapshot = await scanRepository(root);
+    const ast = await analyzeRepositoryAst(root, snapshot);
+    const mainAst = ast.files.find((file) => file.path === "src/main.ts");
+    const utilAst = ast.files.find((file) => file.path === "src/util.ts");
+    const facadeAst = ast.files.find((file) => file.path === "src/facade.ts");
+    assert.deepEqual(utilAst?.exports?.map((item) => [item.localName, item.exportedName]).sort(),
+      [["defaultTransform", "default"], ["normalize", "normalize"], ["transform", "transform"]]);
+    assert.ok(mainAst?.imports.some((item) => item.bindings?.some((binding) =>
+      binding.importedName === "clean" && binding.localName === "renamedClean")));
+    assert.ok(mainAst?.imports.some((item) => item.bindings?.some((binding) =>
+      binding.kind === "default" && binding.localName === "defaultTransform")));
+    assert.ok(mainAst?.imports.some((item) => item.bindings?.some((binding) =>
+      binding.kind === "namespace" && binding.localName === "api")));
+    assert.ok(facadeAst?.imports.some((item) => item.bindings?.some((binding) =>
+      binding.kind === "star")));
+    assert.ok(facadeAst?.imports.some((item) => item.bindings?.some((binding) =>
+      binding.kind === "namespace" && binding.exportedName === "helpers")));
+
+    const graph = buildEntityGraph(snapshot, ast);
+    const run = graph.entities.find((entity) =>
+      entity.type === "symbol" && entity.name === "run" && entity.source?.path === "src/main.ts");
+    assert.ok(run);
+    const calls = graph.relations.filter((relation) => relation.type === "calls" && relation.source === run.id);
+    const targetNames = calls.map((relation) => graph.entities.find((entity) => entity.id === relation.target)?.name);
+    assert.ok(targetNames.includes("normalize"));
+    assert.ok(targetNames.includes("defaultTransform"));
+    assert.ok(targetNames.includes("transform"));
+    assert.ok(targetNames.includes("fromStar"));
+    assert.equal(calls.filter((relation) => relation.evidence.resolution === "resolved").length, 6);
+    assert.ok(calls.filter((relation) => relation.evidence.resolution === "resolved").every((relation) =>
+      relation.evidence.resolver?.id === "module-export-call-resolver" &&
+      relation.evidence.resolver.version === "1.0.0" && Boolean(relation.evidence.resolver.strategy)));
+    const invisibleCall = calls.find((relation) =>
+      graph.entities.find((entity) => entity.id === relation.target)?.name === "hiddenImplementation");
+    assert.ok(invisibleCall);
+    assert.equal(invisibleCall.evidence.resolution, "unresolved");
+    assert.equal(graph.entities.some((entity) =>
+      entity.type === "symbol" && entity.name === "hiddenImplementation"), true);
+    assert.equal(calls.some((relation) =>
+      relation.target === graph.entities.find((entity) =>
+        entity.type === "symbol" && entity.name === "hiddenImplementation")?.id), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("import alias 的 overload 与重导出歧义不会被静默消除", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-ast-module-overloads-"));
+  try {
+    await mkdir(join(root, "src"), { recursive: true });
+    await writeFile(join(root, "src", "overloads.ts"), [
+      "export function convert(value: string): string;",
+      "export function convert(value: number): number;",
+      "export function convert(value: string | number) { return value; }",
+      "",
+    ].join("\n"));
+    await writeFile(join(root, "src", "facade.ts"),
+      'export { convert as coerce } from "./overloads";\n');
+    await writeFile(join(root, "src", "main.ts"), [
+      'import { coerce as convertValue } from "./facade";',
+      "export function run() { return convertValue(1); }",
+      "",
+    ].join("\n"));
+
+    const snapshot = await scanRepository(root);
+    const ast = await analyzeRepositoryAst(root, snapshot);
+    const graph = buildEntityGraph(snapshot, ast);
+    const run = graph.entities.find((entity) =>
+      entity.type === "symbol" && entity.name === "run" && entity.source?.path === "src/main.ts");
+    assert.ok(run);
+    const call = graph.relations.find((relation) => relation.type === "calls" && relation.source === run.id);
+    assert.ok(call);
+    assert.equal(call.evidence.resolution, "ambiguous");
+    assert.ok((call.evidence.candidateTargetIds?.length ?? 0) >= 2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
+test("循环 re-export 不会无限递归或伪造调用目标", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-ast-module-cycle-"));
+  try {
+    await mkdir(join(root, "src"), { recursive: true });
+    await writeFile(join(root, "src", "cycle-a.ts"),
+      'export { execute } from "./cycle-b";\n');
+    await writeFile(join(root, "src", "cycle-b.ts"),
+      'export { execute } from "./cycle-a";\n');
+    await writeFile(join(root, "src", "main.ts"), [
+      'import { execute as run } from "./cycle-a";',
+      "export function start() { run(); }",
+      "",
+    ].join("\n"));
+
+    const snapshot = await scanRepository(root);
+    const ast = await analyzeRepositoryAst(root, snapshot);
+    const graph = buildEntityGraph(snapshot, ast);
+    const start = graph.entities.find((entity) =>
+      entity.type === "symbol" && entity.name === "start" && entity.source?.path === "src/main.ts");
+    assert.ok(start);
+    const call = graph.relations.find((relation) =>
+      relation.type === "calls" && relation.source === start.id);
+    assert.ok(call);
+    assert.equal(call.evidence.resolution, "unresolved");
+    assert.equal(call.confidence, "low");
+    assert.equal(call.evidence.resolver?.id, "module-export-call-resolver");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -16,12 +16,19 @@ export interface ScipEvidenceEdge {
   line: number;
   confidence: "high";
   detail: string;
+  resolution?: "resolved" | "ambiguous" | "unresolved";
+  resolver?: { id: string; version: string; strategy: string };
+  candidateTargets?: string[];
 }
 
 export interface ScipAdapterIssue {
   category: "scip-invalid-document" | "scip-unresolved-reference" | "scip-ambiguous-definition";
   path?: string;
   line?: number;
+  resolution?: "ambiguous" | "unresolved";
+  resolver?: { id: string; version: string; strategy: string };
+  candidateTargets?: string[];
+  confidence?: "low";
   detail: string;
 }
 
@@ -171,6 +178,11 @@ export function adaptScipJsonIndex(
         category: locations.length > 1 ? "scip-ambiguous-definition" : "scip-unresolved-reference",
         path: occurrence.path,
         line: occurrence.line,
+        resolution: locations.length > 1 ? "ambiguous" : "unresolved",
+        resolver: { id: "scip-json-adapter", version: "1.0.0", strategy: "unique-definition-binding" },
+        ...(locations.length > 1 ? {
+          candidateTargets: locations.map((location) => location.path + ":" + location.line).sort(),
+        } : {}),
         detail: locations.length > 1
           ? "SCIP 符号存在多个定义位置，未自动选择目标：" + occurrence.symbol
           : "SCIP 符号没有仓库内定义位置（可能是外部依赖、缺失文档或未覆盖文件）：" + occurrence.symbol,
@@ -211,6 +223,8 @@ export function adaptScipJsonIndex(
       type: callMatches.length === 1 ? "calls" : "references",
       line: occurrence.line,
       confidence: "high",
+      resolution: "resolved",
+      resolver: { id: "scip-json-adapter", version: "1.0.0", strategy: "symbol-occurrence-binding" },
       detail: "SCIP compiler/indexer 精确符号绑定：" + targetName,
     });
     boundReferences += 1;
@@ -224,7 +238,16 @@ export function adaptScipJsonIndex(
     occurrences: occurrenceCount, definitions: definitionCount,
     boundReferences, unresolvedReferences,
     edges,
-    issues: issues.sort((left, right) =>
+    issues: issues.map((issue) => ({
+      ...issue,
+      resolution: issue.resolution ?? (issue.category.includes("ambiguous") ? "ambiguous" : "unresolved"),
+      confidence: "low" as const,
+      resolver: issue.resolver ?? {
+        id: "scip-json-adapter",
+        version: "1.0.0",
+        strategy: issue.category,
+      },
+    })).sort((left, right) =>
       (left.path ?? "").localeCompare(right.path ?? "") || (left.line ?? 0) - (right.line ?? 0) ||
       left.category.localeCompare(right.category)),
   };
