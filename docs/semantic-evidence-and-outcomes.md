@@ -42,6 +42,8 @@ COBOL 规则候选只保留 88 条件名、01/77 记录级数据项、条件分�
 
 这些模式不是完整语言解析器。动态分派、宏、存储过程内部、注入资源名称、JCL PROC 展开、调度日历、COPY REPLACING、COBOL 复杂/跨程序数据流和业务规则真值均无法据此确认。
 
+COBOL `CALL identifier` 新增受限值解析：仅在同一源码文件 Procedure Division 中，接受调用点之前可见的 `MOVE` 字面量赋值，并要求标识符在当前程序数据声明中唯一。唯一目标形成 medium-confidence `invokes` 候选；多种字面量赋值产生 `ambiguous-dynamic-cobol-call`；未声明、未知来源、跨程序或无法证明的目标保留 unresolved。当前不分析分支可达性、重定义存储、COPY/REPLACING、复杂表达式、CALL 参数 / 返回传播或运行时执行，因此这不是完整 COBOL 数据流解析。
+
 COBOL 已接入项目自有 Tree-sitter WASM 语法；JCL / BMS / CSD / DDL / DCL / PSB / DBD 等仍通过语义证据层和未解析源码清单提供线索。AST 覆盖为 0 时，`shards/portfolio.json` 的 `coverage.unparsedSourceFiles` 会记录未解析源码数量与扩展名；主机仓库应执行 `semantic` 获取静态线索。
 
 COBOL 静态数据层现在会建立 01/02–49/77/78/88 声明层级，并对同一源码文件中唯一可绑定的简单 `MOVE`、`COMPUTE`、`ADD`、`SUBTRACT`、`MULTIPLY`、`DIVIDE` 与简单 IF/EVALUATE 条件生成字段读写和 `data_flow` 候选。每条边保留操作行；置信度不高于 medium；操作数无声明或有重名时记录 unresolved。该能力不处理 COPY 展开、COPY REPLACING、qualified name/alias、REDEFINES 存储重叠、OCCURS DEPENDING ON、复杂表达式/多行续接、跨段落别名、CALL 参数/返回值和跨程序字段传播。它是同文件语法候选，不是 runtime lineage 或完整程序切片。
@@ -66,13 +68,17 @@ COBOL 规则候选置信度较低，必须结合 Copybook、完整数据布局�
 项目支持把 SCIP CLI 的 JSON 导出放入 `.legacy-modernization/semantic-evidence/scip.json`：
 
 ```bash
-scip print --json index.scip > .legacy-modernization/semantic-evidence/scip.json
+mkdir -p .legacy-modernization/semantic-evidence
+GIT_REVISION="$(git rev-parse HEAD)"
+scip print --json index.scip | GIT_REVISION="$GIT_REVISION" node --input-type=module -e 'let input = ""; for await (const chunk of process.stdin) input += chunk; const index = JSON.parse(input); index.revision = process.env.GIT_REVISION; process.stdout.write(JSON.stringify(index) + String.fromCharCode(10));' > .legacy-modernization/semantic-evidence/scip.json
 npm run dev -- semantic /path/to/repository
 ```
 
 导入器消费的是 `scip print --json` 输出，不是原始二进制 Protobuf `.scip` 文件。每个 SCIP 文档必须位于当前 inventory 内；仅当引用符号存在唯一仓库内定义时才建立 compiler 证据边。SCIP 未覆盖文件继续使用原有分析路径；外部符号、缺失定义和多重定义记录为 unresolved。SCIP 源码行从协议的零基行号转换为项目内部的一基行号。
 
 覆盖记录保存在 `SemanticGraph.coverage.externalEvidence["scip.json"]`，包括文档数、仓库覆盖文件数、occurrences、已绑定引用和未解析引用。SCIP 的高置信度只表示索引器给出的符号绑定，不代表业务行为或运行时执行事实。
+
+导入时会将 SCIP revision 与当前 Git HEAD 比较。revision 不一致时拒绝该索引关系并报告 `scip-stale-revision`；索引 revision 缺失或当前目录无法读取 Git HEAD 时，索引边可以作为附加证据保留，但不能取得文件 authority。只有 revision 匹配的 `coveredPaths` 才启用 covered-file authority：这些文件中较弱的 Tree-sitter 语法调用点和 static-pattern 调用 / 引用猜测会被抑制，SCIP 未覆盖文件继续保留原有结果。覆盖统计记录 `revisionStatus`、`authoritativeFiles` 和 `suppressedInferredEdges`。这是一种按文件划分的关系权威策略，不代表 SCIP 覆盖该文件的所有业务 / 数据 / 资源关系。
 
 ## 8. 动态关系候选
 
@@ -81,7 +87,7 @@ npm run dev -- semantic /path/to/repository
 - C / C++：文件内函数指针声明、唯一赋值目标和间接调用。
 - TypeScript / JavaScript：常见事件监听、订阅及 Promise 回调注册调用。
 
-函数指针候选置信度为 medium；回调注册候选为 low。多目标、无目标或无法绑定到唯一 AST 符号的关系保留在 unresolved。回调注册只表示候选注册位置，不证明事件已触发。虚函数派发、跨函数别名、宏、模板实例化和跨翻译单元数据流仍需 Clang / 编译器或更强证据。
+函数指针候选置信度为 medium；回调注册候选为 low。多目标、无目标或无法绑定到唯一 AST 符号的关系保留在 unresolved。回调注册只表示候选注册位置，不证明事件已触发。Clang 前端现在记录可关联到 virtual 方法声明的成员调用点，并保留接收者静态类型、方法签名、caller 和源码行。适配器在当前报告可见的继承树中收集可能的非纯 virtual override，输出 medium-confidence `calls` 候选；有多个 override 时全部保留并记录 `clang-virtual-call-ambiguous`，不静默选择一个目标。该结果不证明运行时对象类型或真实派发目标；跨翻译单元层次、模板实例化、宏和复杂别名仍未完成。
 
 
 
@@ -96,4 +102,4 @@ npm run dev -- semantic /path/to/repository
 
 第二步会自动读取 `.legacy-modernization/evidence/ast/cpp-clang-semantic.json`，将 Clang 确认的类继承和成员声明关系叠加到 SemanticGraph，并在 Coverage Ledger 的 `semanticGraph.externalEvidence["cpp-clang-semantic.json"]` 中记录已覆盖翻译单元及问题。
 
-该适配层只使用 Clang 报告中可验证的声明信息；虚函数标记、基类和成员关系不等于实际虚派发目标。宏条件、模板实例化、多个编译变体和跨翻译单元调用仍需单独分析。Clang 报告不包含当前 Git revision 的强制绑定，因此不能代替新鲜度核验。
+该适配层只使用 Clang 报告中可验证的声明信息；现在会增加 virtual 调用点及其可能 override 集合。多个候选同时保留；缺少唯一静态接收者类型、方法签名或可见 override 时记录 unresolved。报告在 `virtualCalls` 中保存调用点，在 SemanticGraph 覆盖统计中记录 `virtualCalls`、`virtualCallCandidateEdges` 和 `unresolvedVirtualCalls`。候选集合不是运行时派发结果。宏条件、模板实例化、多个编译变体和跨翻译单元调用仍需单独分析。Clang 报告当前仍不强制绑定 Git revision，因此不能代替索引新鲜度核验。

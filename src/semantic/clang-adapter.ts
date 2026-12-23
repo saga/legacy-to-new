@@ -1,7 +1,7 @@
 export interface ClangEvidenceEndpoint {
-  kind: "symbol";
+  kind: "symbol" | "file";
   name: string;
-  symbol: string;
+  symbol?: string;
   file?: string;
   line?: number;
 }
@@ -9,16 +9,22 @@ export interface ClangEvidenceEndpoint {
 export interface ClangEvidenceEdge {
   source: ClangEvidenceEndpoint;
   target: ClangEvidenceEndpoint;
-  type: "inherits" | "contains";
+  type: "inherits" | "contains" | "calls";
   line?: number;
-  confidence: "high";
+  confidence: "high" | "medium";
   detail: string;
   location?: { file: string; line?: number };
 }
 
 export interface ClangAdapterIssue {
-  category: "clang-invalid-file" | "clang-analysis-failed" | "clang-invalid-declaration";
+  category:
+    | "clang-invalid-file"
+    | "clang-analysis-failed"
+    | "clang-invalid-declaration"
+    | "clang-virtual-call-unresolved"
+    | "clang-virtual-call-ambiguous";
   path?: string;
+  line?: number;
   detail: string;
 }
 
@@ -28,8 +34,36 @@ export interface ClangAdapterResult {
   coveredFiles: number;
   coveredPaths: string[];
   declarations: number;
+  virtualCalls: number;
+  virtualCallCandidateEdges: number;
+  unresolvedVirtualCalls: number;
   edges: ClangEvidenceEdge[];
   issues: ClangAdapterIssue[];
+}
+
+interface ClangVirtualCall {
+  method: string;
+  receiverType: string;
+  signature?: string;
+  caller?: string;
+  line?: number;
+}
+
+interface ClangMember {
+  name: string;
+  kind: string;
+  type?: string;
+  access?: string;
+  virtual: boolean;
+  pure: boolean;
+}
+
+interface ClangClass {
+  name: string;
+  path: string;
+  line?: number;
+  bases: Array<{ type: string; access?: string; virtual: boolean }>;
+  members: ClangMember[];
 }
 
 type RecordValue = Record<string, unknown>;
@@ -47,9 +81,50 @@ function safePath(value: unknown): string | undefined {
   return normalized;
 }
 
+function normalizeCppType(value: string): string | undefined {
+  let normalized = value.trim().replace(/\b(?:const|volatile|class|struct)\b/g, "").trim();
+  normalized = normalized.replace(/\s*[*&]+\s*$/, "").trim();
+  if (!normalized || /[<>()[\]]/.test(normalized)) return undefined;
+  return normalized.replace(/\s+/g, " ");
+}
+
+function normalizeSignature(value: string | undefined): string | undefined {
+  return value?.replace(/\s+/g, " ").trim();
+}
+
+function resolveClassByType(classes: ClangClass[], value: string): ClangClass | undefined {
+  const normalized = normalizeCppType(value);
+  if (!normalized) return undefined;
+  const exact = classes.filter((item) => item.name === normalized);
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) return undefined;
+  const leaf = normalized.split("::").at(-1);
+  if (!leaf) return undefined;
+  const suffix = classes.filter((item) => item.name === leaf);
+  return suffix.length === 1 ? suffix[0] : undefined;
+}
+
+function inheritsFrom(
+  candidate: ClangClass,
+  target: ClangClass,
+  classes: ClangClass[],
+  visited = new Set<string>(),
+): boolean {
+  const candidateKey = candidate.path + ":" + candidate.name;
+  const targetKey = target.path + ":" + target.name;
+  if (candidateKey === targetKey) return true;
+  if (visited.has(candidateKey)) return false;
+  visited.add(candidateKey);
+  for (const base of candidate.bases) {
+    const baseClass = resolveClassByType(classes, base.type);
+    if (baseClass && inheritsFrom(baseClass, target, classes, visited)) return true;
+  }
+  return false;
+}
+
 /**
- * 将项目的 Clang AST JSON 摘要转换为可查询的编译器证据边。
- * 只导入 Clang 已确认的继承与声明成员结构，不推断虚函数运行时派发目标。
+ * 将项目 Clang AST JSON 摘要转换为可查询的编译器证据。
+ * 虚调用只展开同一报告内可证明的基类 / override 候选，不宣称运行时目标已确定。
  */
 export function adaptClangAnalysisReport(
   input: unknown,
@@ -65,8 +140,12 @@ export function adaptClangAnalysisReport(
   const edges: ClangEvidenceEdge[] = [];
   const issues: ClangAdapterIssue[] = [];
   const coveredPaths = new Set<string>();
+  const classes: ClangClass[] = [];
   let coveredFiles = 0;
   let declarationCount = 0;
+  let virtualCalls = 0;
+  let virtualCallCandidateEdges = 0;
+  let unresolvedVirtualCalls = 0;
 
   for (const rawFile of root.files) {
     const file = record(rawFile);
@@ -106,26 +185,45 @@ export function adaptClangAnalysisReport(
       const source: ClangEvidenceEndpoint = {
         kind: "symbol", name, symbol: name, file: path, ...(line ? { line } : {}),
       };
-      const bases = Array.isArray(declaration.bases) ? declaration.bases : [];
-      for (const rawBase of bases) {
+      const bases = Array.isArray(declaration.bases) ? declaration.bases.flatMap((rawBase) => {
         const base = record(rawBase);
-        if (!base || typeof base.type !== "string" || !base.type.trim()) continue;
+        if (!base || typeof base.type !== "string" || !base.type.trim()) return [];
+        return [{
+          type: base.type,
+          ...(typeof base.access === "string" ? { access: base.access } : {}),
+          virtual: base.virtual === true,
+        }];
+      }) : [];
+      const members: ClangMember[] = Array.isArray(declaration.members)
+        ? declaration.members.flatMap((rawMember) => {
+          const member = record(rawMember);
+          const memberName = member?.name;
+          if (!member || typeof memberName !== "string" || !memberName.trim()) return [];
+          return [{
+            name: memberName,
+            kind: typeof member.kind === "string" ? member.kind : "unknown",
+            ...(typeof member.type === "string" ? { type: member.type } : {}),
+            ...(typeof member.access === "string" ? { access: member.access } : {}),
+            virtual: member.virtual === true,
+            pure: member.pure === true,
+          }];
+        }) : [];
+      if (/^(?:class|struct|union)$/i.test(String(declaration.kind ?? ""))) {
+        classes.push({ name, path, ...(line ? { line } : {}), bases, members });
+      }
+
+      for (const base of bases) {
         edges.push({
           source,
           target: { kind: "symbol", name: base.type, symbol: base.type },
           type: "inherits", ...(line ? { line } : {}), confidence: "high",
           detail: "Clang AST 确认的基类关系；access=" + String(base.access ?? "unknown") +
-            "; virtual=" + String(base.virtual === true) + ".",
-          ...(line ? { location: { file: path, line } } : { location: { file: path } }),
+            "; virtual=" + String(base.virtual) + "。",
+          location: { file: path, ...(line ? { line } : {}) },
         });
       }
-      const members = Array.isArray(declaration.members) ? declaration.members : [];
-      for (const rawMember of members) {
-        const member = record(rawMember);
-        const memberName = member?.name;
-        if (!member || typeof memberName !== "string" || !memberName.trim()) continue;
-        const qualifiedName = name + "::" + memberName;
-        const type = typeof member.type === "string" ? member.type : "unknown";
+      for (const member of members) {
+        const qualifiedName = name + "::" + member.name;
         edges.push({
           source,
           target: {
@@ -133,22 +231,113 @@ export function adaptClangAnalysisReport(
             file: path, ...(line ? { line } : {}),
           },
           type: "contains", ...(line ? { line } : {}), confidence: "high",
-          detail: "Clang AST 成员声明；kind=" + String(member.kind ?? "unknown") +
-            "; type=" + type + "; access=" + String(member.access ?? "unknown") +
-            "; virtual=" + String(member.virtual === true) +
-            "; pure=" + String(member.pure === true) + ".",
-          ...(line ? { location: { file: path, line } } : { location: { file: path } }),
+          detail: "Clang AST 成员声明；kind=" + member.kind +
+            "; type=" + (member.type ?? "unknown") + "; access=" + (member.access ?? "unknown") +
+            "; virtual=" + String(member.virtual) + "; pure=" + String(member.pure) + "。",
+          location: { file: path, ...(line ? { line } : {}) },
         });
       }
     }
-    if (edges.length > 500_000) throw new Error("Clang 关系数量超过 500,000 上限。");
   }
 
+  // 收集完整报告中的类层次，再解析每个已确认指向 virtual 方法的调用点。
+  const classKeys = new Set<string>();
+  const uniqueClasses = classes.filter((item) => {
+    const key = item.path + ":" + item.name;
+    if (classKeys.has(key)) return false;
+    classKeys.add(key);
+    return true;
+  });
+  for (const rawFile of root.files) {
+    const file = record(rawFile);
+    const path = file ? safePath(file.sourcePath) : undefined;
+    if (!file || !path || file.status !== "passed" || !Array.isArray(file.virtualCalls)) continue;
+    for (const rawCall of file.virtualCalls) {
+      const call = record(rawCall) as (RecordValue & ClangVirtualCall) | undefined;
+      if (!call || typeof call.method !== "string" || typeof call.receiverType !== "string") continue;
+      virtualCalls += 1;
+      const line = typeof call.line === "number" && Number.isInteger(call.line) && call.line > 0
+        ? call.line : undefined;
+      const baseClass = resolveClassByType(uniqueClasses, call.receiverType);
+      if (!baseClass) {
+        unresolvedVirtualCalls += 1;
+        issues.push({
+          category: "clang-virtual-call-unresolved", path, ...(line ? { line } : {}),
+          detail: "虚调用接收者类型 " + call.receiverType + " 未能绑定到唯一的类声明。",
+        });
+        continue;
+      }
+      const baseMethods = baseClass.members.filter((member) =>
+        member.name === call.method && member.virtual &&
+        (!call.signature || normalizeSignature(member.type) === normalizeSignature(call.signature)));
+      if (baseMethods.length !== 1) {
+        unresolvedVirtualCalls += 1;
+        issues.push({
+          category: "clang-virtual-call-unresolved", path, ...(line ? { line } : {}),
+          detail: "接收者类 " + baseClass.name + " 中的虚方法 " + call.method +
+            " 未能绑定到唯一方法签名。",
+        });
+        continue;
+      }
+      const signature = normalizeSignature(call.signature ?? baseMethods[0]!.type);
+      const candidates: Array<{ owner: ClangClass; member: ClangMember }> = [];
+      for (const dynamicClass of uniqueClasses) {
+        if (!inheritsFrom(dynamicClass, baseClass, uniqueClasses)) continue;
+        const methods = dynamicClass.members.filter((member) =>
+          member.name === call.method && member.virtual && !member.pure &&
+          (!signature || normalizeSignature(member.type) === signature));
+        for (const member of methods) candidates.push({ owner: dynamicClass, member });
+      }
+      const deduplicated = new Map<string, { owner: ClangClass; member: ClangMember }>();
+      for (const candidate of candidates) {
+        deduplicated.set(candidate.owner.path + ":" + candidate.owner.name + "::" + candidate.member.name,
+          candidate);
+      }
+      if (deduplicated.size === 0) {
+        unresolvedVirtualCalls += 1;
+        issues.push({
+          category: "clang-virtual-call-unresolved", path, ...(line ? { line } : {}),
+          detail: "虚方法 " + baseClass.name + "::" + call.method +
+            " 没有在当前 Clang 报告中找到可证明的非纯虚实现。",
+        });
+        continue;
+      }
+      const values = [...deduplicated.values()].sort((left, right) =>
+        (left.owner.path + left.owner.name).localeCompare(right.owner.path + right.owner.name));
+      if (values.length > 1) {
+        issues.push({
+          category: "clang-virtual-call-ambiguous", path, ...(line ? { line } : {}),
+          detail: "虚调用存在 " + values.length + " 个可能的静态 override 目标；全部保留为候选，不选择单一运行时目标。",
+        });
+      }
+      const source: ClangEvidenceEndpoint = call.caller
+        ? { kind: "symbol", name: call.caller, symbol: call.caller, file: path, ...(line ? { line } : {}) }
+        : { kind: "file", name: path, file: path, ...(line ? { line } : {}) };
+      for (const candidate of values) {
+        const targetName = candidate.owner.name + "::" + candidate.member.name;
+        edges.push({
+          source,
+          target: {
+            kind: "symbol", name: targetName, symbol: targetName,
+            file: candidate.owner.path, ...(candidate.owner.line ? { line: candidate.owner.line } : {}),
+          },
+          type: "calls", ...(line ? { line } : {}), confidence: "medium",
+          detail: "Clang AST 确认该调用点调用 virtual 方法；目标是报告内可见的 override 候选，不证明运行时对象类型或实际派发结果。",
+          location: { file: path, ...(line ? { line } : {}) },
+        });
+        virtualCallCandidateEdges += 1;
+      }
+    }
+  }
+
+  if (edges.length > 500_000) throw new Error("Clang 关系数量超过 500,000 上限。");
   return {
     compiler, files: root.files.length, coveredFiles,
     coveredPaths: [...coveredPaths].sort(), declarations: declarationCount,
+    virtualCalls, virtualCallCandidateEdges, unresolvedVirtualCalls,
     edges,
     issues: issues.sort((left, right) =>
-      (left.path ?? "").localeCompare(right.path ?? "") || left.category.localeCompare(right.category)),
+      (left.path ?? "").localeCompare(right.path ?? "") ||
+      (left.line ?? 0) - (right.line ?? 0) || left.category.localeCompare(right.category)),
   };
 }

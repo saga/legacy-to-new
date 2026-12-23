@@ -61,11 +61,18 @@ test("SemanticGraph 自动导入 cpp-semantic 产物和逐文件编译器覆盖"
     await writeFile(join(reportDirectory, "cpp-clang-semantic.json"), JSON.stringify({
       schemaVersion: 1, generator: "clang-ast-json", status: "passed", compiler: "clang++",
       files: [{
-        sourcePath: "src/payment.cpp", status: "passed", declarations: [{
-          name: "PaymentService", kind: "class", line: 2,
-          bases: [{ type: "BaseService", access: "public", virtual: false }],
-          members: [{ name: "commit", kind: "CXXMethodDecl", type: "bool ()",
-            access: "public", virtual: true, pure: false }],
+        sourcePath: "src/payment.cpp", status: "passed", declarations: [
+          { name: "BaseService", kind: "class", line: 1, bases: [],
+            members: [{ name: "commit", kind: "CXXMethodDecl", type: "bool ()",
+              access: "public", virtual: true, pure: true }] },
+          { name: "PaymentService", kind: "class", line: 2,
+            bases: [{ type: "BaseService", access: "public", virtual: false }],
+            members: [{ name: "commit", kind: "CXXMethodDecl", type: "bool ()",
+              access: "public", virtual: true, pure: false }] },
+        ],
+        virtualCalls: [{
+          method: "commit", receiverType: "BaseService *", signature: "bool ()",
+          caller: "PaymentFlow::execute", line: 24,
         }],
       }],
     }));
@@ -81,11 +88,70 @@ test("SemanticGraph 自动导入 cpp-semantic 产物和逐文件编译器覆盖"
     assert.equal(coverage?.loaded, true);
     assert.equal(coverage?.coveredFiles, 1);
     assert.deepEqual(coverage?.coveredPaths, ["src/payment.cpp"]);
-    assert.equal(coverage?.declarations, 1);
-    assert.equal(graph.edges.filter((edge) => edge.evidence.kind === "compiler").length, 2);
+    assert.equal(coverage?.declarations, 2);
+    assert.equal(graph.edges.filter((edge) => edge.evidence.kind === "compiler").length, 4);
+    assert.equal(coverage?.virtualCalls, 1);
+    assert.equal(coverage?.virtualCallCandidateEdges, 1);
+    assert.equal(coverage?.unresolvedVirtualCalls, 0);
     assert.ok(graph.edges.some((edge) => edge.type === "inherits"));
     assert.ok(graph.edges.some((edge) => edge.type === "contains"));
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+
+test("Clang 虚调用只生成报告内可见的 override 候选集合", () => {
+  const result = adaptClangAnalysisReport({
+    schemaVersion: 1, compiler: "clang++",
+    files: [{
+      sourcePath: "src/payment.cpp", status: "passed",
+      declarations: [
+        { name: "BaseService", kind: "class", line: 1, bases: [],
+          members: [{ name: "commit", kind: "CXXMethodDecl", type: "bool ()",
+            access: "public", virtual: true, pure: true }] },
+        { name: "PaymentService", kind: "class", line: 8,
+          bases: [{ type: "BaseService", access: "public", virtual: false }],
+          members: [{ name: "commit", kind: "CXXMethodDecl", type: "bool ()",
+            access: "public", virtual: true, pure: false }] },
+      ],
+      virtualCalls: [{
+        method: "commit", receiverType: "BaseService *", signature: "bool ()",
+        caller: "PaymentFlow::execute", line: 24,
+      }],
+    }],
+  }, new Set(["src/payment.cpp"]));
+
+  const calls = result.edges.filter((edge) => edge.type === "calls");
+  assert.equal(result.virtualCalls, 1);
+  assert.equal(result.virtualCallCandidateEdges, 1);
+  assert.equal(result.unresolvedVirtualCalls, 0);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.source.name, "PaymentFlow::execute");
+  assert.equal(calls[0]?.target.name, "PaymentService::commit");
+  assert.equal(calls[0]?.confidence, "medium");
+  assert.match(calls[0]?.detail ?? "", /不证明运行时对象类型/);
+});
+
+test("Clang 虚调用目标有多个 override 时不静默挑选", () => {
+  const result = adaptClangAnalysisReport({
+    schemaVersion: 1, compiler: "clang++",
+    files: [{
+      sourcePath: "src/payment.cpp", status: "passed",
+      declarations: [
+        { name: "BaseService", kind: "class", bases: [],
+          members: [{ name: "commit", kind: "CXXMethodDecl", type: "bool ()",
+            virtual: true, pure: true }] },
+        { name: "OnlineService", kind: "class", bases: [{ type: "BaseService", virtual: false }],
+          members: [{ name: "commit", kind: "CXXMethodDecl", type: "bool ()", virtual: true, pure: false }] },
+        { name: "BatchService", kind: "class", bases: [{ type: "BaseService", virtual: false }],
+          members: [{ name: "commit", kind: "CXXMethodDecl", type: "bool ()", virtual: true, pure: false }] },
+      ],
+      virtualCalls: [{ method: "commit", receiverType: "BaseService &", signature: "bool ()", line: 30 }],
+    }],
+  }, new Set(["src/payment.cpp"]));
+
+  assert.equal(result.virtualCallCandidateEdges, 2);
+  assert.equal(result.edges.filter((edge) => edge.type === "calls").length, 2);
+  assert.ok(result.issues.some((issue) => issue.category === "clang-virtual-call-ambiguous"));
 });

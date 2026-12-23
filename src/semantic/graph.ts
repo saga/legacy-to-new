@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
 import { createSafeRootFileReader, readFileWithinRoot } from "../storage/safe-read.js";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { AstSnapshot } from "../discovery/ast.js";
@@ -7,6 +8,7 @@ import { detectPlatformCandidates, type PlatformDetection } from "../platforms/r
 import { adaptScipJsonIndex } from "./scip-adapter.js";
 import { adaptClangAnalysisReport } from "./clang-adapter.js";
 import { analyzeDynamicRelations } from "../discovery/dynamic-resolution.js";
+import { analyzeCobolDynamicCalls } from "../discovery/cobol-dynamic-resolution.js";
 
 export type SemanticNodeKind =
   | "repository" | "file" | "symbol" | "service" | "package" | "table" | "database"
@@ -62,8 +64,11 @@ export interface SemanticGraph {
     inventoryTruncated: boolean;
     externalEvidence: Record<string, {
       loaded: boolean; edges: number; error?: string; documents?: number; coveredFiles?: number; coveredPaths?: string[];
-      files?: number; declarations?: number;
+      files?: number; declarations?: number; virtualCalls?: number;
+      virtualCallCandidateEdges?: number; unresolvedVirtualCalls?: number;
       occurrences?: number; boundReferences?: number; unresolvedReferences?: number;
+      revisionStatus?: "matched" | "mismatch" | "index-missing" | "repository-unavailable";
+      authoritativeFiles?: number; suppressedInferredEdges?: number;
     }>;
     runtimeSpans: number;
     compilerLspEdges: number;
@@ -140,6 +145,31 @@ const RELATION_ALIASES: Record<string, SemanticRelationType> = {
   copy: "copies", performs: "performs", schedules: "schedules",
   triggers: "triggers", contains: "contains",
 };
+
+export interface SemanticGraphBuildOptions {
+  /** 供测试或受控调用方显式提供当前 Git revision；未提供时从仓库读取。 */
+  repositoryRevision?: string;
+}
+
+function readGitRevision(root: string): Promise<string | undefined> {
+  return new Promise((resolveRevision) => {
+    execFile("git", ["-C", root, "rev-parse", "HEAD"], {
+      timeout: 3_000, maxBuffer: 1_024, windowsHide: true,
+    }, (error, stdout) => {
+      const revision = error ? "" : String(stdout ?? "").trim().toLowerCase();
+      resolveRevision(/^[a-f0-9]{7,64}$/.test(revision) ? revision : undefined);
+    });
+  });
+}
+
+export function scipRevisionMatches(indexRevision: string | undefined, repositoryRevision: string | undefined): boolean {
+  if (!indexRevision || !repositoryRevision) return false;
+  const normalize = (value: string): string => value.trim().toLowerCase().replace(/^git[:/]/, "");
+  const index = normalize(indexRevision);
+  const repository = normalize(repositoryRevision);
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(index) || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(repository)) return false;
+  return index === repository;
+}
 
 function stableId(kind: string, value: string): string {
   return kind + "_" + createHash("sha256").update(kind + ":" + value).digest("hex").slice(0, 24);
@@ -467,8 +497,10 @@ export async function buildSemanticGraph(
   snapshot: DiscoverySnapshot,
   ast: AstSnapshot,
   evidenceDirectory = ".legacy-modernization/semantic-evidence",
+  options: SemanticGraphBuildOptions = {},
 ): Promise<SemanticGraph> {
   const root = resolve(rootPath);
+  const repositoryRevision = options.repositoryRevision ?? await readGitRevision(root);
   const repositoryName = basename(root);
   const repositoryId = stableId("repository", repositoryName);
   const readSource = await createSafeRootFileReader(root);
@@ -482,6 +514,7 @@ export async function buildSemanticGraph(
   let skippedOversizeFiles = 0;
   let runtimeSpans = 0;
   let compilerLspEdges = 0;
+  const scipAuthorityPaths = new Set<string>();
 
   const definedNodeIds = new Set<string>();
   const addNode = (
@@ -709,6 +742,10 @@ export async function buildSemanticGraph(
         }, "medium");
       };
 
+      const uniqueCobolIdentifiers = new Set([...dataItemIdsByName.entries()]
+        .filter(([, ids]) => ids.length === 1).map(([name]) => name));
+      const dynamicCobolCalls = new Map(analyzeCobolDynamicCalls(content, uniqueCobolIdentifiers)
+        .map((item) => [item.line, item]));
       const lines = content.split(/\r?\n/);
       let inExecSql = false;
       let execSql = "";
@@ -877,9 +914,23 @@ export async function buildSemanticGraph(
           const target = addNamedNode("program", call[2], { path: file.path, line: lineNumber });
           addEdge(programId, target, "invokes",
             { kind: "cobol", path: file.path, line: lineNumber, detail: "COBOL CALL literal" }, "high");
-        } else if (!call && /\bCALL\s+[A-Z0-9-]+/i.test(statement)) {
-          unresolved.push({ category: "dynamic-cobol-call", source: programName,
-            detail: "CALL target is data-driven and requires runtime or data-flow resolution.", path: file.path, line: lineNumber });
+        } else if (!call) {
+          const dynamicCall = /\bCALL\s+([A-Z][A-Z0-9-]*)\b/i.exec(statement);
+          if (dynamicCall?.[1]) {
+            const resolution = dynamicCobolCalls.get(lineNumber);
+            if (resolution?.status === "resolved" && resolution.targets.length === 1) {
+              const target = addNamedNode("program", resolution.targets[0]!, { path: file.path, line: lineNumber });
+              addEdge(programId, target, "invokes",
+                { kind: "cobol", path: file.path, line: lineNumber, detail: resolution.detail }, "medium");
+            } else {
+              unresolved.push({
+                category: resolution?.status === "ambiguous" ? "ambiguous-dynamic-cobol-call" : "dynamic-cobol-call",
+                source: programName,
+                detail: resolution?.detail ?? "CALL 标识符未能绑定到唯一目标；需要数据流或运行时证据。",
+                path: file.path, line: lineNumber,
+              });
+            }
+          }
         }
         const perform = /\bPERFORM\s+([A-Z][A-Z0-9-]+)/i.exec(statement);
         if (perform?.[1] && !["UNTIL", "VARYING", "WITH", "TEST", "TIMES"].includes(perform[1].toUpperCase())) {
@@ -1233,6 +1284,11 @@ export async function buildSemanticGraph(
       const rawPayload = JSON.parse(text) as unknown;
       const inventoryPaths = new Set(snapshot.files.map((file) => file.path));
       const scipResult = spec.scip ? adaptScipJsonIndex(rawPayload, ast, inventoryPaths) : undefined;
+      const scipRevisionStatus = scipResult
+        ? !scipResult.revision ? "index-missing" as const
+          : !repositoryRevision ? "repository-unavailable" as const
+            : scipRevisionMatches(scipResult.revision, repositoryRevision) ? "matched" as const : "mismatch" as const
+        : undefined;
       const clangResult = spec.clang ? adaptClangAnalysisReport(rawPayload, inventoryPaths) : undefined;
       const payload = (scipResult
         ? { schemaVersion: 1, producer: scipResult.producer, revision: scipResult.revision, edges: scipResult.edges }
@@ -1247,6 +1303,7 @@ export async function buildSemanticGraph(
       }
       let accepted = 0;
       for (const raw of payload.edges) {
+        if (spec.scip && scipRevisionStatus === "mismatch") continue;
         const edge = raw as ImportedEdge;
         const source = endpointObject(edge.source ?? edge.from);
         const target = endpointObject(edge.target ?? edge.to);
@@ -1290,13 +1347,27 @@ export async function buildSemanticGraph(
           coveredPaths: scipResult.coveredPaths,
           occurrences: scipResult.occurrences, boundReferences: scipResult.boundReferences,
           unresolvedReferences: scipResult.unresolvedReferences,
+          revisionStatus: scipRevisionStatus,
         } : {}),
         ...(clangResult ? {
           files: clangResult.files, coveredFiles: clangResult.coveredFiles,
           coveredPaths: clangResult.coveredPaths, declarations: clangResult.declarations,
+          virtualCalls: clangResult.virtualCalls,
+          virtualCallCandidateEdges: clangResult.virtualCallCandidateEdges,
+          unresolvedVirtualCalls: clangResult.unresolvedVirtualCalls,
           unresolvedReferences: clangResult.issues.length,
         } : {}),
       };
+      if (scipResult && scipRevisionStatus === "matched") {
+        for (const path of scipResult.coveredPaths) scipAuthorityPaths.add(path);
+      } else if (scipResult) {
+        unresolved.push({
+          category: scipRevisionStatus === "mismatch" ? "scip-stale-revision" : "scip-revision-unverified",
+          detail: scipRevisionStatus === "mismatch"
+            ? "SCIP 索引 revision 与当前 Git HEAD 不一致；已拒绝导入该索引关系。"
+            : "SCIP 索引或当前仓库缺少可验证的 Git revision；关系仅作为附加证据，不参与 covered-file authority。",
+        });
+      }
       for (const issue of [...(scipResult?.issues ?? []), ...(clangResult?.issues ?? [])]) {
         unresolved.push({
           category: issue.category, ...(issue.path ? { path: issue.path, source: issue.path } : {}),
@@ -1309,6 +1380,28 @@ export async function buildSemanticGraph(
         error: error instanceof Error ? error.message : String(error) };
       unresolved.push({ category: "invalid-evidence-file",
         detail: spec.name + ": " + (error instanceof Error ? error.message : String(error)) });
+    }
+  }
+
+  // 对 revision 一致的 SCIP 覆盖文件，编译器索引是该文件调用 / 符号引用关系的权威来源。
+  // 删除较弱的语法或模式候选，避免同一文件出现相互冲突的名称猜测关系。
+  let scipSuppressedInferredEdges = 0;
+  if (scipAuthorityPaths.size) {
+    for (const [id, edge] of edges) {
+      const sourcePath = edge.evidence.path;
+      const weakerEvidence = edge.evidence.kind === "tree-sitter-syntax" || edge.evidence.kind === "static-pattern";
+      const callLikeRelation = edge.type === "calls" || edge.type === "references" || edge.type === "invokes";
+      if (!sourcePath || !scipAuthorityPaths.has(sourcePath) || !weakerEvidence || !callLikeRelation) continue;
+      edges.delete(id);
+      const count = (evidenceCounts[edge.evidence.kind] ?? 0) - 1;
+      if (count > 0) evidenceCounts[edge.evidence.kind] = count;
+      else delete evidenceCounts[edge.evidence.kind];
+      scipSuppressedInferredEdges += 1;
+    }
+    const scipCoverage = externalEvidence["scip.json"];
+    if (scipCoverage?.loaded) {
+      scipCoverage.authoritativeFiles = scipAuthorityPaths.size;
+      scipCoverage.suppressedInferredEdges = scipSuppressedInferredEdges;
     }
   }
 
@@ -1406,7 +1499,7 @@ export async function buildSemanticGraph(
     schemaVersion: 1,
     generatedAt: new Date().toISOString(),
     generator: "semantic-evidence-layer",
-    repository: { id: repositoryId, name: repositoryName, root },
+    repository: { id: repositoryId, name: repositoryName, root, ...(repositoryRevision ? { revision: repositoryRevision } : {}) },
     nodes: nodesList,
     edges: edgesList,
     platforms: detectPlatformCandidates(snapshot.files),

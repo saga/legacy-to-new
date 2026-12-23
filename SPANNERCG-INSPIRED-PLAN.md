@@ -41,7 +41,7 @@
 | [x] Done | Economy 语义预分析基础 | `docs/adr/0018-deterministic-code-evidence-graph-and-economy-preanalysis.md`、相关实现 | 已有有界候选队列、证据包、结构化输出校验和独立 economy 路由。 |
 | [x] Done | 文件角色分类 | `src/discovery/file-classification.ts`、`src/discovery/scanner.ts` | 已区分 source / test / fixture / generated / configuration / resource / legacy-artifact / unknown；仅 Fixture 与生成代码提供排除建议。 |
 | [~] Partial | 调用关系绑定 | `src/discovery/entity-graph.ts`、`src/semantic/graph.ts` | 已保守绑定部分唯一目标；复杂导入别名、重载、函数指针、虚派发、动态注册、跨程序调用仍有缺口。 |
-| [~] Partial | 编译器 / LSP 精确关系 | `src/semantic/graph.ts`、`cpp-semantic` 命令 | 已有外部证据导入及 C++ Clang 前端入口，但尚未形成统一的原生 SCIP 适配和覆盖分区策略。 |
+| [~] Partial | 编译器 / LSP 精确关系 | `src/semantic/graph.ts`、`src/semantic/scip-adapter.ts`、`cpp-semantic` 命令 | 已有 SCIP JSON、revision 门禁、covered-file authority 和 Clang C++ 虚调用候选；真实多语言索引语料与跨工具链精度仍待验证。 |
 | [~] Partial | Agent 友好的图探索 | `graph neighbors / impact / path` CLI | 已有基础查询命令，但尚无一次请求即可聚合源码、调用路径、依赖和影响范围的统一 Explore 接口。 |
 | [~] Partial | 证据新鲜度 | Shard fingerprint、Artifact Manifest、审批失效机制 | 已有上游变化失效与审批保护；尚需将图索引 revision、新鲜度及查询期间的源码漂移明确反馈给 Explore 使用者。 |
 
@@ -71,14 +71,14 @@
 目标：吸收 SpannerCG 的 SCIP Overlay 分工，复用当前 SemanticGraph / CodeEvidenceGraph，不复制其数据库和图存储实现。
 
 - [x] B-01：新增 `src/semantic/scip-adapter.ts`，将 SCIP JSON 导出映射到现有 SemanticGraph 导入边契约。
-- [~] B-02：保留 SCIP producer、可选 revision 和来源 artifact；尚未将索引 revision 与当前 Git commit 强制比对。
+- [x] B-02：保留 SCIP producer、revision 和来源 artifact；导入时与当前 Git HEAD 比对，不匹配则拒绝索引关系，revision 缺失或 Git 不可用时不授予 authority。
 - [x] B-03：Adapter 统计 documents、coveredFiles、coveredPaths、occurrences、boundReferences 和 unresolvedReferences；覆盖路径写入 SemanticGraph Coverage Ledger。
-- [~] B-04：SCIP 关系作为独立 compiler 证据进入 SemanticGraph；现有 EntityGraph 的 inferred 边仍保留，尚未实现 covered-file authority partition。
+- [x] B-04：SCIP 关系作为独立 compiler 证据进入 SemanticGraph；revision 一致的 coveredPaths 启用文件级 authority，并抑制同文件较弱的语法 / 模式调用与引用猜测。
 - [x] B-05：仅在 SCIP 文档覆盖且目标定义唯一时建立关系；未覆盖、无定义和多定义保留缺口。
 - [~] B-06：Adapter 与 TypeScript 样例测试通过结构契约；尚未在真实 Java / Python / Go / Rust 编译器索引语料上做覆盖验收。
-- [~] B-07：已把现有 Clang AST 报告的继承和成员声明接入 SemanticGraph；尚未完成与 SCIP 的跨工具链精度和编译变体对照。
+- [~] B-07：Clang AST 的继承、成员声明和 virtual 调用点已接入 SemanticGraph；可收集报告内的 override 候选并保留多目标歧义，尚未完成 SCIP 跨工具链精度、模板和多编译变体对照。
 - [x] B-08：COBOL 不假定存在可直接使用的 SCIP 编译器索引；继续使用专用 Tree-sitter、Copybook / 编译清单 / 编译器诊断和主机运行证据。
-- [~] B-09：已有 SCIP 成功导入、缺失定义、重复文档、非法路径、多重定义及 SemanticGraph 集成测试；源码 revision 不一致与完整有/无 SCIP 文件对照仍待补齐。
+- [x] B-09：已有 SCIP 成功导入、缺失定义、重复文档、非法路径、多重定义、revision 匹配 / 不匹配 / 缺失以及有 / 无 SCIP 的 covered-file 对照测试。
 - [x] B-10：已更新第三方 Notices 与语义证据文档；本次只消费公开 SCIP JSON 格式和项目自有 Clang 报告，没有复制 SpannerCG 源码或增加第三方运行时依赖。
 
 验收条件：
@@ -94,10 +94,10 @@
 - [~] C-01：已将函数指针 / 回调候选解析隔离到独立 `dynamic-resolution.ts`；尚未抽象为可注册的多 Resolver 插件接口。
 - [~] C-02：已支持 C/C++ 文件内函数指针初始化 / 赋值的候选绑定；尚未覆盖跨函数别名与复杂控制流。
 - [x] C-03：已识别 C/C++ 文件内函数指针唯一赋值与间接调用，并保留 medium-confidence inferred 候选及歧义状态。
-- [~] C-04：Clang 报告已保留基类和 virtual / pure 成员声明；尚未解析虚调用点到可能 override 集合，也未处理模板实例化的完整目标绑定。
+- [~] C-04：Clang 报告已保留基类、virtual / pure 成员声明和 virtual 调用点，并生成报告内可见的 override 候选集合；模板实例化、跨翻译单元层次与运行时对象类型解析仍未完成。
 - [ ] C-05：解析导入别名、重新导出、命名空间、模块可见性和重载消歧；保留候选目标集合。
 - [~] C-06：已识别常见事件监听、订阅和 Promise 回调注册候选；尚未建立框架版本适配矩阵。
-- [~] C-07：已有静态 CALL literal、PERFORM 段落及动态 CALL unresolved 线索；跨程序参数 / 返回值、CALL identifier 的值流和 COPY REPLACING 仍待实现。
+- [~] C-07：除静态 CALL literal、PERFORM 段落和 unresolved 线索外，已支持 CALL identifier 绑定到调用前同文件唯一 MOVE 字面量；分支 / 复杂表达式、跨程序参数 / 返回值传播和 COPY REPLACING 仍待实现。
 - [~] C-08：已有 COBOL PERFORM、CICS、IMS 与 JCL JOB / EXEC / PROC 等关系线索；调度入口、PROC 展开和跨系统执行链仍不完整。
 - [ ] C-09：所有 Resolver 结果保留来源、算法版本、源码位置、候选目标、置信度和 resolution；禁止隐式升级为 runtime observed。
 - [x] C-10：新增动态关系固定夹具和 precision / recall / F1 度量；未覆盖的动态分派仍显式保留 unresolved。
@@ -206,9 +206,9 @@ F Evaluation：贯穿 A—E
 - [x] 已确认不重复建设现有 Scanner、图模型、覆盖率账本、分片缓存和 Economy Pre-analysis。
 - [x] 已建立本计划并区分 Done、Partial、Open。
 - [x] 阶段 A（P0）：Repository Census 文件角色分类、覆盖账本和固定测试已实现。
-- [~] 阶段 B（P1）：SCIP JSON 和 Clang AST 适配已接入 SemanticGraph；真实多语言语料、source revision 一致性及 covered-file authority partition 仍待完成。
-- [~] 阶段 C（P1）：局部函数指针和常见回调候选已实现；虚派发、跨单元别名、宏/模板及 COBOL 专项动态解析仍待完成。
+- [~] 阶段 B（P1）：SCIP JSON revision 门禁与 covered-file authority 已实现；Clang 继承 / 成员 / virtual override 候选已接入；真实 Java / Python / Go / Rust 语料及跨工具链准确率仍待验证。
+- [~] 阶段 C（P1）：局部函数指针、常见回调、Clang 静态 virtual override 候选和 COBOL 唯一 MOVE 字面量 CALL 解析已实现；跨单元别名、运行时派发、宏 / 模板及 COBOL 复杂数据流仍待完成。
 - [~] 阶段 F（P1）：固定夹具关系质量度量和耗时/RSS 脚本已实现；真实大型仓库、模型成本 A/B 和 Agent 使用数据仍待完成。
 - [ ] 阶段 D—E 及其余阶段 B/C/F 未完成任务。
 
-**状态口径：** 本文件的 [x] 表示已有代码实现且具备针对性测试或可复现夹具；[~] 表示有局部实现但覆盖或真实语料验证仍不足；[ ] 表示未实现。SCIP JSON 导入不等同于原始 Protobuf `.scip` 读取；静态动态关系候选不等同于运行时事实。
+**状态口径：** 本文件的 [x] 表示已有代码实现且具备针对性测试或可复现夹具；[~] 表示有局部实现但覆盖或真实语料验证仍不足；[ ] 表示未实现。SCIP JSON 导入不等同于原始 Protobuf `.scip` 读取；revision 缺失时不会取得 authority；Clang virtual override 与 COBOL 动态 CALL 都只输出静态候选，不等同于运行时事实。

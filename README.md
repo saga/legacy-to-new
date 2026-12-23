@@ -74,13 +74,15 @@ COBOL / Copybook 已接入项目自有 Tree-sitter WASM 语法（语法源码为
 对支持 SCIP 的语言，可将官方 SCIP CLI 导出 JSON 放入 `.legacy-modernization/semantic-evidence/scip.json`：
 
 ```bash
-scip print --json index.scip > .legacy-modernization/semantic-evidence/scip.json
+mkdir -p .legacy-modernization/semantic-evidence
+GIT_REVISION="$(git rev-parse HEAD)"
+scip print --json index.scip | GIT_REVISION="$GIT_REVISION" node --input-type=module -e 'let input = ""; for await (const chunk of process.stdin) input += chunk; const index = JSON.parse(input); index.revision = process.env.GIT_REVISION; process.stdout.write(JSON.stringify(index) + String.fromCharCode(10));' > .legacy-modernization/semantic-evidence/scip.json
 npm run dev -- semantic /path/to/repository
 ```
 
-适配器只读取 JSON 导出，不读取原始 Protobuf `.scip`；仅在仓库内存在唯一目标定义时生成 compiler 关系，未覆盖、外部符号和歧义目标保留为 unresolved。
+适配器只读取 JSON 导出，不读取原始 Protobuf `.scip`；仅在仓库内存在唯一目标定义时生成 compiler 关系，未覆盖、外部符号和歧义目标保留为 unresolved。只有 SCIP revision 与当前 Git HEAD 可验证一致时，覆盖文件才取得调用 / 符号引用关系的 authority，并抑制同文件较弱的语法 / 模式猜测；revision 不一致时拒绝导入索引关系，revision 缺失或仓库 revision 不可用时只作附加证据、不取得 authority。
 
-C++ 项目可先运行 `npm run dev -- cpp-semantic <仓库路径> <翻译单元.cpp...>`，再运行 `semantic`。Clang AST 报告中的继承和成员声明会作为 compiler 证据进入 SemanticGraph；这不等于完整虚函数派发或跨翻译单元调用图。
+C++ 项目可先运行 `npm run dev -- cpp-semantic <仓库路径> <翻译单元.cpp...>`，再运行 `semantic`。Clang AST 报告中的继承和成员声明会作为 compiler 证据进入 SemanticGraph；对可绑定到 virtual 方法声明的调用点，工具会按当前报告中的类层次输出可能的 override 候选集合，使用 medium confidence，并在多候选时保留歧义。这仍不证明运行时对象类型、实际派发目标或跨翻译单元完整调用图。
 
 运行固定夹具的关系 precision / recall / F1、耗时和 RSS 评估：
 
@@ -106,7 +108,7 @@ npm run evaluate:analysis
 
 ## 统一代码证据图与 Economy 预分析
 
-`shard` 会在 EntityGraph 与可选 SemanticGraph 之上生成项目内 CodeEvidenceGraph，支持节点/路径索引、受限邻居和最短路径查询。语法调用点会尝试做保守绑定：同文件、词法作用域唯一目标可以标记为 resolved；直接导入文件中的唯一名称匹配只标记为 inferred；多候选为 ambiguous；无法确认的保留 unresolved。C/C++ 双引号 include 会按包含文件目录查找；扫描器识别 `.c/.cc/.cpp/.cxx/.C`、`.h/.hh/.hpp/.hxx/.H`、`.ipp/.tpp/.inl` 和 `.cppm/.ixx`。系统头文件、宏、跨函数指针别名和虚派发仍需要编译器或更强证据；当前对文件内唯一函数指针赋值和常见回调注册只生成带置信度的静态候选。
+`shard` 会在 EntityGraph 与可选 SemanticGraph 之上生成项目内 CodeEvidenceGraph，支持节点/路径索引、受限邻居和最短路径查询。语法调用点会尝试做保守绑定：同文件、词法作用域唯一目标可以标记为 resolved；直接导入文件中的唯一名称匹配只标记为 inferred；多候选为 ambiguous；无法确认的保留 unresolved。C/C++ 双引号 include 会按包含文件目录查找；扫描器识别 `.c/.cc/.cpp/.cxx/.C`、`.h/.hh/.hpp/.hxx/.H`、`.ipp/.tpp/.inl` 和 `.cppm/.ixx`。系统头文件、宏、跨函数指针别名和虚派发仍需要编译器或更强证据；当前对文件内唯一函数指针赋值和常见回调注册只生成带置信度的静态候选。COBOL `CALL identifier` 也会尝试绑定调用点之前同文件唯一的 `MOVE` 字面量赋值；多个候选、未声明字段或未知数据来源继续 unresolved。
 
 每次 `shard` 都会生成 `coverage-ledger.json`，记录文件 inventory、AST 每文件状态、EntityGraph 关系解析状态、排除/截断原因及当前语义缺口；`semantic` 执行后会在同一账本上追加 SemanticGraph 覆盖信息。可通过 `npm run dev -- coverage <仓库>` 查看摘要，追加 `--files` 可查看逐文件状态。静态分析会把 unresolved、ambiguous、inferred 和语法调用点整理成有界 evidence packets。只有 `.legacy-modernization/agent-routing.json` 或相应 `<PROVIDER>_MODEL_ECONOMY` 明确配置低成本模型后，Business 阶段才会调用 Economy 预分析；未配置时不会自动调用主模型。模型结果只能作为待复核候选，不能自动确认业务事实。详见 [ADR-0018](docs/adr/0018-deterministic-code-evidence-graph-and-economy-preanalysis.md) 和 [静态分析 Action List](docs/static-analysis-graph-action-list.md)。
 

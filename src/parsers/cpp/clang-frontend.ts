@@ -27,6 +27,15 @@ export const CppClangDeclarationSchema = z.object({
 });
 export type CppClangDeclaration = z.infer<typeof CppClangDeclarationSchema>;
 
+export const CppClangVirtualCallSchema = z.object({
+  method: z.string(),
+  receiverType: z.string(),
+  signature: z.string().optional(),
+  caller: z.string().optional(),
+  line: z.number().int().nonnegative().optional(),
+});
+export type CppClangVirtualCall = z.infer<typeof CppClangVirtualCallSchema>;
+
 export const CppClangSemanticFileSchema = z.object({
   sourcePath: z.string(),
   compiler: z.string(),
@@ -38,6 +47,7 @@ export const CppClangSemanticFileSchema = z.object({
   status: z.enum(["passed", "failed"]),
   diagnostics: z.string(),
   declarations: z.array(CppClangDeclarationSchema),
+  virtualCalls: z.array(CppClangVirtualCallSchema).default([]),
   features: z.record(z.string(), z.number().int().nonnegative()),
   unsupportedFeatures: z.array(z.string()),
 });
@@ -183,6 +193,89 @@ function summarizeDeclarations(nodes: Record<string, unknown>[]): CppClangDeclar
   return result;
 }
 
+function findDescendantKind(root: Record<string, unknown>, kind: string): Record<string, unknown> | undefined {
+  const pending: unknown[] = [root];
+  while (pending.length) {
+    const value = pending.pop();
+    if (!value || typeof value !== "object") continue;
+    const node = value as Record<string, unknown>;
+    if (node.kind === kind) return node;
+    if (Array.isArray(node.inner)) pending.push(...node.inner);
+  }
+  return undefined;
+}
+
+function summarizeVirtualCalls(root: unknown): CppClangVirtualCall[] {
+  const nodes = visitAst(root);
+  const virtualMethods = new Map<string, { name: string; signature?: string }>();
+  for (const node of nodes) {
+    if (node.kind !== "CXXMethodDecl" ||
+        (node.virtual !== true && node.virtualAsWritten !== true) ||
+        typeof node.id !== "string" || typeof node.name !== "string") continue;
+    const signature = typeOf(node);
+    virtualMethods.set(node.id, { name: node.name, ...(signature ? { signature } : {}) });
+  }
+
+  const calls: CppClangVirtualCall[] = [];
+  const pending: Array<{ value: unknown; className?: string; caller?: string }> = [{ value: root }];
+  const seen = new Set<string>();
+  while (pending.length) {
+    const current = pending.pop()!;
+    if (!current.value || typeof current.value !== "object") continue;
+    const node = current.value as Record<string, unknown>;
+    let className = current.className;
+    let caller = current.caller;
+    if (["CXXRecordDecl", "RecordDecl", "ClassTemplateSpecializationDecl"].includes(String(node.kind)) &&
+        typeof node.name === "string" && node.name.trim()) {
+      className = className ? className + "::" + node.name : node.name;
+    }
+    if (["FunctionDecl", "CXXMethodDecl", "CXXConstructorDecl", "CXXDestructorDecl",
+      "CXXConversionDecl", "CXXDeductionGuideDecl"].includes(String(node.kind)) &&
+        typeof node.name === "string" && node.name.trim()) {
+      caller = className ? className + "::" + node.name : node.name;
+    }
+
+    if (node.kind === "CXXMemberCallExpr") {
+      // 只检查被调用对象表达式，不扫描参数中的嵌套调用，避免错配 MemberExpr。
+      const calleeExpression = directChildren(node)[0];
+      const member = calleeExpression ? findDescendantKind(calleeExpression, "MemberExpr") : undefined;
+      const declarationId = member?.referencedMemberDecl;
+      const virtualMethod = typeof declarationId === "string" ? virtualMethods.get(declarationId) : undefined;
+      const receiver = member ? directChildren(member)[0] : undefined;
+      const receiverType = receiver ? typeOf(receiver) : undefined;
+      const line = lineOf(node) ?? (member ? lineOf(member) : undefined);
+      if (member && virtualMethod && typeof member.name === "string" &&
+          receiverType && receiverType.trim() && line !== undefined) {
+        const signature = virtualMethod.signature;
+        const candidate: CppClangVirtualCall = {
+          method: virtualMethod.name,
+          receiverType: receiverType.trim(),
+          ...(signature ? { signature } : {}),
+          ...(caller ? { caller } : {}),
+          line,
+        };
+        const key = [candidate.method, candidate.receiverType, candidate.signature ?? "",
+          candidate.caller ?? "", candidate.line].join(":");
+        if (!seen.has(key)) {
+          seen.add(key);
+          calls.push(candidate);
+        }
+      }
+    }
+
+    if (Array.isArray(node.inner)) {
+      for (let index = node.inner.length - 1; index >= 0; index -= 1) {
+        pending.push({ value: node.inner[index], className, caller });
+      }
+    }
+  }
+
+  return calls.sort((left, right) =>
+    (left.line ?? 0) - (right.line ?? 0) ||
+    left.method.localeCompare(right.method) ||
+    left.receiverType.localeCompare(right.receiverType));
+}
+
 function analyzeFeatures(nodes: Record<string, unknown>[]): {
   features: Record<string, number>;
   unsupportedFeatures: string[];
@@ -253,7 +346,7 @@ function fingerprint(command: CompilationCommand): string {
   return createHash("sha256").update(JSON.stringify(command.arguments)).digest("hex");
 }
 
-function analyzeAstOutput(stdout: string): { declarations: CppClangDeclaration[]; features: Record<string, number>; unsupportedFeatures: string[] } {
+function analyzeAstOutput(stdout: string): { declarations: CppClangDeclaration[]; virtualCalls: CppClangVirtualCall[]; features: Record<string, number>; unsupportedFeatures: string[] } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(stdout.replace(/^\uFEFF/, "")) as unknown;
@@ -264,6 +357,7 @@ function analyzeAstOutput(stdout: string): { declarations: CppClangDeclaration[]
   const analysis = analyzeFeatures(nodes);
   return {
     declarations: summarizeDeclarations(nodes),
+    virtualCalls: summarizeVirtualCalls(parsed),
     features: analysis.features,
     unsupportedFeatures: analysis.unsupportedFeatures,
   };
@@ -303,6 +397,7 @@ export async function analyzeCppWithClang(
       [result.stderr, result.errorMessage].filter(Boolean).join("\n").slice(0, 20_000),
     );
     let declarations: CppClangDeclaration[] = [];
+    let virtualCalls: CppClangVirtualCall[] = [];
     let features: Record<string, number> = {};
     let unsupportedFeatures: string[] = [];
     let status: "passed" | "failed" = result.exitCode === 0 ? "passed" : "failed";
@@ -310,6 +405,7 @@ export async function analyzeCppWithClang(
       try {
         const analysis = analyzeAstOutput(result.stdout);
         declarations = analysis.declarations;
+        virtualCalls = analysis.virtualCalls;
         features = analysis.features;
         unsupportedFeatures = analysis.unsupportedFeatures;
       } catch (error) {
@@ -325,7 +421,7 @@ export async function analyzeCppWithClang(
           exitCode: result.exitCode || 1,
           status,
           diagnostics: [diagnostics, detail].filter(Boolean).join("\n").slice(0, 20_000),
-          declarations, features, unsupportedFeatures,
+          declarations, virtualCalls, features, unsupportedFeatures,
         }));
         continue;
       }
@@ -342,7 +438,7 @@ export async function analyzeCppWithClang(
       exitCode: result.exitCode,
       status,
       diagnostics: diagnostics || (status === "failed" ? "Clang 未返回 AST JSON。" : ""),
-      declarations, features, unsupportedFeatures,
+      declarations, virtualCalls, features, unsupportedFeatures,
     }));
   }
 
@@ -358,7 +454,8 @@ export async function analyzeCppWithClang(
     limitations: [
       "本报告来自 Clang AST JSON 和编译命令，不执行目标程序，也不证明业务行为等价。",
       "AST JSON 的宏展开位置仅作为线索；完整宏定义、条件编译分支和预处理来源映射仍需专门的预处理记录器。",
-      "模板、指针、引用、虚派发和对象生命周期当前只形成语义证据与阻断线索，不能视为目标语言已支持。",
+      "虚调用点仅生成可能的 override 候选集合；静态接收者类型和 Clang AST 不足以证明运行时对象类型及实际派发目标。",
+      "模板、指针、引用和对象生命周期当前只形成语义证据与阻断线索，不能视为目标语言已支持。",
       "同一翻译单元存在多个编译变体时，必须显式选择 command-index；不同宏定义可能改变程序语义。",
       "本工具拒绝插件参数和响应文件；如工程依赖这些编译选项，须人工审阅后再建立受控兼容策略。",
       "特征计数来自完整翻译单元 AST，可能包含头文件与模板实例化内容；不能直接解释为主源文件自身的定义数量。",

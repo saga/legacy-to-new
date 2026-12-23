@@ -87,3 +87,42 @@ test("Clang 命令拒绝插件和响应文件，不执行编译数据库中的 S
     ...base, arguments: ["g++", "-mllvm", "-load=malicious.so", "/repo/a.cpp"],
   }), /-mllvm 加载 LLVM 插件/);
 });
+
+
+test("Clang AST 识别 virtual 方法调用点并保留接收者静态类型", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-clang-virtual-call-"));
+  try {
+    await writeFile(join(root, "sample.cpp"), "void invoke(Base *value) { value->run(); }\n");
+    await writeFile(join(root, "compile_commands.json"), JSON.stringify([{
+      directory: root, file: "sample.cpp", arguments: ["clang++", "-std=c++20", "-c", "sample.cpp"],
+    }]));
+    const ast = {
+      kind: "TranslationUnitDecl",
+      inner: [
+        {
+          kind: "CXXRecordDecl", name: "Base", tagUsed: "class", completeDefinition: true,
+          inner: [{ kind: "CXXMethodDecl", id: "0x100", name: "run", virtual: true, pure: true,
+            type: { qualType: "void ()" } }],
+        },
+        {
+          kind: "FunctionDecl", name: "invoke",
+          inner: [{
+            kind: "CXXMemberCallExpr", loc: { line: 1 },
+            inner: [{
+              kind: "MemberExpr", name: "run", referencedMemberDecl: "0x100",
+              inner: [{ kind: "ImplicitCastExpr", type: { qualType: "Base *" }, inner: [] }],
+            }],
+          }],
+        },
+      ],
+    };
+    const report = await analyzeCppWithClang(root, ["sample.cpp"], {
+      runCommand: async () => ({ exitCode: 0, stdout: JSON.stringify(ast), stderr: "" }),
+    });
+    assert.deepEqual(report.files[0]?.virtualCalls, [{
+      method: "run", receiverType: "Base *", signature: "void ()", caller: "invoke", line: 1,
+    }]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
