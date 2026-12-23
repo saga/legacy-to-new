@@ -72,11 +72,32 @@ function resolveRelativeImport(fromPath: string, specifier: string, paths: Set<s
   return undefined;
 }
 
-function resolvePythonImport(specifier: string, paths: Set<string>): string | undefined {
-  // 当前按仓库根目录解析绝对模块路径；相对点导入交由后续 package 解析阶段处理。
-  if (!specifier || specifier.startsWith(".")) return undefined;
-  const candidate = specifier.split(".").join("/");
-  for (const resolved of [candidate + ".py", candidate + "/__init__.py"]) {
+function resolvePythonImport(fromPath: string, specifier: string, paths: Set<string>): string | undefined {
+  if (!specifier) return undefined;
+
+  const relativeImport = /^(\\.+)(.*)$/.exec(specifier);
+  let candidate: string;
+  if (relativeImport) {
+    const dotCount = relativeImport[1]!.length;
+    const moduleSuffix = relativeImport[2] ?? "";
+    // from . import name 的目标可能是包属性或子模块，必须读取 __init__.py 语义后才能安全绑定。
+    if (!moduleSuffix) return undefined;
+
+    let baseDirectory = posix.dirname(fromPath);
+    for (let level = 0; level < dotCount; level += 1) {
+      if (!paths.has(posix.join(baseDirectory, "__init__.py"))) return undefined;
+      if (level < dotCount - 1) baseDirectory = posix.dirname(baseDirectory);
+    }
+    candidate = posix.normalize(posix.join(baseDirectory, moduleSuffix.split(".").join("/")));
+  } else {
+    // 绝对导入按仓库根目录映射；不推断 sys.path、安装包或运行时路径配置。
+    candidate = specifier.split(".").join("/");
+  }
+
+  if (candidate === "." || candidate === ".." || candidate.startsWith("../") || candidate.startsWith("/")) {
+    return undefined;
+  }
+  for (const resolved of [candidate + ".py", candidate + ".pyi", posix.join(candidate, "__init__.py")]) {
     if (paths.has(resolved)) return resolved;
   }
   return undefined;
@@ -462,7 +483,7 @@ export function buildEntityGraph(snapshot: DiscoverySnapshot, ast: AstSnapshot, 
         : isQuotedInclude
           ? resolveQuotedInclude(parsed.path, item.specifier, paths)
           : parsed.language === "python"
-            ? resolvePythonImport(item.specifier, paths)
+            ? resolvePythonImport(parsed.path, item.specifier, paths)
             : resolveRelativeImport(parsed.path, item.specifier, paths);
       if (resolvedPath) {
         const targetId = ensureFileEntity(resolvedPath);

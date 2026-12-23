@@ -421,3 +421,80 @@ test("Python from-import alias 与模块 namespace alias 按仓库公开符号�
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("Python 包相对导入按点数解析，并拒绝没有包上下文的导入", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-python-relative-imports-"));
+  try {
+    await mkdir(join(root, "pkg", "sub"), { recursive: true });
+    await mkdir(join(root, "loose"), { recursive: true });
+    await writeFile(join(root, "pkg", "__init__.py"), "");
+    await writeFile(join(root, "pkg", "sub", "__init__.py"), "");
+    await writeFile(join(root, "pkg", "sub", "utils.py"), [
+      "def normalize(value):",
+      "    return value.strip()",
+      "",
+    ].join("\n"));
+    await writeFile(join(root, "pkg", "common.py"), [
+      "def shared(value):",
+      "    return value",
+      "",
+    ].join("\n"));
+    await writeFile(join(root, "pkg", "sub", "main.py"), [
+      "from .utils import normalize as clean",
+      "from ..common import shared as pass_through",
+      "",
+      "def run(value):",
+      "    clean(value)",
+      "    pass_through(value)",
+      "",
+    ].join("\n"));
+    await writeFile(join(root, "loose", "utils.py"), [
+      "def helper(value):",
+      "    return value",
+      "",
+    ].join("\n"));
+    await writeFile(join(root, "loose", "main.py"), [
+      "from .utils import helper",
+      "",
+      "def run_loose(value):",
+      "    helper(value)",
+      "",
+    ].join("\n"));
+
+    const snapshot = await scanRepository(root);
+    const ast = await analyzeRepositoryAst(root, snapshot);
+    const mainAst = ast.files.find((file) => file.path === "pkg/sub/main.py");
+    assert.ok(mainAst);
+    assert.ok(mainAst.imports.some((item) => item.specifier === ".utils" &&
+      item.bindings?.some((binding) => binding.localName === "clean" && binding.importedName === "normalize")));
+    assert.ok(mainAst.imports.some((item) => item.specifier === "..common" &&
+      item.bindings?.some((binding) => binding.localName === "pass_through" && binding.importedName === "shared")));
+
+    const graph = buildEntityGraph(snapshot, ast);
+    const run = graph.entities.find((entity) =>
+      entity.type === "symbol" && entity.name === "run" && entity.source?.path === "pkg/sub/main.py");
+    const normalize = graph.entities.find((entity) =>
+      entity.type === "symbol" && entity.name === "normalize" && entity.source?.path === "pkg/sub/utils.py");
+    const shared = graph.entities.find((entity) =>
+      entity.type === "symbol" && entity.name === "shared" && entity.source?.path === "pkg/common.py");
+    assert.ok(run && normalize && shared);
+
+    const resolvedCalls = graph.relations.filter((relation) =>
+      relation.type === "calls" && relation.source === run.id && relation.evidence.resolution === "resolved");
+    assert.deepEqual(new Set(resolvedCalls.map((relation) => relation.target)), new Set([normalize.id, shared.id]));
+    assert.ok(resolvedCalls.every((relation) => relation.evidence.resolver?.id === "module-export-call-resolver"));
+
+    const looseImport = graph.relations.find((relation) =>
+      relation.type === "depends_on" && relation.evidence.path === "loose/main.py");
+    assert.ok(looseImport);
+    assert.equal(looseImport.evidence.resolution, "unresolved");
+    const looseRun = graph.entities.find((entity) =>
+      entity.type === "symbol" && entity.name === "run_loose" && entity.source?.path === "loose/main.py");
+    assert.ok(looseRun);
+    assert.equal(graph.relations.some((relation) =>
+      relation.type === "calls" && relation.source === looseRun.id && relation.evidence.resolution === "resolved"), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+

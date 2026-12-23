@@ -15,7 +15,7 @@ const COBOL_WASM_FILE = resolve(import.meta.dirname, "../../src/parsers/cobol/tr
 const CPP_WASM_FILE = resolve(import.meta.dirname, "../../src/parsers/cpp/tree-sitter-cpp.wasm");
 // AST extractor version and graph builder version are separate: graph-only changes must not reparse source.
 const PARSER_FINGERPRINT_BASE = "tree-sitter-wasm@2.0.5+web-tree-sitter@0.27.3:ast-extractor-v7-python-module-bindings-exports";
-const ENTITY_GRAPH_FINGERPRINT_BASE = "entity-graph-v6:module-export-visibility:python-import-bindings:namespace-alias:star-import-all:reexport-chain:overload-safe-symbol-identities";
+const ENTITY_GRAPH_FINGERPRINT_BASE = "entity-graph-v7:module-export-visibility:python-import-bindings:python-relative-imports:namespace-alias:star-import-all:reexport-chain:overload-safe-symbol-identities";
 
 async function computeParserFingerprint(): Promise<string> {
   const hash = createHash("sha256");
