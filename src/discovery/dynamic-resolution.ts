@@ -233,7 +233,7 @@ function resolveCallbackRegistrations(
   const relations: DynamicResolverOutput["relations"] = [];
   const unresolved: DynamicResolverOutput["unresolved"] = [];
   const methodPattern = methods.join("|");
-  const callbackCall = new RegExp("\\b(" + methodPattern + ")\\s*\\(([^;\\n]{1,240})\\)", "g");
+  const callbackCall = new RegExp("\\b(" + methodPattern + ")\\s*\\(([^;\\n()]{1,240})\\)", "g");
   let callback: RegExpExecArray | null;
   while ((callback = callbackCall.exec(content)) !== null) {
     const method = callback[1] ?? "";
