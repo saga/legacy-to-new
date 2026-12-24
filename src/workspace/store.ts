@@ -417,6 +417,7 @@ export async function migrateWorkspace(
     }
 
     context.workflow.version = workflow.version;
+    context.artifacts = { ...ARTIFACTS };
     context.updatedAt = at;
     tasks.updatedAt = at;
     context.status = "active";

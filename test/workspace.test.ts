@@ -168,6 +168,7 @@ test("v6 工作区迁移到 v7 时删除旧图并重置图阶段和下游审批"
     await removeArtifact(root, "workspace-state.json"); // 模拟旧版仅有 context/tasks 两个镜像文件
     const context = JSON.parse((await readArtifact(root, "context.json"))!) as Record<string, unknown>;
     (context.workflow as Record<string, unknown>).version = 2;
+    (context.artifacts as Record<string, string>).entities = "entities.json";
     await writeArtifact(root, "context.json", JSON.stringify(context, null, 2) + "\n");
 
     const taskDoc = JSON.parse((await readArtifact(root, "tasks.json"))!) as {
@@ -197,6 +198,7 @@ test("v6 工作区迁移到 v7 时删除旧图并重置图阶段和下游审批"
 
     const migrated = await migrateWorkspace(root, workflow);
     assert.equal(migrated.context.workflow.version, 7);
+    assert.equal("entities" in migrated.context.artifacts, false);
     assert.equal(await readArtifact(root, "entities.json"), undefined);
     assert.equal(await readArtifact(root, "semantic-graph.json"), undefined);
     assert.equal(await readArtifact(root, "BUSINESS_CONTEXT.md"), undefined);
