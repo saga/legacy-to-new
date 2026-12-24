@@ -160,6 +160,59 @@ test("重新分析会撤销所有下游审批并删除旧产物", async () => {
   }
 });
 
+test("v6 工作区迁移到 v7 时删除旧图并重置图阶段和下游审批", async () => {
+  const root = await mkdtemp(join(tmpdir(), "legacy-workspace-migrate-"));
+  try {
+    const workflow = await loadWorkflowSkill(resolve("."));
+    const state = await initializeWorkspace(root, workflow);
+    await removeArtifact(root, "workspace-state.json"); // 模拟旧版仅有 context/tasks 两个镜像文件
+    const context = JSON.parse((await readArtifact(root, "context.json"))!) as Record<string, unknown>;
+    (context.workflow as Record<string, unknown>).version = 2;
+    await writeArtifact(root, "context.json", JSON.stringify(context, null, 2) + "\n");
+
+    const taskDoc = JSON.parse((await readArtifact(root, "tasks.json"))!) as {
+      tasks: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+    taskDoc.tasks = taskDoc.tasks.filter((task) =>
+      task.id !== "business-reverse-engineering" && task.id !== "business-reverse-engineering-review");
+    const assessment = taskDoc.tasks.find((task) => task.id === "assessment")!;
+    assessment.dependsOn = ["preflight-review"];
+    for (const id of ["assessment", "assessment-review", "migration-planning", "migration-plan-review"]) {
+      const task = taskDoc.tasks.find((item) => item.id === id)!;
+      task.status = "done";
+    }
+    const oldGraphTask = taskDoc.tasks.find((task) => task.id === "entity-graph")!;
+    oldGraphTask.status = "done";
+    oldGraphTask.checks = [{
+      id: "entities-written", description: "旧版根级实体图已写入", required: true,
+      status: "done", evidence: [".legacy-modernization/entities.json"],
+    }];
+    await writeArtifact(root, "tasks.json", JSON.stringify(taskDoc, null, 2) + "\n");
+    await writeArtifact(root, "entities.json", JSON.stringify({ schemaVersion: 1, entities: [], relations: [] }) + "\n");
+    await writeArtifact(root, "semantic-graph.json", "{}\n");
+    await writeArtifact(root, "ASSESSMENT.md", "# 老评估\n");
+    await writeArtifact(root, "MODERNIZATION_BRIEF.md", "# 老计划\n");
+
+    const migrated = await migrateWorkspace(root, workflow);
+    assert.equal(migrated.context.workflow.version, 7);
+    assert.equal(await readArtifact(root, "entities.json"), undefined);
+    assert.equal(await readArtifact(root, "semantic-graph.json"), undefined);
+    const graphTask = migrated.tasks.tasks.find((task) => task.id === "entity-graph");
+    assert.equal(graphTask?.status, "pending");
+    assert.equal(graphTask?.checks.some((check) => check.id === "entities-written"), false);
+    assert.equal(migrated.tasks.tasks.find((task) => task.id === "business-reverse-engineering")?.enabled, true);
+    assert.equal(migrated.tasks.tasks.find((task) => task.id === "business-reverse-engineering-review")?.status, "pending");
+    for (const id of ["assessment", "assessment-review", "migration-planning", "migration-plan-review"]) {
+      assert.equal(migrated.tasks.tasks.find((task) => task.id === id)?.status, "pending");
+    }
+    assert.equal(await readArtifact(root, "ASSESSMENT.md"), undefined);
+    assert.equal(await readArtifact(root, "MODERNIZATION_BRIEF.md"), undefined);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("stale workspace snapshots cannot claim or submit another executor's task", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-workspace-lease-"));
   try {
