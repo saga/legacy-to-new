@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { scanRepository } from "../src/discovery/scanner.js";
-import { runShardedAnalysis, runWithConcurrency } from "../src/discovery/shards.js";
+import { loadShardedEntityGraph, runShardedAnalysis, runWithConcurrency } from "../src/discovery/shards.js";
 
 test("主机仓库无 AST 分片时仍记录未解析源码覆盖信息", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-mainframe-shards-"));
@@ -20,6 +20,8 @@ test("主机仓库无 AST 分片时仍记录未解析源码覆盖信息", async 
 
     const snapshot = await scanRepository(root);
     const result = await runShardedAnalysis(root, snapshot, { maxFilesPerShard: 10, concurrency: 1 });
+    assert.equal(existsSync(join(root, ".legacy-modernization", "entities.json")), false);
+    assert.ok(existsSync(join(root, ".legacy-modernization", "code-evidence-graph.json")));
     const hasCobolGrammar = existsSync(join(process.cwd(), "src/parsers/cobol/tree-sitter-cobol.wasm"));
     const coverage = result.portfolio.coverage as {
       inventoryFiles: number;
@@ -70,6 +72,14 @@ test("shard analysis checkpoints each module and incrementally rebuilds only cha
     assert.equal(first.rebuiltShards, 2);
     assert.equal(first.ast.parsedFiles, 2);
     assert.ok((first.portfolio.crossShardDependencies as unknown[]).length > 0);
+    assert.equal(existsSync(join(root, ".legacy-modernization", "entities.json")), false);
+    assert.ok(existsSync(join(root, ".legacy-modernization", "code-evidence-graph.json")));
+    for (const shard of first.manifest.shards) {
+      assert.ok(existsSync(join(root, ".legacy-modernization", "shards", shard.id, "entities.json")));
+    }
+    const reloaded = await loadShardedEntityGraph(root, firstSnapshot);
+    assert.ok(reloaded);
+    assert.equal(reloaded.stats.relations, first.entities.stats.relations);
 
     const second = await runShardedAnalysis(root, firstSnapshot, { maxFilesPerShard: 1, concurrency: 2 });
     assert.equal(second.cacheHits, 2);
@@ -101,6 +111,7 @@ test("损坏的分片缓存会重建，移除源码后的孤立分片目录会�
     const cachedShard = first.manifest.shards[0]!;
     const cachePath = join(root, ".legacy-modernization", "shards", cachedShard.id, "ast.json");
     await writeFile(cachePath, "{}\\n");
+    await assert.rejects(loadShardedEntityGraph(root, snapshot), /缓存校验失败/);
     const rebuilt = await runShardedAnalysis(root, snapshot, { maxFilesPerShard: 1, concurrency: 1 });
     assert.equal(rebuilt.cacheHits, 1);
     assert.equal(rebuilt.rebuiltShards, 1);

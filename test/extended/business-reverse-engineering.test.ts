@@ -267,7 +267,6 @@ async function prepareWorkspace(root: string): Promise<DiscoverySnapshot> {
   const snapshot = await makeSnapshot(root);
   await writeArtifact(root, "discovery.json", JSON.stringify(snapshot));
   await writeArtifact(root, "ast.json", JSON.stringify(makeAst()));
-  await writeArtifact(root, "entities.json", JSON.stringify(makeEntities()));
   await writeArtifact(root, "INTENT.md", "# Intent\nLegacy system renovation.\n");
   await writeArtifact(root, "PREFLIGHT.md", [
     "# Preflight",

@@ -23,7 +23,7 @@ test("部分完成的上游任务允许继续分析，但不会被标记为完�
     assert.equal(taskIsDone(state, "static-ast-analysis"), false);
     await startTask(state, "entity-graph");
     assert.ok(state.tasks.tasks.find((task) => task.id === "entity-graph")?.notes.some((note) => note.includes("上游任务存在未覆盖内容")));
-    await markCheckDone(state, "entity-graph", "entities-written", ["entities.json"]);
+    await markCheckDone(state, "entity-graph", "code-evidence-graph-written", ["code-evidence-graph.json"]);
     await completeTask(state, "entity-graph", { status: "partial", note: "继承 AST 覆盖限制。" });
     assert.equal(state.tasks.tasks.find((task) => task.id === "entity-graph")?.status, "partial");
   } finally { await rm(root, { recursive: true, force: true }); }
@@ -74,7 +74,11 @@ test("v2 工作区必须显式迁移，旧评估和计划审批失效", async ()
     await writeArtifact(root, "MODERNIZATION_BRIEF.md", "# 老计划\n");
 
     const migrated = await migrateWorkspace(root, workflow);
-    assert.equal(migrated.context.workflow.version, 6);
+    assert.equal(migrated.context.workflow.version, 7);
+    assert.equal(await readArtifact(root, "entities.json"), undefined);
+    const graphTask = migrated.tasks.tasks.find((task) => task.id === "entity-graph");
+    assert.equal(graphTask?.status, "pending");
+    assert.equal(graphTask?.checks.some((check) => check.id === "entities-written"), false);
     assert.equal(migrated.tasks.tasks.find((task) => task.id === "business-reverse-engineering")?.enabled, true);
     assert.equal(migrated.tasks.tasks.find((task) => task.id === "business-reverse-engineering-review")?.status, "pending");
     for (const id of ["assessment", "assessment-review", "migration-planning", "migration-plan-review"]) {

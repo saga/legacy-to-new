@@ -270,7 +270,6 @@ async function prepareWorkspace(root: string): Promise<DiscoverySnapshot> {
   const snapshot = await makeSnapshot(root);
   await writeArtifact(root, "discovery.json", JSON.stringify(snapshot));
   await writeArtifact(root, "ast.json", JSON.stringify(makeAst()));
-  await writeArtifact(root, "entities.json", JSON.stringify(makeEntities()));
   await writeArtifact(root, "code-evidence-graph.json", JSON.stringify(buildCodeEvidenceGraph(makeEntities())));
   await writeArtifact(root, "INTENT.md", "# Intent\nLegacy system renovation.\n");
   await writeArtifact(root, "PREFLIGHT.md", [
@@ -441,7 +440,6 @@ test("函数范围内的统一证据图变化会使对应单元失效", async ()
 
     const firstEntities = makeGraph("paragraph CALCULATE-INTEREST");
     const firstGraph = buildCodeEvidenceGraph(firstEntities);
-    await writeArtifact(root, "entities.json", JSON.stringify(firstEntities));
     await writeArtifact(root, "code-evidence-graph.json", JSON.stringify(firstGraph));
     const first = await createBusinessReverseEngineeringArtifacts(
       root, snapshot, makeAst(), provider, config,
@@ -450,7 +448,6 @@ test("函数范围内的统一证据图变化会使对应单元失效", async ()
 
     const secondEntities = makeGraph("paragraph CALCULATE-INTEREST; compiler evidence updated");
     const secondGraph = buildCodeEvidenceGraph(secondEntities);
-    await writeArtifact(root, "entities.json", JSON.stringify(secondEntities));
     await writeArtifact(root, "code-evidence-graph.json", JSON.stringify(secondGraph));
     const second = await createBusinessReverseEngineeringArtifacts(
       root, snapshot, makeAst(), provider, config,
@@ -593,7 +590,6 @@ test("函数级 GraphEvidence 使用行范围索引且保留跨函数父级实�
       },
     };
     await writeArtifact(root, "ast.json", JSON.stringify(ast));
-    await writeArtifact(root, "entities.json", JSON.stringify(entities));
     await writeArtifact(root, "semantic-graph.json", JSON.stringify(semanticGraph));
     const codeEvidenceGraph = buildCodeEvidenceGraph(entities, semanticGraph);
     await writeArtifact(root, "code-evidence-graph.json", JSON.stringify(codeEvidenceGraph));
@@ -655,7 +651,6 @@ test("Business Function 达到单元安全上限时在创建后续源码单元�
     }));
     await writeArtifact(root, "ast.json", JSON.stringify(ast));
     const entities = makeEntities();
-    await writeArtifact(root, "entities.json", JSON.stringify(entities));
 
     const batchSizes: number[] = [];
     const functionCalls: string[] = [];

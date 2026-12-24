@@ -7,7 +7,7 @@ import { loadWorkflowSkill } from "../src/skills/loader.js";
 import { approveTask, completeTask, initializeWorkspace, invalidateTasksFrom, loadWorkspace, markCheckDone, migrateWorkspace, resetInProgressTasks, startTask, taskIsDone, writeWorkspaceArtifact } from "../src/workspace/store.js";
 import { readArtifact, writeArtifact, removeArtifact } from "../src/storage/artifacts.js";
 
-test("working folder has context, dependency-aware tasks, and an entity graph", async () => {
+test("working folder initializes without a persisted EntityGraph", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-workspace-"));
   try {
     const workflow = await loadWorkflowSkill(resolve("."));
@@ -26,9 +26,9 @@ test("working folder has context, dependency-aware tasks, and an entity graph", 
     const routing = JSON.parse((await readArtifact(root, "agent-routing.json"))!);
     assert.equal(routing.defaultProfile, "balanced");
     assert.equal(routing.agents["assessment.synthesis"], "strong");
-    const emptyGraph = JSON.parse((await readArtifact(root, "entities.json"))!);
-    assert.deepEqual(emptyGraph.entities, []);
-    assert.deepEqual(emptyGraph.relations, []);
+    assert.equal(await readArtifact(root, "entities.json"), undefined);
+    assert.equal(await readArtifact(root, "code-evidence-graph.json"), undefined);
+    assert.equal(state.tasks.tasks.find((task) => task.id === "workspace-init")?.checks.some((check) => check.id === "entities-created"), false);
     assert.ok(await readArtifact(root, "context.json"));
 
     await assert.rejects(startTask(state, "static-ast-analysis"), /尚未满足依赖：repository-discovery/);
@@ -64,7 +64,7 @@ test("human approval is a separate required task and disabled execution stays bl
     await markCheckDone(state, "static-ast-analysis", "parser-coverage-recorded", ["ast.json"]);
     await completeTask(state, "static-ast-analysis");
     await startTask(state, "entity-graph");
-    await markCheckDone(state, "entity-graph", "entities-written", ["entities.json"]);
+    await markCheckDone(state, "entity-graph", "code-evidence-graph-written", ["code-evidence-graph.json"]);
     await completeTask(state, "entity-graph");
     await assert.rejects(startTask(state, "business-reverse-engineering"), /尚未满足依赖：preflight-review/);
     await approveTask(state, "preflight-review", "PREFLIGHT.md manually completed and approved");
@@ -113,7 +113,7 @@ test("重新分析会撤销所有下游审批并删除旧产物", async () => {
     await completeTask(state, "static-ast-analysis");
 
     await startTask(state, "entity-graph");
-    await markCheckDone(state, "entity-graph", "entities-written", ["entities.json"]);
+    await markCheckDone(state, "entity-graph", "code-evidence-graph-written", ["code-evidence-graph.json"]);
     await completeTask(state, "entity-graph");
 
     await writeWorkspaceArtifact(state, "ASSESSMENT.md", "# 旧评估\n");

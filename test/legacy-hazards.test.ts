@@ -82,7 +82,6 @@ test("legacy hazard audit detects macro/config branches, stale docs, maintenance
     const entities = buildEntityGraph(snapshot, ast);
     await writeArtifact(root, "discovery.json", JSON.stringify(snapshot));
     await writeArtifact(root, "ast.json", JSON.stringify(ast));
-    await writeArtifact(root, "entities.json", JSON.stringify(entities));
     const codeEvidenceGraph = buildCodeEvidenceGraph(entities);
     await writeArtifact(root, "code-evidence-graph.json", JSON.stringify(codeEvidenceGraph));
     await writeArtifact(root, "PREFLIGHT.md", "**固定源码版本（commit / tag）：** legacy-r1\n");
