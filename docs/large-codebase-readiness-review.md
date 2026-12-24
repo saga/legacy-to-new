@@ -84,7 +84,7 @@ Business Function 并发数现在跟随 agent-routing.json.maxParallelAgents（1
 
 ### P1 — Shard 能复用 AST，但全局图仍然整体重建
 
-runShardedAnalysis() 能复用 AST shard checkpoint。完成后它仍会把所有 shard AST 汇集到内存，并调用 buildEntityGraph(snapshot, mergedAst) 重建完整全局 EntityGraph。各 shard 的 entities.json checkpoint 目前用于缓存校验，但没有直接用于全局图增量合并。
+runShardedAnalysis() 会复用 AST shard checkpoint，并将各 shard 的 EntityGraph checkpoint 缓存读取、校验后通过 mergeEntityGraphs 合并为内存中的全局图；Semantic 阶段也会再次校验源码输入哈希、AST / 图缓存哈希、parser / graph / resolution fingerprint 后重组。根目录不再写入完整 `entities.json`，只持久化 CodeEvidenceGraph；分片缓存仍是内部实现细节。
 
 这意味着：
 - AST 重算量可以减少；

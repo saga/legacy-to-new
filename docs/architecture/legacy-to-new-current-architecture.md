@@ -16,7 +16,7 @@ flowchart TB
     scanner["Repository Scanner<br/>文件清点 / 排除 / 哈希前置"]
     sharder["Shard Planner<br/>目录/清单分组 + 路径哈希切片"]
     parser["Tree-sitter AST<br/>语言适配器 / 调用点 / 导入"]
-    entity["EntityGraph（内部中间模型）<br/>分片合并 / 模块绑定 / 关系解析"]
+    entity["EntityGraph（内存中间模型）<br/>非分片从 AST 构建；分片只保留校验缓存"]
     semantic["SemanticGraph（内存构建模型）<br/>COBOL/JCL、SQL、编译器/LSP/运行时证据"]
     unified["CodeEvidenceGraph（唯一持久化关系图）<br/>统一节点/边、原始来源 ID、provenance、resolution"]
     queue["Semantic Analysis Queue<br/>unresolved / ambiguous / inferred / syntactic"]
@@ -110,7 +110,7 @@ flowchart TB
 |---|---|---|---|
 | CLI / 工作流 | `src/cli.ts`、`skills/workflows/legacy-modernization/SKILL.md` | 串联阶段、校验前置条件、持有工作区写锁 | 一次一个 CLI 写入命令；不负责跨主机调度 |
 | 发现与分片 | `src/discovery/scanner.ts`、`shards.ts` | 清点、分片、增量 AST checkpoint、汇总覆盖 | 依据目录/manifest 与路径哈希切片，不是业务交易切片；C++ 扫描包含 `.cxx/.hh/.hxx/.ipp/.tpp/.inl/.cppm/.ixx` 与大写 `.C/.H` 后缀 |
-| AST / EntityGraph | `src/discovery/ast.ts`、`entity-graph.ts` | AST 保存原始语法事实；EntityGraph 是 discover/shard 到 semantic builder 的内部确定性中间模型 | 不作为业务阶段的权威关系输入；分片缓存和跨分片解析仍依赖它 |
+| AST / EntityGraph | `src/discovery/ast.ts`、`entity-graph.ts` | AST 保存原始语法事实；EntityGraph 只在内存中构建与合并，分片缓存位于 `shards/<id>/entities.json` | 不在工作区根目录落盘；缓存校验失败时要求重新运行 shard；不作为业务阶段的权威关系输入 |
 | SemanticGraph builder | `src/semantic/graph.ts` | 在内存中整合主机、SQL、编译器/LSP/运行时等证据 | SemanticGraph 不单独持久化；构建结果合并到 CodeEvidenceGraph 的 `semantic` 区域 |
 | 统一证据图 / Coverage Ledger / Economy Queue | `src/discovery/evidence-graph.ts`、`coverage-ledger.ts`、`semantic-queue.ts`、`src/modernization/semantic-preanalysis.ts` | 下游唯一关系图、覆盖账本、语义候选包和缓存 | provenance 保留原始节点/边 ID、resolver、resolution、confidence；Coverage 仍独立负责逐文件覆盖和缺口，不是图副本 |
 | Business Function | `src/modernization/business-function-extraction.ts`、`business-reverse-engineering.ts` | 预建关系索引、有界批量请求、逐单元来源校验与 checkpoint、增量业务综合 | 最多 10,000 个单元；最多 4 units/request；超长单元按行拆片但整体保持 partial；单行超限仍 skipped-large |

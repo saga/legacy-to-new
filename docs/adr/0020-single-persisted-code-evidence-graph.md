@@ -15,7 +15,7 @@
 1. `code-evidence-graph.json` 是下游唯一持久化的完整关系图，负责统一节点身份、边、原始来源 ID、provenance、resolver、resolution、confidence、候选目标及有界查询索引。
 2. CodeEvidenceGraph 的 `semantic` 区域承载 SemanticGraph 的完整补充信息：repository、生成元数据、覆盖率、统计、platforms、unresolved、COBOL findings，以及节点/边来源映射。
 3. SemanticGraph 保留为 semantic builder 的内存中间模型，不再单独持久化 `semantic-graph.json`。semantic 命令完成后，将语义证据合并进 CodeEvidenceGraph，并清理旧工作区中遗留的独立语义图文件。
-4. EntityGraph 保留为 discover/shard 内部的确定性中间模型和当前分片合并输入；在分片缓存、跨分片解析和失效规则完成统一迁移前，继续保留 `entities.json`。
+4. EntityGraph 保留为 discover/shard 的内存中间模型。非分片流程从 DiscoverySnapshot + AST 重建；分片流程只在 `.legacy-modernization/shards/<id>/entities.json` 保留带 checkpoint 的内部缓存，读取时校验源码输入、AST / 图哈希和构建指纹。工作区根目录不再持久化 `entities.json`。
 5. AST 继续保存原始语法事实与准确源码位置；Coverage Ledger 继续保存 inventory、逐文件解析状态、排除、截断和覆盖缺口。二者不由 CodeEvidenceGraph 替代。
 6. Business、Assessment、Planning、Business Function extraction、Legacy Hazard Audit、Graph query、Coverage 和 Semantic Queue 均通过 CodeEvidenceGraph 读取关系证据。任何输入图变化都必须进入相应 manifest / approval fingerprint。
 
@@ -27,18 +27,19 @@
 
 ## 迁移与兼容
 
-- discover/shard 仍负责生成 EntityGraph，并同时生成 CodeEvidenceGraph。
-- semantic 重新生成 CodeEvidenceGraph 的 semantic 区域、Coverage Ledger 与 Semantic Queue；旧 `semantic-graph.json` 在成功写入新图后删除。
+- discover 在内存中从清点与 AST 构建 EntityGraph，并只持久化 CodeEvidenceGraph。
+- shard 为增量解析保留每片 `shards/<id>/ast.json`、`shards/<id>/entities.json` 与 checkpoint；合并后的 EntityGraph 只在内存存在，根目录只写 `ast.json`、CodeEvidenceGraph、Coverage Ledger 和 Semantic Queue。
+- semantic 有有效分片 manifest 时，重新校验源码输入和分片缓存指纹后合并分片 EntityGraph；没有分片 manifest 时直接从 DiscoverySnapshot + AST 重建。随后将语义区域并入 CodeEvidenceGraph；旧 `semantic-graph.json` 与根级旧 `entities.json` 在新产物成功后清理。
 - 旧工作区不要求人工手工删除文件；下一次 semantic 成功运行时自动清理重复文件。
 - Business artifacts 的输入指纹绑定 CodeEvidenceGraph 文件内容。图文件单独变化也会使已有业务 manifest 和审批失效。
-- EntityGraph 只有在 shard cache、跨分片 merge、graph refresh 与 coverage golden 验证完毕后，才可进一步停止持久化。
+- EntityGraph 不在工作区根目录持久化；分片级缓存仅服务于增量解析和跨分片合并。缓存无效时必须拒绝继续使用并要求重新执行 shard。
 
 ## 不选择的方案
 
 - **继续同时持久化三张完整图**：维持多事实源与重复下游拼装，容易造成输入指纹和审批不一致。
-- **直接删除 EntityGraph**：当前 shard cache/merge 仍依赖 EntityGraph 中间模型，过早删除会扩大分片流水线改造范围。
+- **删除 EntityGraph 内部模型和所有分片缓存**：当前增量 AST、模块绑定和跨分片解析仍依赖它；只移除根级整图副本，保留受指纹约束的分片缓存。
 - **把 AST/Coverage 合并进关系图**：会混淆语法事实、文件覆盖与关系解析状态，降低覆盖缺口的可解释性。
 
 ## 后果
 
-下游只需维护一套关系图读写和指纹契约；semantic 数据不再单独落盘。EntityGraph 仍存在于上游内部构建路径，但不再作为业务阶段的权威输入。后续阶段需要建立固定 golden corpus，验证跨分片合并、节点/关系精度与召回、resolution 分类以及 Coverage Ledger 一致性。
+下游只需维护一套关系图读写和指纹契约；根目录只持久化 CodeEvidenceGraph，semantic 数据不再单独落盘。EntityGraph 只在上游内存及分片缓存中存在，不再作为业务阶段的权威输入。后续阶段需要建立固定 golden corpus，验证跨分片合并、节点/关系精度与召回、resolution 分类以及 Coverage Ledger 一致性。

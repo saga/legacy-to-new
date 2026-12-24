@@ -20,7 +20,7 @@ cp .env.example .env
 npm run dev -- shard /path/to/repository
 ```
 
-这条命令会自动初始化工作区，完成清点、分片 AST、EntityGraph、统一 CodeEvidenceGraph 和有界语义候选队列。小仓库也使用同一入口，不需要选择 discover / shard 或填写默认参数。
+这条命令会自动初始化工作区，完成清点、分片 AST、内存 EntityGraph 合并、统一 CodeEvidenceGraph 和有界语义候选队列；EntityGraph 只在分片缓存中按片保存，不写入工作区根目录。小仓库也使用同一入口，不需要选择 discover / shard 或填写默认参数。
 
 随后填写 INTENT.md、PREFLIGHT.md，并按以下顺序执行。业务反向工程和审批是最终评估的强制前置条件：
 
@@ -76,7 +76,7 @@ CLI 已接入业务、风险、不确定性与 Advisor 门禁：business 生成�
 - `BUSINESS_FUNCTIONS.json`：函数/过程/模块级 Claim 明细、稳定业务 ID、输入指纹、checkpoint 状态、复用统计，以及删除/重命名和 AST 未解析候选；它是五项业务 artifacts 的支持性索引，不替代五项交付物。
 - `BUSINESS_FUNCTIONS_REVIEW.md`：绑定完整函数索引 SHA-256 的有界审查摘要，作为 Advisor business review 的输入；人工审批仍校验完整索引。
 - `shards/business-functions/`：每个 Business Function 的独立结构化抽取结果和上一轮单元清单。成功单元可在任务失败后复用；仅输入指纹变化的单元重新调用模型。
-- `discovery.json`、`ast.json`、`entities.json`：确定性清点、AST 和 discover/shard 内部 EntityGraph 中间模型。
+- `discovery.json`、`ast.json`：确定性清点和原始语法证据。分片模式下，内部 EntityGraph 只保存在 `shards/<id>/entities.json` 缓存中，并通过 checkpoint / 指纹校验后合并；根目录不生成 `entities.json`。
 - `code-evidence-graph.json`：下游唯一持久化关系图，包含统一实体身份、关系、provenance、resolver、原始来源 ID、有界查询索引及可选 `semantic` 补充区域。
 - `semantic-queue.json` 与 `semantic-preanalysis.json`：候选队列与（显式配置 economy profile 时）受引用校验的分类结果。
 - `ASSESSMENT.md`、`MODERNIZATION_BRIEF.md`：评估和计划产物。

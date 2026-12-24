@@ -2,7 +2,7 @@
 
 ## 1. 两层图的职责
 
-`entities.json` 是由 Tree-sitter 和文件清单生成的确定性图。calls 关系会保留语法调用点，并进行有限的保守绑定：同文件且词法作用域兼容的唯一符号目标标记 resolved；直接导入文件中的唯一名称匹配标记 inferred；多目标标记 ambiguous 并保留候选 ID；其余为 unresolved。该过程不是完整语言服务器或编译器语义分析。
+EntityGraph 是由 Tree-sitter 和文件清单生成的确定性内部图；非分片流程从 AST 在内存构建，分片流程只将每片图保存在 `shards/<id>/entities.json` 缓存，不持久化根级 `entities.json`。calls 关系会保留语法调用点，并进行有限的保守绑定：同文件且词法作用域兼容的唯一符号目标标记 resolved；直接导入文件中的唯一名称匹配标记 inferred；多目标标记 ambiguous 并保留候选 ID；其余为 unresolved。该过程不是完整语言服务器或编译器语义分析。
 
 SemanticGraph 是 semantic builder 的内存中间模型，不再单独持久化。命令完成后，所有语义节点、边、unresolved、platforms、COBOL findings、coverage/statistics 都合并到 `code-evidence-graph.json` 的 `semantic` 区域；统一图保留原始来源记录 ID、来源、位置、版本、resolution 和 confidence。
 

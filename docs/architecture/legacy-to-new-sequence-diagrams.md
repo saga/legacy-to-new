@@ -50,19 +50,21 @@ sequenceDiagram
   end
 
   CLI->>Merge: 汇集所有 shard AST
-  Merge->>Graph: 基于完整 discovery + merged AST 重建全局 EntityGraph
-  Graph-->>Merge: 全局 entities / relations
+  Merge->>Cache: 校验并读取每片 AST / EntityGraph checkpoint
+  Cache-->>Merge: 每片 AST 与 entities cache
+  Merge->>Graph: mergeEntityGraphs(shardGraphs, snapshot)
+  Graph-->>Merge: 内存中的全局 entities / relations
   Merge->>CodeGraph: buildCodeEvidenceGraph(全局 EntityGraph)
   CodeGraph->>Queue: 生成 unresolved / ambiguous / inferred / syntactic 候选
   Merge->>Coverage: 汇总 inventory / AST file status / relation resolution / exclusions / gaps
   Note over Coverage: coverage --files 可按路径审查逐文件状态
-  Merge->>Cache: 写 ast.json、entities.json、code-evidence-graph.json、semantic-queue.json、coverage-ledger.json 与 shard manifest
+  Merge->>Cache: 写 ast.json、code-evidence-graph.json、semantic-queue.json、coverage-ledger.json 与 shard manifest；EntityGraph 仅按 shard 缓存
   Merge-->>CLI: cacheHits / rebuiltShards / graphRefreshes / cross-shard imports / coverage
   CLI->>WS: 更新 task 状态与证据检查项
   CLI-->>User: 分片统计、覆盖率、产物位置
 ```
 
-**关键实现边界：** AST parser fingerprint、EntityGraph builder fingerprint、repository resolution fingerprint 分开管理：源码或解析器变化才重新解析 AST；只有图规则或全仓库路径清单变化时，可以复用 AST、重建 EntityGraph。当前最终合并仍使用完整 snapshot + merged AST 重建全局 EntityGraph，完整图与索引仍在内存物化。CodeEvidenceGraph 是统一查询视图，不代表所有关系都已被语义解析；跨片汇总仍不能代替完整调用图和数据流图。
+**关键实现边界：** AST parser fingerprint、EntityGraph builder fingerprint、repository resolution fingerprint 分开管理：源码或解析器变化才重新解析 AST；只有图规则或全仓库路径清单变化时，可以复用 AST 并刷新分片 EntityGraph。分片流程通过校验各片缓存后执行内存合并；非分片流程直接从完整 snapshot + AST 构建 EntityGraph。根目录只持久化 CodeEvidenceGraph，完整图与索引仍在内存物化。CodeEvidenceGraph 是统一查询视图，不代表所有关系都已被语义解析；跨片汇总仍不能代替完整调用图和数据流图。
 
 ## 2. Business Function 增量抽取与合并
 
