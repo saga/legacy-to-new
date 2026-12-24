@@ -7,7 +7,7 @@ import { buildCodeEvidenceGraph } from "./evidence-graph.js";
 import { buildCoverageLedger, type CoverageLedger } from "./coverage-ledger.js";
 import { writeSemanticAnalysisQueue } from "./semantic-queue.js";
 import type { DiscoverySnapshot, ScannedFile } from "./scanner.js";
-import { readWorkspaceFile, removeWorkspaceDirectory, writeWorkspaceFile } from "../storage/artifacts.js";
+import { readWorkspaceFile, removeArtifact, removeWorkspaceDirectory, writeWorkspaceFile } from "../storage/artifacts.js";
 import type { RunLogger } from "../observability/run-logger.js";
 
 // 指纹必须由实际加载的 WASM 语法内容派生；硬编码版本号会导致语法升级后继续复用旧 AST 缓存。
@@ -214,6 +214,104 @@ async function loadCachedShard(
   } catch {
     return undefined;
   }
+}
+
+
+/**
+ * 从经过校验的分片缓存重建内存 EntityGraph。
+ * 返回 undefined 表示工作区没有分片 manifest；调用方应从合并 AST 重建。
+ */
+export async function loadShardedEntityGraph(
+  rootPath: string,
+  snapshot: DiscoverySnapshot,
+): Promise<EntityGraph | undefined> {
+  const root = resolve(rootPath);
+  const manifestText = await readWorkspaceFile(root, "shards/manifest.json");
+  if (!manifestText) return undefined;
+
+  let manifest: ShardManifest;
+  try {
+    manifest = JSON.parse(manifestText) as ShardManifest;
+  } catch {
+    throw new Error("分片 manifest 无法解析；请重新运行 shard 生成缓存。");
+  }
+  if (manifest.schemaVersion !== 1 || manifest.sourceRoot !== root ||
+      manifest.inventoryTruncated !== snapshot.truncated ||
+      !Array.isArray(manifest.shards) || manifest.shardCount !== manifest.shards.length) {
+    throw new Error("分片 manifest 与当前工作区清点不一致；请重新运行 shard。");
+  }
+
+  const manifestBase = {
+    schemaVersion: manifest.schemaVersion,
+    sourceRoot: manifest.sourceRoot,
+    inventoryTruncated: manifest.inventoryTruncated,
+    parserFingerprint: manifest.parserFingerprint,
+    graphFingerprint: manifest.graphFingerprint,
+    sourceFileCount: manifest.sourceFileCount,
+    shards: manifest.shards.map((shard) => ({
+      id: shard.id, moduleRoot: shard.moduleRoot, hashPrefix: shard.hashPrefix,
+      fileCount: shard.fileCount, inputHash: shard.inputHash, sourceBytes: shard.sourceBytes,
+    })),
+  };
+  if (sha256(JSON.stringify(manifestBase)) !== manifest.manifestHash) {
+    throw new Error("分片 manifest 指纹校验失败；请重新运行 shard。");
+  }
+
+  const sourceFiles = snapshot.files.filter(isAstSourceFile);
+  if (manifest.sourceFileCount !== sourceFiles.length) {
+    throw new Error("分片 manifest 的源码数量与当前清点不一致；请重新运行 shard。");
+  }
+  const parserFingerprint = await computeParserFingerprint();
+  const graphFingerprint = computeEntityGraphFingerprint();
+  if (manifest.parserFingerprint !== parserFingerprint || manifest.graphFingerprint !== graphFingerprint) {
+    throw new Error("分片缓存的解析器或图构建版本已过期；请重新运行 shard。");
+  }
+  const resolutionFingerprint = sha256(snapshot.files.map((file) => file.path).sort().join("\0"));
+  const seenPaths = new Set<string>();
+  const planned: AnalysisShard[] = [];
+
+  for (const item of manifest.shards) {
+    if (!/^shard-[a-z0-9-]+-[a-f0-9]{10}-(?:all|[a-f0-9]{1,16})$/.test(item.id) ||
+        typeof item.moduleRoot !== "string" || typeof item.hashPrefix !== "string" ||
+        !Number.isInteger(item.fileCount) || item.fileCount < 1) {
+      throw new Error("分片 manifest 含有无效分片记录；请重新运行 shard。");
+    }
+    const files = sourceFiles.filter((file) =>
+      pathModuleRoot(file.path, snapshot.manifests) === item.moduleRoot &&
+      hashPath(file.path).startsWith(item.hashPrefix));
+    if (files.length !== item.fileCount) {
+      throw new Error("分片 " + item.id + " 的文件清单已变化；请重新运行 shard。");
+    }
+    for (const file of files) {
+      if (seenPaths.has(file.path)) throw new Error("分片文件重复：" + file.path);
+      seenPaths.add(file.path);
+    }
+    const input = await hashShardInput(root, files);
+    if (input.hash !== item.inputHash || input.bytes !== item.sourceBytes) {
+      throw new Error("分片 " + item.id + " 的源码输入已变化；请重新运行 shard。");
+    }
+    planned.push({
+      id: item.id, moduleRoot: item.moduleRoot, hashPrefix: item.hashPrefix,
+      files, inputHash: item.inputHash, sourceBytes: item.sourceBytes,
+    });
+  }
+  if (seenPaths.size !== sourceFiles.length) {
+    throw new Error("分片缓存没有覆盖全部 AST 源码文件；请重新运行 shard。");
+  }
+
+  const cached = await Promise.all(planned.map((shard) =>
+    loadCachedShard(root, shard, false, parserFingerprint)));
+  const graphs: EntityGraph[] = [];
+  for (let index = 0; index < planned.length; index++) {
+    const shard = planned[index]!;
+    const item = cached[index];
+    if (!item || item.checkpoint.graphFingerprint !== graphFingerprint ||
+        item.checkpoint.resolutionFingerprint !== resolutionFingerprint) {
+      throw new Error("分片 " + shard.id + " 的 AST / EntityGraph 缓存校验失败；请重新运行 shard。");
+    }
+    graphs.push(item.graph);
+  }
+  return mergeEntityGraphs(graphs, snapshot);
 }
 
 export async function runWithConcurrency<T>(
@@ -482,12 +580,13 @@ export async function runShardedAnalysis(
   await writeWorkspaceFile(root, "shards/portfolio.json", JSON.stringify(portfolio, null, 2) + "\n");
   // 保持 assess / plan 命令兼容；详细证据仍按分片保存在磁盘上。
   await writeWorkspaceFile(root, "ast.json", JSON.stringify(mergedAst, null, 2) + "\n");
-  await writeWorkspaceFile(root, "entities.json", JSON.stringify(entities, null, 2) + "\n");
   const codeEvidenceGraph = buildCodeEvidenceGraph(entities);
   await writeWorkspaceFile(root, "code-evidence-graph.json", JSON.stringify(codeEvidenceGraph, null, 2) + "\n");
   const semanticQueue = await writeSemanticAnalysisQueue(root, codeEvidenceGraph);
   const coverageLedger = buildCoverageLedger(snapshot, mergedAst, codeEvidenceGraph);
   await writeWorkspaceFile(root, "coverage-ledger.json", JSON.stringify(coverageLedger, null, 2) + "\n");
+  // 根目录只保留统一关系图；EntityGraph 仅留在 shards/<id>/entities.json 缓存中。
+  await removeArtifact(root, "entities.json");
   await logger?.emit("shard.run.completed", {
     manifestHash, cacheHits, rebuiltShards, shardCount: shards.length,
     crossShardDependencyCount: dependencies.length, graphRefreshes,

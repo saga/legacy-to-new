@@ -15,7 +15,6 @@ const ARTIFACTS = {
   intent: "INTENT.md",
   preflight: "PREFLIGHT.md",
   baseline: "BASELINE.md",
-  entities: "entities.json",
   ast: "ast.json",
   discovery: "discovery.json",
   assessment: "ASSESSMENT.md",
@@ -43,12 +42,6 @@ const WorkspaceStateSnapshotSchema = z.object({
   context: WorkspaceContextSchema,
   tasks: TasksDocumentSchema,
 });
-interface InitialEntityGraph {
-  schemaVersion: 1; generatedAt: string; generator: "deterministic-ast-entity-graph";
-  entities: unknown[]; relations: unknown[]; aliasIndex: Record<string, string[]>;
-  stats: { entities: number; relations: number; files: number; symbols: number; unresolvedImports: number };
-}
-
 const INTENT_TEMPLATE = `# 项目意图
 
 **系统名称：** UNANSWERED
@@ -200,18 +193,6 @@ function initialContext(rootPath: string, workflow: AgentSkill, at: string): Wor
   };
 }
 
-function initialEntities(): InitialEntityGraph {
-  return {
-    schemaVersion: 1,
-    generatedAt: now(),
-    generator: "deterministic-ast-entity-graph",
-    entities: [],
-    relations: [],
-    aliasIndex: {},
-    stats: { entities: 0, relations: 0, files: 0, symbols: 0, unresolvedImports: 0 },
-  };
-}
-
 async function persist(state: WorkspaceState): Promise<void> {
   state.context.updatedAt = now();
   state.tasks.updatedAt = state.context.updatedAt;
@@ -327,10 +308,9 @@ export async function initializeWorkspace(rootPath: string, workflow: AgentSkill
     }
     if (contextRaw && tasksRaw) {
       const existing = await loadWorkspaceUnlocked(root);
-      const entityGraph = await readArtifact(root, ARTIFACTS.entities);
       if (existing.context.schemaVersion !== 2 || existing.tasks.schemaVersion !== 2 ||
           existing.context.workflow.skill !== workflow.name || existing.context.workflow.version !== workflow.version ||
-          existing.context.target.root !== root || !entityGraph) {
+          existing.context.target.root !== root) {
         throw new Error("现有工作区与当前结构或工作流版本不兼容。请先备份，再执行明确迁移。");
       }
       return existing;
@@ -341,7 +321,6 @@ export async function initializeWorkspace(rootPath: string, workflow: AgentSkill
       tasks: { schemaVersion: 2, updatedAt: at, tasks: workflow.steps.map((step) => createTask(step, at)) },
       revision: 0,
     };
-    await writeArtifact(root, ARTIFACTS.entities, JSON.stringify(initialEntities(), null, 2) + "\n");
     await writeArtifact(root, ARTIFACTS.intent, INTENT_TEMPLATE);
     await writeArtifact(root, ARTIFACTS.preflight, PREFLIGHT_TEMPLATE);
     await writeArtifact(root, ARTIFACTS.baseline, BASELINE_TEMPLATE);
@@ -354,7 +333,6 @@ export async function initializeWorkspace(rootPath: string, workflow: AgentSkill
         "tasks-created": [".legacy-modernization/tasks.json"],
         "decision-records-created": [".legacy-modernization/INTENT.md", ".legacy-modernization/PREFLIGHT.md"],
         "evidence-layout-created": [".legacy-modernization/"],
-        "entities-created": [".legacy-modernization/entities.json"],
       };
       for (const check of initTask.checks) {
         check.status = "done";
@@ -393,6 +371,7 @@ export async function migrateWorkspace(
     if (context.workflow.skill !== workflow.name) {
       throw new Error("工作区工作流与当前 Skill 不匹配：" + context.workflow.skill + " != " + workflow.name);
     }
+    const previousWorkflowVersion = context.workflow.version;
     if (context.workflow.version > workflow.version) {
       throw new Error("工作区工作流版本高于当前程序，不能向后迁移。");
     }
@@ -409,6 +388,8 @@ export async function migrateWorkspace(
         continue;
       }
       const wasEnabled = existing.enabled;
+      existing.checks = existing.checks.filter((check) =>
+        step.checks.some((definition) => definition.id === check.id));
       existing.title = step.title;
       existing.skill = step.skill;
       existing.mode = step.mode;
@@ -440,16 +421,29 @@ export async function migrateWorkspace(
     tasks.updatedAt = at;
     context.status = "active";
     context.currentStage = "workspace-init";
-    await persist(state);
 
-    // 新工作流在评估之前增加强制审核 / Advisor 条件；旧评估和下游审批必须失效。
-    if (taskById.has("assessment")) {
+    if (previousWorkflowVersion < 7 && taskById.has("entity-graph")) {
+      // v7 移除根目录 EntityGraph 副本；旧图及其下游审批必须重新生成。
       await invalidateTasksInState(
-        state, "assessment",
-        "工作流升级增加新的证据与独立审核要求；旧评估、计划和下游审批不能沿用。",
-        ["ASSESSMENT.md", "MODERNIZATION_BRIEF.md"],
+        state, "entity-graph",
+        "工作流 v7 改为只持久化 CodeEvidenceGraph；必须重新生成统一图并重新完成预检。",
+        ["code-evidence-graph.json", "coverage-ledger.json", "semantic-analysis-queue.json",
+          "semantic-pre-analysis.json", "SEMANTIC_PREANALYSIS_REVIEW.md", "semantic-graph.json"],
       );
+      await removeArtifact(root, "entities.json");
+      await removeArtifact(root, "semantic-graph.json");
       await persist(state);
+    } else {
+      await persist(state);
+      // 其他工作流升级仍使旧评估与下游审批失效。
+      if (taskById.has("assessment")) {
+        await invalidateTasksInState(
+          state, "assessment",
+          "工作流升级增加新的证据与独立审核要求；旧评估、计划和下游审批不能沿用。",
+          ["ASSESSMENT.md", "MODERNIZATION_BRIEF.md"],
+        );
+        await persist(state);
+      }
     }
     return state;
   });

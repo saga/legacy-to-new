@@ -3,7 +3,7 @@ name: legacy-modernization
 description: 以证据优先方式管理遗留系统现代化；所有路径必须先完成人工预检、业务需求反向工程及审核，再进行最终评估和路径选择。
 metadata:
   kind: workflow
-  version: 6
+  version: 7
   steps:
     - id: workspace-init
       title: 初始化项目工作区与决策记录
@@ -18,8 +18,6 @@ metadata:
           description: 已创建意图和预检模板，未回答字段明确标记
         - id: evidence-layout-created
           description: 已创建基线、证据、分片、等价验证、日志和临时目录
-        - id: entities-created
-          description: 已创建带版本号的空实体图
     - id: repository-discovery
       title: 只读清点仓库
       skill: repository-discovery
@@ -44,8 +42,8 @@ metadata:
       mode: deterministic
       dependsOn: [static-ast-analysis]
       checks:
-        - id: entities-written
-          description: 实体图包含 AST 实体、类型化关系、别名和来源
+        - id: code-evidence-graph-written
+          description: 统一关系图包含 AST 实体、类型化关系、provenance、解析状态和来源
     - id: preflight-review
       title: 人工预检与源码边界审批
       skill: human-review

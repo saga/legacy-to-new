@@ -7,12 +7,12 @@ import { loadConfig } from "./config.js";
 import { createAgentProvider } from "./agents/factory.js";
 import { createAgentResolver, loadAgentRouting, resolveAgentSelection } from "./agents/routing.js";
 import { analyzeRepositoryAst, summarizeUnparsedSourceFiles, type AstSnapshot } from "./discovery/ast.js";
-import { buildEntityGraph, type EntityGraph } from "./discovery/entity-graph.js";
+import { buildEntityGraph } from "./discovery/entity-graph.js";
 import { buildCodeEvidenceGraph, findCodeEvidencePathsDetailed, getCodeEvidenceImpact, queryCodeEvidenceGraph, type CodeEvidenceGraph } from "./discovery/evidence-graph.js";
 import { buildCoverageLedger, type CoverageLedger } from "./discovery/coverage-ledger.js";
 import { writeSemanticAnalysisQueue, type SemanticAnalysisQueue } from "./discovery/semantic-queue.js";
 import { renderSemanticPreAnalysisReview, runSemanticPreAnalysis } from "./modernization/semantic-preanalysis.js";
-import { runShardedAnalysis } from "./discovery/shards.js";
+import { loadShardedEntityGraph, runShardedAnalysis } from "./discovery/shards.js";
 import { buildSemanticGraph, type SemanticGraph } from "./semantic/graph.js";
 import { assertDiscoveryFresh, scanRepository, type DiscoverySnapshot } from "./discovery/scanner.js";
 import { createAssessment, createMigrationPlan } from "./modernization/service.js";
@@ -265,13 +265,13 @@ async function runDeterministicStep(
       const snapshot = await readJsonArtifact<DiscoverySnapshot>(root, "discovery.json");
       const ast = await readJsonArtifact<AstSnapshot>(root, "ast.json");
       const graph = buildEntityGraph(snapshot, ast);
-      artifactName = "entities.json";
-      await writeWorkspaceArtifact(state, artifactName, JSON.stringify(graph, null, 2) + "\n");
       const codeEvidenceGraph = buildCodeEvidenceGraph(graph);
-      await writeWorkspaceArtifact(state, "code-evidence-graph.json", JSON.stringify(codeEvidenceGraph, null, 2) + "\n");
+      artifactName = "code-evidence-graph.json";
+      await writeWorkspaceArtifact(state, artifactName, JSON.stringify(codeEvidenceGraph, null, 2) + "\n");
       const coverageLedger = buildCoverageLedger(snapshot, ast, codeEvidenceGraph);
       await writeWorkspaceArtifact(state, "coverage-ledger.json", JSON.stringify(coverageLedger, null, 2) + "\n");
       const semanticQueue = await writeSemanticAnalysisQueue(root, codeEvidenceGraph);
+      await removeArtifact(root, "entities.json");
       console.log("语义预分析候选：" + semanticQueue.coverage.emittedCount + "/" + semanticQueue.coverage.candidateCount + "（未调用模型）");
       console.log("统一代码证据图：" + codeEvidenceGraph.coverage.mergedNodes + " 个节点 / " + codeEvidenceGraph.coverage.mergedEdges + " 条关系");
       console.log("实体关系图：" + graph.stats.entities + " 个实体 / " + graph.stats.relations + " 条关系");
@@ -323,7 +323,7 @@ async function runDiscovery(root: string): Promise<void> {
     }
     const snapshot = await readJsonArtifact<DiscoverySnapshot>(root, "discovery.json");
     const ast = await readJsonArtifact<AstSnapshot>(root, "ast.json");
-    const entities = await readJsonArtifact<EntityGraph>(root, "entities.json");
+    const graph = await readJsonArtifact<CodeEvidenceGraph>(root, "code-evidence-graph.json");
     console.log("仓库：" + snapshot.root);
     console.log("已清点文件：" + snapshot.totalFiles + (snapshot.truncated ? "（达到文件数上限）" : ""));
     console.log("AST 声明数：" + ast.files.reduce((sum, file) => sum + file.symbols.length, 0));
@@ -331,10 +331,10 @@ async function runDiscovery(root: string): Promise<void> {
     if (ast.coverage) console.log("AST 覆盖状态：" + ast.coverage.status + "；已解析 " +
       ast.coverage.parsedFiles + "/" + ast.coverage.discoveredSourceFiles + " 个源码文件");
     console.log("确定性分析阶段已执行；未调用 AI 提供方。");
-    console.log("实体关系图：" + entities.stats.entities + " 个实体 / " + entities.stats.relations + " 条关系");
+    console.log("统一代码证据图：" + graph.coverage.mergedNodes + " 个节点 / " + graph.coverage.mergedEdges + " 条关系");
     printUnparsedSourceWarning(root, snapshot);
     await logger.emit("run.completed", { inventoryFiles: snapshot.totalFiles, inventoryTruncated: snapshot.truncated,
-      astFiles: ast.analyzedFiles, graph: entities.stats, logPath: ".legacy-modernization/" + logger.path });
+      astFiles: ast.analyzedFiles, graph: { nodes: graph.coverage.mergedNodes, edges: graph.coverage.mergedEdges }, logPath: ".legacy-modernization/" + logger.path });
     console.log("运行日志：" + resolve(root, ".legacy-modernization", logger.path));
   } catch (error) {
     await resetInProgressTasks(state, "仓库清点失败；任务状态已恢复，可在修复问题后重试。");
@@ -395,7 +395,7 @@ async function runShardedDiscovery(root: string, parsed: ParsedArgs): Promise<vo
     await logger.emit("stage.started", { stage: graphStep.id, skill: graphStep.skill });
     for (const check of graphStep.checks) {
       await markCheckDone(state, graphStep.id, check.id,
-        [".legacy-modernization/entities.json", ".legacy-modernization/shards/portfolio.json", graphSkill.path]);
+        [".legacy-modernization/code-evidence-graph.json", ".legacy-modernization/shards/portfolio.json", graphSkill.path]);
     }
     await completeTask(state, graphStep.id, astPartial ? { status: "partial", note: "实体图继承 AST 覆盖限制；未解析源码不会被视为无依赖。" } : {});
     await logger.emit("stage.completed", { stage: graphStep.id, graph: result.entities.stats });
@@ -442,7 +442,8 @@ async function runSemantic(root: string): Promise<void> {
     });
     await logger.emit("stage.started", { stage: "semantic-evidence" });
     const graph = await buildSemanticGraph(root, snapshot, ast);
-    const entities = await readJsonArtifact<EntityGraph>(root, "entities.json");
+    const cachedEntities = await loadShardedEntityGraph(root, snapshot);
+    const entities = cachedEntities ?? buildEntityGraph(snapshot, ast);
     const codeEvidenceGraph = buildCodeEvidenceGraph(entities, graph);
     const coverageLedger = buildCoverageLedger(snapshot, ast, codeEvidenceGraph);
     const artifact = ".legacy-modernization/code-evidence-graph.json";
@@ -458,6 +459,7 @@ async function runSemantic(root: string): Promise<void> {
     // 统一图已完整承载语义增强；删除旧工作区遗留的重复图文件。
     await removeArtifact(root, "semantic-graph.json");
     const semanticQueue = await writeSemanticAnalysisQueue(root, codeEvidenceGraph);
+    await removeArtifact(root, "entities.json");
     await logger.emit("semantic.queue.generated", { ...semanticQueue.coverage, artifact: ".legacy-modernization/semantic-analysis-queue.json" });
     await logger.emit("artifact.written", {
       artifact, nodes: codeEvidenceGraph.coverage.mergedNodes, edges: codeEvidenceGraph.coverage.mergedEdges,
