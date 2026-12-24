@@ -191,6 +191,7 @@ test("v6 工作区迁移到 v7 时删除旧图并重置图阶段和下游审批"
     await writeArtifact(root, "tasks.json", JSON.stringify(taskDoc, null, 2) + "\n");
     await writeArtifact(root, "entities.json", JSON.stringify({ schemaVersion: 1, entities: [], relations: [] }) + "\n");
     await writeArtifact(root, "semantic-graph.json", "{}\n");
+    await writeArtifact(root, "BUSINESS_CONTEXT.md", "# 旧业务理解\n");
     await writeArtifact(root, "ASSESSMENT.md", "# 老评估\n");
     await writeArtifact(root, "MODERNIZATION_BRIEF.md", "# 老计划\n");
 
@@ -198,6 +199,9 @@ test("v6 工作区迁移到 v7 时删除旧图并重置图阶段和下游审批"
     assert.equal(migrated.context.workflow.version, 7);
     assert.equal(await readArtifact(root, "entities.json"), undefined);
     assert.equal(await readArtifact(root, "semantic-graph.json"), undefined);
+    assert.equal(await readArtifact(root, "BUSINESS_CONTEXT.md"), undefined);
+    assert.equal(migrated.context.preflight.status, "pending");
+    assert.equal(migrated.tasks.tasks.find((task) => task.id === "business-reverse-engineering")?.status, "pending");
     const graphTask = migrated.tasks.tasks.find((task) => task.id === "entity-graph");
     assert.equal(graphTask?.status, "pending");
     assert.equal(graphTask?.checks.some((check) => check.id === "entities-written"), false);

@@ -427,8 +427,13 @@ export async function migrateWorkspace(
       await invalidateTasksInState(
         state, "entity-graph",
         "工作流 v7 改为只持久化 CodeEvidenceGraph；必须重新生成统一图并重新完成预检。",
-        ["code-evidence-graph.json", "coverage-ledger.json", "semantic-analysis-queue.json",
-          "semantic-pre-analysis.json", "SEMANTIC_PREANALYSIS_REVIEW.md", "semantic-graph.json"],
+        [
+          "BUSINESS_CONTEXT.md", "BUSINESS_LOGIC.md", "BUSINESS_TRACEABILITY.json", "BUSINESS_SCENARIOS.md",
+          "BUSINESS_GAPS.md", "BUSINESS_FUNCTIONS.json", "BUSINESS_FUNCTIONS_REVIEW.md", "BUSINESS_ARTIFACTS.json",
+          "code-evidence-graph.json", "coverage-ledger.json", "semantic-analysis-queue.json",
+          "semantic-pre-analysis.json", "SEMANTIC_PREANALYSIS_REVIEW.md", "semantic-graph.json",
+          "ASSESSMENT.md", "MODERNIZATION_BRIEF.md",
+        ],
       );
       await removeArtifact(root, "entities.json");
       await removeArtifact(root, "semantic-graph.json");
