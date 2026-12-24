@@ -5,7 +5,7 @@
 - 建立日期：2026-12-20
 - 目标：在任何高成本 LLM 业务分析之前，尽可能通过确定性分析建立可追踪的代码事实与关系；仅将静态分析无法解决的语义问题交给低成本模型；强模型处理跨模块业务理解和高风险决策。
 - 实现约束：**不依赖 Graphify 运行时、包或服务**。研究其公开实现所采用的 AST、关系图、索引和检索方法，在本项目内部实现等价能力；复用现有 Tree-sitter、SQLGlot 和 Clang 语义 builder，不为追随工具而推倒重写。复用代码时遵守原项目许可证并保留必要归属。
-- 统一图边界：`code-evidence-graph.json` 是下游唯一持久化关系图；EntityGraph 仍是 discover/shard 内部输入，SemanticGraph 仅在内存构建，结果并入统一图的 `semantic` 区域。
+- 统一图边界：`code-evidence-graph.json` 是工作区根目录唯一持久化关系图；EntityGraph 只在内存构建，分片缓存保存在 `shards/<id>/entities.json` 并在使用前校验；根目录不写 `entities.json`。SemanticGraph 仅在内存构建，结果并入统一图的 `semantic` 区域。
 
 ## 状态定义
 
@@ -21,7 +21,7 @@
 - [x] A-01 文件清点、排除项、截断与覆盖信息：Scanner 已实现。
 - [x] A-02 分片 AST、缓存指纹、checkpoint 和失败 drain：Shard / Tree-sitter 已实现。
 - [~] A-03 AST 解析文件、符号、导入和语法调用点：已实现；EntityGraph 进一步对有限范围进行保守绑定，但不等于编译器/语言服务器确认的完整调用图。
-- [x] A-04 EntityGraph：已实现文件、符号、包/外部引用、contains/imports/depends_on/calls 关系及别名索引；作为 discover/shard 内部中间图，统一查询和下游持久化由 CodeEvidenceGraph 承担。
+- [x] A-04 EntityGraph：已实现文件、符号、包/外部引用、contains/imports/depends_on/calls 关系及别名索引；只作为内存中间图，分片缓存按片保存，统一查询和下游持久化由 CodeEvidenceGraph 承担。
 - [~] A-05 SemanticGraph builder：已有 COBOL/JCL、SQL、编译器/LSP/运行时等证据导入能力；SemanticGraph 仅在内存构建，`semantic` 命令将全部补充信息写入 CodeEvidenceGraph 的 `semantic` 区域。外部证据覆盖仍受导入数据和源码 revision 限制。
 - [x] A-06 Legacy Hazard Audit：business 在模型业务反向工程之前执行；已有宏条件、有限 dead-code/dead-module 候选、文档结构漂移、TODO/FIXME、重复源码、高耦合、共享表和覆盖缺口检查。
 - [~] A-07 风险候选与证据治理：已有稳定 ID、证据位置、置信度、保留策略和风险登记；但动态可达性、全构建矩阵和生产行为仍不完整。
@@ -40,7 +40,7 @@
 - [~] B-07 已为 COBOL 增加 01/02–49/77/78/88 数据声明节点与 contains 层级；对同文件唯一声明的简单 MOVE/COMPUTE/ADD/SUBTRACT/MULTIPLY/DIVIDE 和简单 IF/EVALUATE 条件生成字段级 reads_data/writes_data/data_flow 候选，边携带操作行，置信度不高于 medium；未声明/重名字段进入 unresolved。尚未实现 COPY 展开/REPLACING、qualified names/alias、REDEFINES/OCCURS DEPENDING ON、复杂/多行表达式、参数/返回值传播、SQL column lineage、跨段落/跨程序传播及消息/文件端到端 lineage。
 - [x] B-08 已生成稳定排序、schema version 固定的 `.legacy-modernization/code-evidence-graph.json`，作为唯一持久化关系图，导出邻居/路径/影响范围查询 API，并提供 `graph neighbors|impact|path` CLI 查询命令。
 - [~] B-09 分片缓存持久化并复用每个 shard 的 AST/EntityGraph。现已拆分 AST/parser、EntityGraph builder、repository resolution 三种 fingerprint；builder 规则变更需同步 bump `ENTITY_GRAPH_FINGERPRINT_BASE`。源码或 AST 解析规则变化才重解析 AST；图规则或全仓库路径清单变化时复用 AST、刷新 EntityGraph 与 checkpoint。已覆盖新增跨分片 import 目标、graph builder 版本变化的回归测试。仍未做到单文件级关系增量与模块边界变化下的最小重分片。
-- [~] B-10 已按 shard 持久化 AST 与 EntityGraph，并在运行时合并缓存图；最终统一 CodeEvidenceGraph 仍在内存构建后整体写盘，尚未达到百万级节点/千万级边的流式查询与持久化验收。
+- [~] B-10 已按 shard 持久化 AST 与 EntityGraph，并在运行时合并缓存图；根目录只写统一 CodeEvidenceGraph，不再落盘全局 EntityGraph。最终统一图仍在内存构建后整体写盘，尚未达到百万级节点/千万级边的流式查询与持久化验收。
 - [x] B-11 当前 package.json 无 Graphify 依赖，代码不调用其 CLI/服务；本项目实现为内部代码，不复制 Graphify 源文件。第三方镜像和内部参考资料已在 `docs/third-party-notices.md` 记录来源、固定版本和适用许可。
 
 ## C. 确定性前置分析与遗留风险考古
@@ -138,6 +138,7 @@ SEMANTIC_PREANALYSIS_ENABLED=false
 - [ ] H-09 真实仓库运行静态分析+Haiku 前置分析 A/B，量化 token/成本与业务识别质量。
 - [x] H-15 修复 C++ inventory 对 `.cxx/.hh/.hxx/.ipp/.tpp/.inl/.cppm/.ixx` 与大写 `.C/.H` 后缀的遗漏；同步注册 C++ parser adapter、unparsed-source fallback 与 AST parser fingerprint，避免将未发现的文件误判为仓库中不存在。回归与完整 CI 由 #688 通过。
 - [x] H-16 新增统一 safe-read helper，限制源码读取在 canonical workspace root 内，拒绝 symlink/非普通文件，预检与读取后校验大小，并在平台支持时用 O_NOFOLLOW 打开最终文件；用于 SemanticGraph、Semantic Queue、Business Function 和 Advisor review。包含路径越界、文件/目录 symlink、大小上限回归；CI #690/#691 通过。
+- [x] H-18 收敛图持久化：移除根目录 `entities.json` 和模板文件；分片 EntityGraph 缓存校验源码输入、AST / 图哈希及 parser / graph / resolution fingerprint；工作流 v7 显式迁移旧工作区，默认回归覆盖缓存重组与损坏拒绝。
 - [~] H-17 为 COBOL 添加同文件数据声明层级和受限字段读写/data_flow 候选：简单 MOVE/COMPUTE/算术语句与条件读取；未解析/重名字段保留 unresolved。默认回归 CI #692 通过；跨过程、COPY/REPLACING、REDEFINES、OCCURS DEPENDING ON、SQL 列血缘和参数/返回传播仍未完成。
 - [x] H-11 已完成全仓库文件清单、第一方主代码路径、默认/扩展测试、CI、Skills、架构/运行手册和主要 ADR 一致性审计；发现项与未完成项见 `docs/project-audit-2026-12-21.md`。第三方研究材料与上游参考镜像按源快照保留，未当作本项目实现代码改写；完整 npm license inventory/SBOM 仍作为后续供应链任务。
 - [x] H-10 已实现 AST / parser、EntityGraph builder、repository resolution 三层缓存指纹，并新增跨 shard unresolved→resolved 与 graph builder version refresh 回归测试；代码与回归测试由 CI #673 验证通过。

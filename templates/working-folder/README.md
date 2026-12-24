@@ -10,8 +10,8 @@ CLI 会在目标仓库下创建私有目录 `.legacy-modernization/`。UUID、�
 - `PREFLIGHT.md`：人工确认范围、环境、工具链、历史尝试、源码版本、负责人和禁止操作。
 - `BASELINE.md`：基线状态和源码 / 环境版本；初始化不会运行构建或测试。
 - `agent-routing.json`：模型档位、角色路由、并发上限和摘要长度。
-- `entities.json`：discover/shard 内部使用的确定性实体关系中间产物。
-- `code-evidence-graph.json`：下游唯一持久化的完整关系图，包含实体、语义、resolver、原始来源 ID、解析状态和受限查询索引；`semantic` 命令更新其语义补充区域。
+- `code-evidence-graph.json`：唯一根级持久化关系图，包含实体、语义、resolver、原始来源 ID、解析状态和受限查询索引；`semantic` 命令更新其语义补充区域。
+- `shards/<id>/entities.json`：仅供分片增量分析使用的 EntityGraph 内部缓存；Semantic 读取前会校验源码输入、AST / 图哈希及构建指纹。
 - `coverage-ledger.json`：独立记录文件解析覆盖、截断、未解析关系和语义证据覆盖状态。
 - `discovery.json` / `ast.json`：模型调用前生成的本地清点和原始语法证据。
 - `ASSESSMENT.md`：预检批准后生成的评估。
@@ -37,8 +37,7 @@ TOPOLOGY.json、TOPOLOGY.html、DATA_OBJECTS.md、BUSINESS_RULES.md、BUSINESS_L
 ├── BASELINE.md
 ├── discovery.json
 ├── ast.json
-├── entities.json                 # discover/shard 内部中间图
-├── code-evidence-graph.json      # 下游唯一持久化关系图
+├── code-evidence-graph.json      # 唯一根级持久化关系图
 ├── coverage-ledger.json
 ├── BUSINESS_LOGIC.md          # 增强 Markdown 业务语义规格，业务规则阶段启用后填写
 ├── ASSESSMENT.md
@@ -49,6 +48,9 @@ TOPOLOGY.json、TOPOLOGY.html、DATA_OBJECTS.md、BUSINESS_RULES.md、BUSINESS_L
 │   ├── manifest.json
 │   ├── portfolio.json
 │   └── <shard-id>/
+│       ├── ast.json
+│       ├── entities.json           # 分片内部缓存，不是根级产物
+│       └── checkpoint.json
 ├── baseline/
 ├── evidence/
 │   ├── inventory/

@@ -27,10 +27,10 @@
 | `help` / `status` | `printHelp` / `printStatus` | 不执行工作区变更 | 帮助或状态摘要 |
 | `init` | `loadWorkflowSkill`、`initializeWorkspace` | 目标仓库路径 | 工作区状态、初始文件 |
 | `migrate` | `migrateWorkspace` | 既有工作区、工作流版本 | 更新任务定义；旧评估和计划审批失效 |
-| `discover` | `runDiscovery` | 目标仓库只读扫描 | discovery、AST、EntityGraph、CodeEvidenceGraph、Coverage、Semantic Queue |
+| `discover` | `runDiscovery` | 目标仓库只读扫描 | discovery、AST、内存 EntityGraph、CodeEvidenceGraph、Coverage、Semantic Queue；根目录不写 EntityGraph |
 | `shard` | `runShardedDiscovery`、`runShardedAnalysis` | 清点结果、分片预算 | 分片 manifest、portfolio 和分片结果 |
-| `semantic` | `runSemantic`、`buildSemanticGraph` | discovery、AST、entities | SemanticGraph、CodeEvidenceGraph、Coverage、Semantic Queue |
-| `business` | `runBusinessReverseEngineering` | preflight 审批；discovery、AST、entities；可选 SemanticGraph / queue | 业务主 artifacts、函数清单、风险登记、保真例外、Advisor 审查 |
+| `semantic` | `runSemantic`、`buildSemanticGraph` | discovery、AST；存在分片 manifest 时校验并重组分片 EntityGraph，否则从 AST 内存重建 | 内存 SemanticGraph、CodeEvidenceGraph、Coverage、Semantic Queue |
+| `business` | `runBusinessReverseEngineering` | preflight 审批；CodeEvidenceGraph、Semantic Queue 与业务输入 | 业务主 artifacts、函数清单、风险登记、保真例外、Advisor 审查 |
 | `assess` | `runAssessment` | preflight、business 审批、Advisor 处置 | `ASSESSMENT.md` 与 Advisor 审查 |
 | `plan` | `runPlan` | assessment、business 审批、Advisor 处置 | `MODERNIZATION_BRIEF.md` 与 Advisor 审查 |
 | `approve` | `recordApproval` / Advisor 处置 | 人工 actor、comment、阶段文件哈希 | 阶段审批或 Advisor 人工处置 |
@@ -48,7 +48,7 @@
 |---|---|---|---|
 | `discovery.json` | discover / shard | semantic、business、assess、plan | 仓库清点快照、源码版本和文件清单 |
 | `ast.json` | discover | business、assess、plan、转换分析 | Tree-sitter 语法事实和源码位置 |
-| `entities.json` | discover | semantic、business、assess、plan | EntityGraph，实体、关系、别名和来源 |
+| `shards/<id>/entities.json` | shard | semantic 通过 manifest 重新装载 | 每片内部 EntityGraph 缓存；按源码输入哈希、AST / 图哈希及 parser / graph / resolution fingerprint 校验 |
 | `code-evidence-graph.json` 的 `semantic` 区域 | semantic | graph、coverage、queue、business、assess、plan、legacy-hazards | 在统一节点/边之外保留 unresolved、platforms、COBOL findings、原始来源 ID、stats 和 coverage；不再单独写 semantic-graph.json |
 | `code-evidence-graph.json` | discover / semantic | graph、coverage、Semantic Queue、所有下游阶段 | EntityGraph 与 SemanticGraph 的归一化完整关系视图；semantic 补充信息内嵌 |
 | `coverage-ledger.json` | discover / semantic | coverage 与工作流审阅 | 文件覆盖、解析状态、关系状态和缺口 |
@@ -65,12 +65,12 @@
 ### 3.1 图模型边界
 
 1. AST 是语法事实，不应由关系图替代。
-2. EntityGraph 是 discover/shard 与 semantic builder 的内部确定性中间输入；SemanticGraph 只在 semantic builder 内存中构建。下游 business、assess、plan、Business Function extraction、legacy-hazards 统一读取 CodeEvidenceGraph。
+2. EntityGraph 只在 discover/shard/semantic 路径中作为内存确定性中间模型；非分片流程从 AST 重建，分片流程只保留经过 checkpoint 与指纹校验的 `shards/<id>/entities.json` 缓存；工作区根目录不写 `entities.json`。SemanticGraph 只在 semantic builder 内存中构建。下游 business、assess、plan、Business Function extraction、legacy-hazards 统一读取 CodeEvidenceGraph。
 3. CodeEvidenceGraph 是 EntityGraph / SemanticGraph 的归一化完整视图；graph、coverage、Semantic Queue、business、assess、plan、Business Function extraction 和 legacy-hazards 均以它作为下游关系证据输入。
 4. Coverage Ledger 接收 DiscoverySnapshot、AST 和 CodeEvidenceGraph；它读取统一图的关系状态及 semantic 覆盖信息，但仍独立保存逐文件解析状态、排除和截断原因。
 5. Semantic Queue 是 CodeEvidenceGraph 派生的有界候选视图，不是另一份完整图。
 
-因此仍需保留 `entities.json` 作为 discover/shard 到 semantic builder 的内部中间输入；`semantic-graph.json` 已停止持久化，其语义内容合并到 `code-evidence-graph.json` 的 `semantic` 区域。统一图 provenance 还保留 EntityGraph / SemanticGraph 的原始记录 ID，可从统一图追溯来源。下一步重点是建立固定 golden 语料，验证跨分片合并、精度/召回和 Coverage Ledger 一致性；再评估能否进一步消除 EntityGraph 的独立落盘。
+根目录 `entities.json` 已移除；分片缓存仅保存在 `shards/<id>/entities.json`，Semantic 阶段校验后在内存合并；非分片流程从 AST 构建 EntityGraph。`semantic-graph.json` 也不再持久化，其语义内容合并到 `code-evidence-graph.json` 的 `semantic` 区域。统一图 provenance 还保留 EntityGraph / SemanticGraph 的原始记录 ID，可从统一图追溯来源。下一步重点是建立固定 golden 语料，验证跨分片合并、精度/召回和 Coverage Ledger 一致性；再评估能否进一步消除 EntityGraph 的独立落盘。
 
 ## 4. Workspace State 与模板权威来源
 
@@ -157,7 +157,7 @@ Run Lock、Workspace Lock、Task lease 分别作用于整条 CLI、短状态事�
 | 候选 | 已确认现状 | 下一步 |
 |---|---|---|
 | CLI 巨型入口 | `src/cli.ts` 约 1543 行，混合参数、命令分派、审批和阶段流程 | 固定命令 contract 与回归后，按少数领域处理器收敛；不拆成微文件 |
-| 多图持久化 | EntityGraph、SemanticGraph、CodeEvidenceGraph 同时存在 | 先统一服务输入契约和迁移消费者，再决定派生图是否落盘 |
+| 多图持久化 | 根级 EntityGraph / SemanticGraph / CodeEvidenceGraph 历史上同时存在 | 已移除根级 EntityGraph 和独立 SemanticGraph；只保留 CodeEvidenceGraph，另有受校验的分片内部缓存 |
 | 双份模板 | `store.ts` 内嵌模板与静态目录存在内容漂移 | 选定唯一运行时来源后删除另一份 |
 | 状态兼容镜像 | context/tasks 仍写入，旧工作区回退读取仍存在 | 查明外部消费者并制定兼容退出周期；不可只删写入 |
 | artifact 别名 | `migrationPlan` 只定义未使用 | 可在后续独立小提交删除 |

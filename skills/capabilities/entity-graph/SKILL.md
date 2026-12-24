@@ -16,4 +16,4 @@ metadata:
 - 相对导入无法定位时保留未解析节点，不猜测目标。
 - 每个节点和关系都保留来源与置信度。
 - 语义实体和领域概念必须放在独立增强层，不得覆盖 AST 事实。
-- 输出 entities.json。
+- 输出统一 `code-evidence-graph.json`；仅分片模式在 `shards/<id>/entities.json` 保留 EntityGraph 内部缓存，根目录不写 `entities.json`。

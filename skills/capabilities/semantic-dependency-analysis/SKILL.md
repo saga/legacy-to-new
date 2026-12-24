@@ -9,7 +9,7 @@ metadata:
 
 ## 目标
 
-建立独立于 entities.json 的 semantic-graph.json。每个关系保留来源类型、路径 / 行号、版本、细节和置信度，不覆盖原始语法证据。
+在内存中构建 SemanticGraph；每个关系保留来源类型、路径 / 行号、版本、细节、resolver、resolution 和置信度，不覆盖原始语法证据。构建完成后将语义节点、边、unresolved、platforms、COBOL findings 和 coverage/statistics 合并到 `code-evidence-graph.json` 的 `semantic` 区域，不单独持久化 `semantic-graph.json`。
 
 ## 输入
 

@@ -71,7 +71,7 @@
 5. **Semantic Queue**：只存放确定性分析无法解决且确实需要模型判断的候选，不复制整图。
 6. **Business Logic IR 与 Program IR**：分别表达业务规则和程序转换结构，二者职责不同，不强行合并。
 
-目标是最多一个默认持久化、面向下游查询的完整关系图。AST 和 Coverage 仍然独立；EntityGraph / SemanticGraph 是否保留为内部输入或诊断产物，必须先查清所有消费者再决定。
+目标是最多一个默认持久化、面向下游查询的完整关系图。AST 和 Coverage 仍然独立；CodeEvidenceGraph 是唯一根级持久化关系图。EntityGraph 仅保留为内存模型和按 shard 的内部缓存，SemanticGraph 仅保留为内存模型。
 
 语言适配器负责语言语法、导入导出和模块定位；通用图解析器只处理绑定、可见性、候选和歧义。**不再继续扩张 Python 特例**；先审查当前 Python adapter 是否最小必要，再用 Java 或 Go 的真实模块场景验证通用契约。
 
@@ -97,11 +97,12 @@
 - [x] 2026-12-24 停止单独持久化 `semantic-graph.json`；`semantic` 命令写入 `code-evidence-graph.json`、`coverage-ledger.json` 和 Semantic Queue，并删除工作区旧语义图文件。
 
 - [x] 2026-12-24 完成 Evidence Graph 信息保真：保留模块导出/绑定/resolver、显式解析状态、跨仓库身份、SemanticGraph unresolved/platform/COBOL findings/coverage；统一节点合并保留 AST 完整源码范围。
-- [x] 2026-12-24 完成第一批消费者迁移：assess、plan、business 主模型、Business Function 行范围索引、legacy-hazards imports/热点/共享表查询改用 CodeEvidenceGraph；EntityGraph 仍作为 discover/shard 到 semantic builder 的内部输入；SemanticGraph 只在内存构建，其语义信息合并进 CodeEvidenceGraph，不再单独落盘。统一图 provenance 保留两类旧图的原始节点/边 ID。
+- [x] 2026-12-24 完成第一批消费者迁移：assess、plan、business 主模型、Business Function 行范围索引、legacy-hazards imports/热点/共享表查询改用 CodeEvidenceGraph；统一图 provenance 保留两类旧图的原始节点/边 ID。
+- [x] 2026-12-24 收敛关系图持久化边界：删除根目录和工作区模板中的 `entities.json`；非分片 Semantic 从 AST 内存重建 EntityGraph，分片 Semantic 校验源码输入及缓存指纹后重组分片图；保留 `shards/<id>/entities.json` 作为内部增量缓存。工作流升至 v7，旧工作区显式迁移并重新执行图阶段。
 
 - 确立一个默认持久化和查询的 Evidence Graph 契约。
 - Tree-sitter、Clang、SCIP、COBOL/JCL 和 Runtime 适配器把证据映射到统一模型。
-- 对 EntityGraph、SemanticGraph、CodeEvidenceGraph 做消费者分析；迁移消费者后再决定删除旧产物或仅保留内部结构。
+- 为 CodeEvidenceGraph、AST 与 Coverage Ledger 建立固定 golden corpus；继续验证跨分片合并、节点/关系精度与召回、resolution 分类和 coverage 一致性。
 - Coverage 只负责文件覆盖；图只负责关系状态和来源，避免重复计数。
 - Semantic Queue 变成图查询结果的轻量视图。
 - 保留 AST 原始事实和源码位置。
@@ -226,4 +227,4 @@
 
 ## 8. 当前建议
 
-阶段 0 已完成，详见 [清理基线与依赖地图](cleanup-baseline-2026-12-24.md)。下一步先冻结图模型 golden 语料与测试门禁，再执行阶段 1 的消费者迁移；在 Evidence Graph 契约稳定前，不删除 EntityGraph / SemanticGraph，也不大规模拆 CLI。
+阶段 0、首批消费者迁移及根级 EntityGraph 持久化清理已完成，详见 [清理基线与依赖地图](cleanup-baseline-2026-12-24.md) 与 ADR-0020。下一步先冻结图模型 golden 语料和测试门禁，再推进语言级语义提取、容量验证及 CLI 收敛；保留 EntityGraph 分片内部缓存，不恢复根级整图产物。

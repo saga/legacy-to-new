@@ -7,7 +7,7 @@ metadata:
 
 # 系统映射
 
-1. 以 discovery.json、ast.json 和 entities.json 为基础，不重复扫描或让模型重新生成语法事实。
+1. 以 `discovery.json`、`ast.json` 和 `code-evidence-graph.json` 为基础，不重复扫描或让模型重新生成语法事实。
 2. 识别可执行入口、作业、消息处理器、API、UI、持久化边界和外部集成。
 3. 从导入 / AST 关系推导模块依赖，明确未解析引用和动态分派。
 4. 将端到端旅程连接入口、应用服务、领域逻辑、数据对象和外部系统，并为每段提供路径 / 行号。
