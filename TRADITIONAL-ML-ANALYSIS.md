@@ -1,14 +1,14 @@
 # 传统机器学习在 legacy-to-new 中的可用任务分析
 
 - 分析日期：2026-12-25
-- 审查分支：\`main\`
-- 审查基线：\`134ca1a1724ecf8f17983d806938378266bebfcb\`
+- 审查分支：`main`
+- 审查基线：`134ca1a1724ecf8f17983d806938378266bebfcb`
 - 分析范围：当前源码、架构决策、静态分析行动清单、轻量模型设计、大型仓库适配性审查、行为基线设计及 Bank of Z 局部实验报告
 - 文档状态：技术分析与实施建议；本文不表示模型、训练流程或模型运行时已经实现
 
 ## 1. 执行结论
 
-\`legacy-to-new\` 可以从传统机器学习（Traditional ML）中获得实际收益，但不应该把 ML 当成另一个通用代码理解器，也不应该让 ML 代替 AST、编译器、证据图或业务反向工程。
+`legacy-to-new` 可以从传统机器学习（Traditional ML）中获得实际收益，但不应该把 ML 当成另一个通用代码理解器，也不应该让 ML 代替 AST、编译器、证据图或业务反向工程。
 
 **传统 ML 最适合解决的是：有明确输入特征、目标标签相对稳定、结果可以通过历史人工决策或客观指标评估的分类、排序、聚类、异常检测和数值预测问题。**
 
@@ -39,7 +39,7 @@
 
 当前主流程已具备传统 ML 所需的大部分结构化输入：
 
-\`Scanner → AST / Tree-sitter → EntityGraph → CodeEvidenceGraph → Semantic Queue → Economy Pre-analysis → Business Function Extraction → Business / Assessment / Plan\`
+`Scanner → AST / Tree-sitter → EntityGraph → CodeEvidenceGraph → Semantic Queue → Economy Pre-analysis → Business Function Extraction → Business / Assessment / Plan`
 
 其中：
 
@@ -57,15 +57,15 @@
 
 | 代码/文档 | 当前职责 | 对 ML 的意义 |
 |---|---|---|
-| \`src/discovery/semantic-queue.ts\` | 候选收集、固定类别优先级、packet 构建 | P0 Ranker 的主要接入点 |
-| \`src/discovery/evidence-graph.ts\` | 统一证据节点/关系及 provenance | 提供图拓扑、关系类型、resolution 特征 |
-| \`src/discovery/coverage-ledger.ts\` | inventory、AST、图和 semantic coverage | 提供缺失/覆盖特征，避免把未知误判为零 |
-| \`src/discovery/file-classification.ts\` | 基于路径、扩展名和语言的确定性文件分类 | 已解决大部分文件角色判断；ML 只可能帮助 unknown |
-| \`src/modernization/business-function-extraction.ts\` | 函数/模块单元规划、局部证据、checkpoint、LLM 提取 | P1 分类器可消费单元级元数据 |
-| \`src/modernization/legacy-hazards.ts\` | 基于证据和规则生成风险候选 | P1 Ranker 只负责候选排序 |
-| \`src/modernization/semantic-preanalysis.ts\` | 对有界 evidence packet 调用 Economy 模型并校验引用 | P0 的下游仍可保留；模型分工应更清晰 |
-| \`src/modernization/behavior-baseline.ts\` | 版本化行为记录及差异比较 | 精确比较继续使用确定性逻辑；ML 仅分析模式和异常 |
-| \`src/evaluation/quality-metrics.ts\` | 关系 precision / recall / F1 | 可借鉴评价方式，但尚不是 ML 训练评测集 |
+| `src/discovery/semantic-queue.ts` | 候选收集、固定类别优先级、packet 构建 | P0 Ranker 的主要接入点 |
+| `src/discovery/evidence-graph.ts` | 统一证据节点/关系及 provenance | 提供图拓扑、关系类型、resolution 特征 |
+| `src/discovery/coverage-ledger.ts` | inventory、AST、图和 semantic coverage | 提供缺失/覆盖特征，避免把未知误判为零 |
+| `src/discovery/file-classification.ts` | 基于路径、扩展名和语言的确定性文件分类 | 已解决大部分文件角色判断；ML 只可能帮助 unknown |
+| `src/modernization/business-function-extraction.ts` | 函数/模块单元规划、局部证据、checkpoint、LLM 提取 | P1 分类器可消费单元级元数据 |
+| `src/modernization/legacy-hazards.ts` | 基于证据和规则生成风险候选 | P1 Ranker 只负责候选排序 |
+| `src/modernization/semantic-preanalysis.ts` | 对有界 evidence packet 调用 Economy 模型并校验引用 | P0 的下游仍可保留；模型分工应更清晰 |
+| `src/modernization/behavior-baseline.ts` | 版本化行为记录及差异比较 | 精确比较继续使用确定性逻辑；ML 仅分析模式和异常 |
+| `src/evaluation/quality-metrics.ts` | 关系 precision / recall / F1 | 可借鉴评价方式，但尚不是 ML 训练评测集 |
 
 ### 2.3 当前 ML 实施状态
 
@@ -74,8 +74,8 @@
 但截至本次审查：
 
 1. 该文档仍是设计提案；当前没有已验证的传统 ML 模型、模型权重、特征提取器或训练/推理流水线。
-2. 当前 \`Semantic Queue\` 按候选类别的固定优先级排序，并在构造 packet 前执行 \`maxCandidates\` 截断。
-3. 现有 \`evaluate:analysis\` 是少量固定关系夹具的 precision / recall / F1 评估，不是 Semantic Candidate 或 Business Function 的人工标注数据集。
+2. 当前 `Semantic Queue` 按候选类别的固定优先级排序，并在构造 packet 前执行 `maxCandidates` 截断。
+3. 现有 `evaluate:analysis` 是少量固定关系夹具的 precision / recall / F1 评估，不是 Semantic Candidate 或 Business Function 的人工标注数据集。
 4. 现有代码有 Advisor 审查、风险处置和业务产物，但不能假定所有模型输出都已经获得人工确认；未复核、未覆盖、失败和冲突必须保持 unknown。
 5. 大型仓库适配审查仍指出：缺少真实大型项目容量结果；全局图合并、运行时证据覆盖和端到端行为验证仍有缺口。
 
@@ -89,12 +89,12 @@
 
 给每个语义候选预测一个“审查优先级”，以改善有限的模型调用和人工审查预算。目标不是预测关系真假，而是预测该候选是否值得优先投入分析资源。
 
-当前 \`collectCandidates()\` 已将候选分为：
+当前 `collectCandidates()` 已将候选分为：
 
-- \`unresolved-relation\`
-- \`unresolved-call\`
-- \`inferred-relation\`
-- \`unknown-node\`
+- `unresolved-relation`
+- `unresolved-call`
+- `inferred-relation`
+- `unknown-node`
 
 现有规则给类别分配固定优先级，再按 ID 排序。这样无法表达候选的业务影响差异：例如，交易入口附近、关联关键数据写入或被多个业务过程依赖的 unresolved call，可能比孤立工具函数的同类候选更重要。
 
@@ -121,11 +121,11 @@
 
 **正确接入位置非常重要**
 
-当前代码在 \`buildSemanticAnalysisQueue()\` 中先执行：
+当前代码在 `buildSemanticAnalysisQueue()` 中先执行：
 
-\`collectCandidates() → drafts.slice(0, maxCandidates) → 读取源码摘录并构建 packets\`
+`collectCandidates() → drafts.slice(0, maxCandidates) → 读取源码摘录并构建 packets`
 
-因此，不能把 Ranker 简单放在现有 packet 数组后面：那样 ML 看不到被 \`maxCandidates\` 提前截掉的候选，无法修正旧排序的选择偏差。
+因此，不能把 Ranker 简单放在现有 packet 数组后面：那样 ML 看不到被 `maxCandidates` 提前截掉的候选，无法修正旧排序的选择偏差。
 
 推荐顺序：
 
@@ -182,7 +182,7 @@
 - technical-utility：技术辅助功能；
 - unknown：现有特征不足以判断。
 
-标签可以与 \`BusinessFunctionItemSchema.kind\` 中的 calculation、rule、state、interface、data-object、job 等概念建立映射，但不能假定它们一一等价；需要先定义标签本体和多标签规则。
+标签可以与 `BusinessFunctionItemSchema.kind` 中的 calculation、rule、state、interface、data-object、job 等概念建立映射，但不能假定它们一一等价；需要先定义标签本体和多标签规则。
 
 **推荐模型**
 
@@ -222,7 +222,7 @@
 
 **任务定义**
 
-当前 \`legacy-hazards.ts\` 使用确定性规则生成风险候选，包括条件编译、未发现静态引用、文档漂移、重复源码、依赖热点、共享数据耦合和分析覆盖。传统 ML 不需要重新检测这些事实，而是综合更多维度，预测哪些候选应该优先进入人工复核。
+当前 `legacy-hazards.ts` 使用确定性规则生成风险候选，包括条件编译、未发现静态引用、文档漂移、重复源码、依赖热点、共享数据耦合和分析覆盖。传统 ML 不需要重新检测这些事实，而是综合更多维度，预测哪些候选应该优先进入人工复核。
 
 **推荐模型**
 
@@ -311,7 +311,7 @@ Risk Register 的 accepted、mitigating、resolved 是处置状态，不等于�
 
 项目已有外部 runtime evidence 导入入口和行为基线格式，但大型仓库审查指出 system mapping、baseline capture、controlled execution、independent verification 等工作流仍未形成完整闭环。当前工具不会自动运行旧系统/新系统，也不会自动采集生产轨迹。
 
-此外，\`baseline compare\` 的输入/输出哈希和 case 状态比较必须继续使用确定性逻辑。ML 的异常分数只能帮助发现“哪些差异值得先调查”，不能把 changed 解释为正确或错误，也不能将未观察到的行为认定为不存在。
+此外，`baseline compare` 的输入/输出哈希和 case 状态比较必须继续使用确定性逻辑。ML 的异常分数只能帮助发现“哪些差异值得先调查”，不能把 changed 解释为正确或错误，也不能将未观察到的行为认定为不存在。
 
 结论：P2，但前置条件较多；待有可用、脱敏、版本固定的运行记录后再做。
 
@@ -377,7 +377,7 @@ Risk Register 的 accepted、mitigating、resolved 是处置状态，不等于�
 5. 训练框架只存在于离线训练环境；不要为了训练而让生产 CLI 依赖 Python、Notebook、GPU 或远程 ML 服务。
 6. 模型缺失、损坏、特征 Schema 不匹配或分布外样本时，回退到当前确定性流程。
 
-训练端是否使用 Python 只是离线工具选择，不应改变项目 Node.js/TypeScript 的生产运行边界。初期不增加常驻模型服务，也不把 Python 子进程塞进每次 \`shard\`、\`business\` 或 \`assess\`。
+训练端是否使用 Python 只是离线工具选择，不应改变项目 Node.js/TypeScript 的生产运行边界。初期不增加常驻模型服务，也不把 Python 子进程塞进每次 `shard`、`business` 或 `assess`。
 
 ### 5.3 模型输出与证据隔离
 
@@ -439,7 +439,7 @@ ML 输出应作为独立预测产物保存，而不是修改原始 CodeEvidenceG
 - 按语言、业务类型和候选类别单独报告指标；
 - 对新语言、新解析器版本和未见业务域执行分布外检查。
 
-现有 \`docs/lightweight-ml-models.md\` 建议约 2,000 条人工复核样本作为第一轮数据启动目标。这是规划参考，不是统计学保证或上线门槛；真实门槛应由类别分布、标签一致性、仓库多样性和独立测试结果决定。
+现有 `docs/lightweight-ml-models.md` 建议约 2,000 条人工复核样本作为第一轮数据启动目标。这是规划参考，不是统计学保证或上线门槛；真实门槛应由类别分布、标签一致性、仓库多样性和独立测试结果决定。
 
 ### 6.3 各任务核心指标
 
